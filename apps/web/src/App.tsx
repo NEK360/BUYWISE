@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { apiFetch } from './api';
+import { apiFetch, readApiJson } from './api';
 import {
   ArrowDownUp, ArrowRight, BadgeCheck, Check, ChevronDown, CircleAlert, Clock3,
   LoaderCircle, PackageSearch, Plus, Search, ShoppingBag, Sparkles, Store, X,
@@ -40,6 +40,11 @@ const dateText = (value?: string | null) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }).format(date);
 };
+const getRequestError = (cause: unknown, fallback: string) => cause instanceof TypeError
+  ? 'Нет связи с сервером BUYWISE. Проверьте интернет-подключение и попробуйте ещё раз.'
+  : cause instanceof DOMException && cause.name === 'TimeoutError'
+    ? 'Сервер BUYWISE не ответил вовремя. Попробуйте ещё раз позже.'
+    : cause instanceof Error ? cause.message : fallback;
 
 function App() {
   const [query, setQuery] = useState('');
@@ -60,7 +65,7 @@ function App() {
 
   useEffect(() => {
     void apiFetch('/api/status').then(async (response) => {
-      const data = await response.json() as Status;
+      const data = await readApiJson<Status>(response, 'BUYWISE API сейчас недоступен.');
       setStatus(data);
     }).catch(() => setStatus({ status: 'unavailable', services: { mcp: 'unavailable' }, mcpTools: null }));
   }, []);
@@ -83,11 +88,11 @@ function App() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: value }),
       });
-      const data = await response.json() as SearchResult & { error?: string };
+      const data = await readApiJson<SearchResult & { error?: string }>(response, 'BUYWISE API сейчас недоступен.');
       if (!response.ok) throw new Error(data.error ?? 'Не удалось выполнить поиск.');
       setResult(data);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Не удалось подключиться к BUYWISE API.');
+      setError(getRequestError(cause, 'Не удалось подключиться к BUYWISE API.'));
     } finally { setLoading(false); }
   }
 
@@ -99,17 +104,20 @@ function App() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items: cart.map((item) => item.title) }),
       });
-      const data = await response.json() as { result?: BasketResult; error?: string };
+      const data = await readApiJson<{ result?: BasketResult; error?: string }>(response, 'Сервис сравнения сейчас недоступен.');
       if (!response.ok || !data.result) throw new Error(data.error ?? 'Сравнение корзины не удалось.');
       setBasket(data.result);
     } catch (cause) {
-      setBasketError(cause instanceof Error ? cause.message : 'Не удалось подключиться к сервису сравнения.');
+      setBasketError(getRequestError(cause, 'Не удалось подключиться к сервису сравнения.'));
     } finally { setBasketLoading(false); }
   }
 
   const sourceOutcomes = result?.sourceOutcomes ?? [];
   const connected = status?.services?.mcp === 'ready';
-  const statusLabel = connected ? 'Источники готовы' : status?.services?.mcp === 'not_configured' ? 'MCP не настроен' : 'Подключаемся к источникам';
+  const statusLabel = connected ? 'Источники готовы'
+    : status?.services?.mcp === 'not_configured' ? 'MCP не настроен'
+      : status?.status === 'unavailable' || status?.services?.api === 'unavailable' ? 'API недоступен'
+        : 'Проверяем источники';
   const totalStores = sourceOutcomes.length;
   const succeededStores = sourceOutcomes.filter((item) => item.status === 'ok' || item.status === 'success').length;
   const cheapestComparable = result?.cheapestComparable;

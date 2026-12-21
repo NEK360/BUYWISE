@@ -4,7 +4,7 @@
 
 ## Структура и интеграция
 
-- `apps/web` — адаптивное React/Vite-приложение, статический SPA/PWA build для отдельного сайта; `VITE_API_BASE_URL` задаёт публичный HTTPS origin на этапе сборки (без секрета), пустое значение оставляет same-origin маршруты.
+- `apps/web` — адаптивное React/Vite-приложение, статический SPA/PWA build для отдельного сайта; `VITE_API_BASE_URL` задаёт публичный HTTPS API-origin или same-host путь `/api` на этапе сборки (без секрета); пустое значение оставляет same-origin маршруты.
 - `apps/api` — Fastify API, ограничение частоты запросов, CSP/security headers, валидация ввода, соединение с MCP, PostgreSQL и Redis.
 - `vendor/ru-marketplace-mcp` — закреплённый git submodule исходного MIT-проекта [ru-marketplace-mcp](https://github.com/Vladimir-Human/ru-marketplace-mcp); лицензия и все интеграции/источники остаются в upstream, файлы не копируются и не модифицируются.
 - `docker-compose.yml` — API + MCP + PostgreSQL + Redis; MCP/DB/Redis не публикуют порты на хост, API доступен только через loopback для TLS reverse proxy.

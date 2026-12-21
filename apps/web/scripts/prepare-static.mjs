@@ -12,10 +12,10 @@ if (apiOriginInput) {
   try {
     parsed = new URL(apiOriginInput);
   } catch {
-    throw new Error('VITE_API_BASE_URL must be a public HTTPS origin, for example https://api.buywise.example.');
+    throw new Error('VITE_API_BASE_URL must be a public HTTPS API URL, for example https://api.example.com or https://example.com/api.');
   }
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
-    throw new Error('VITE_API_BASE_URL must be an HTTPS origin only (no credentials, path, query, or fragment).');
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !['/', '/api'].includes(parsed.pathname) || parsed.search || parsed.hash) {
+    throw new Error('VITE_API_BASE_URL must be an HTTPS origin with an optional /api path (no credentials, query, or fragment).');
   }
   apiOrigin = parsed.origin;
 }
