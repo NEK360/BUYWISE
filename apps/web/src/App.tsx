@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { apiFetch } from './api';
 import {
   ArrowDownUp, ArrowRight, BadgeCheck, Check, ChevronDown, CircleAlert, Clock3,
   LoaderCircle, PackageSearch, Plus, Search, ShoppingBag, Sparkles, Store, X,
@@ -58,7 +59,7 @@ function App() {
   const [expandedOutcomes, setExpandedOutcomes] = useState(false);
 
   useEffect(() => {
-    void fetch('/api/status').then(async (response) => {
+    void apiFetch('/api/status').then(async (response) => {
       const data = await response.json() as Status;
       setStatus(data);
     }).catch(() => setStatus({ status: 'unavailable', services: { mcp: 'unavailable' }, mcpTools: null }));
@@ -78,7 +79,7 @@ function App() {
     if (value.length < 2 || loading) return;
     setQuery(value); setLoading(true); setError(''); setResult(null); setExpandedOutcomes(false);
     try {
-      const response = await fetch('/api/search', {
+      const response = await apiFetch('/api/search', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: value }),
       });
@@ -94,7 +95,7 @@ function App() {
     if (cart.length < 2 || basketLoading) return;
     setBasketLoading(true); setBasketError(''); setBasket(null);
     try {
-      const response = await fetch('/api/basket/compare', {
+      const response = await apiFetch('/api/basket/compare', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items: cart.map((item) => item.title) }),
       });

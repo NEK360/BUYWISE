@@ -4,7 +4,7 @@
 
 ## Структура и интеграция
 
-- `apps/web` — адаптивное React/Vite-приложение; браузер обращается только к относительным `/api/*` URL.
+- `apps/web` — адаптивное React/Vite-приложение, статический SPA/PWA build для отдельного сайта; `VITE_API_BASE_URL` задаёт публичный HTTPS origin на этапе сборки (без секрета), пустое значение оставляет same-origin маршруты.
 - `apps/api` — Fastify API, ограничение частоты запросов, CSP/security headers, валидация ввода, соединение с MCP, PostgreSQL и Redis.
 - `vendor/ru-marketplace-mcp` — закреплённый git submodule исходного MIT-проекта [ru-marketplace-mcp](https://github.com/Vladimir-Human/ru-marketplace-mcp); лицензия и все интеграции/источники остаются в upstream, файлы не копируются и не модифицируются.
 - `docker-compose.yml` — API + MCP + PostgreSQL + Redis; MCP/DB/Redis не публикуют порты на хост, API доступен только через loopback для TLS reverse proxy.
@@ -54,6 +54,10 @@ npm run build
 Стек готов к самостоятельному развёртыванию на Docker-хосте или платформе, поддерживающей Docker Compose: PostgreSQL 17, Redis 7 с паролем и AOF, upstream MCP-контейнер, Node API/собранный frontend. Compose публикует только API на `127.0.0.1`; подключите существующий reverse proxy к порту (по умолчанию 3001) с HTTPS и публичным доменом. Данные базы и Redis находятся в именованных volumes.
 
 В репозитории не обнаружено настроенного публичного хостинга, DNS, TLS-сертификата или сервера. Публикация публичного домена требует от владельца Docker-хоста/облачного ресурса, DNS и TLS/reverse-proxy; без этих доступов запуск контейнеров локально не создаёт публичный сайт. CI проверяет сборку и тесты, но автоматический production deploy не привязан к неподтверждённой инфраструктуре или секретам.
+
+## Статический frontend на Hostiman
+
+`apps/web` собирается в самостоятельные статические файлы; Hostiman нужен только для готового `apps/web/dist`, Node/Python/БД там не запускаются. Инструкция публикации, `.htaccess` для SPA/CSP и пример публичной API-origin переменной: [`deployment/hostiman/README.md`](deployment/hostiman/README.md). Build добавляет PWA manifest, иконки, offline shell и generated `.htaccess`; service worker никогда не кэширует `/api/*` или цены. Загружать нужно в отдельный BUYWISE document root, не в VB STORE. Hostiman credentials, BUYWISE domain/DNS и API origin не предоставлены — публикация не выполнялась.
 
 Важно: сейчас PostgreSQL и Redis проверяются health/status API и разворачиваются с персистентными volumes; профиль пользователя, история запросов и корзины намеренно не сохраняются в БД — корзина живёт в localStorage браузера. Очередей/воркеров пока нет.
 
