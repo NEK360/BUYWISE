@@ -1,0 +1,1 @@
+The upstream project is included under `vendor/ru-marketplace-mcp/`. Its MIT license and copyright notice are preserved in `vendor/ru-marketplace-mcp/LICENSE`. Check individual marketplace terms before commercial operation.

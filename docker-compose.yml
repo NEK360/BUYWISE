@@ -1,0 +1,49 @@
+services:
+  marketplace-mcp:
+    build: ./vendor/ru-marketplace-mcp
+    command: ["compare-mcp"]
+    environment:
+      MCP_TRANSPORT: http
+      MCP_HTTP_HOST: 0.0.0.0
+      MCP_HTTP_PORT: 8000
+      MCP_HTTP_PATH: /mcp
+      MCP_HTTP_AUTH_TOKEN: ${MCP_HTTP_AUTH_TOKEN:?Set MCP_HTTP_AUTH_TOKEN in .env}
+      MCP_HTTP_TENANT_ID: ${MCP_HTTP_TENANT_ID:-buywise-internal}
+    expose: ["8000"]
+    restart: unless-stopped
+  api:
+    build: {context: ., dockerfile: Dockerfile.api}
+    environment:
+      API_PORT: 3001
+      MCP_URL: http://marketplace-mcp:8000/mcp
+      MCP_HTTP_AUTH_TOKEN: ${MCP_HTTP_AUTH_TOKEN:?Set MCP_HTTP_AUTH_TOKEN in .env}
+      MCP_HTTP_TENANT_ID: ${MCP_HTTP_TENANT_ID:-buywise-internal}
+      WEB_ORIGIN: http://localhost:5173
+    ports: ["127.0.0.1:3001:3001"]
+    depends_on: [marketplace-mcp, postgres, redis]
+    restart: unless-stopped
+  web:
+    image: node:22-alpine
+    working_dir: /workspace
+    command: sh -c "npm install && npm run dev --workspace @buywise/web -- --host 0.0.0.0"
+    volumes: ["./:/workspace", "web_node_modules:/workspace/node_modules"]
+    environment: {VITE_API_URL: http://localhost:3001}
+    ports: ["127.0.0.1:5173:5173"]
+    depends_on: [api]
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: buywise
+      POSTGRES_USER: buywise
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-buywise_dev_password}
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    expose: ["5432"]
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["redis_data:/data"]
+    expose: ["6379"]
+volumes:
+  postgres_data:
+  redis_data:
+  web_node_modules:

@@ -1,0 +1,1 @@
+{"name":"buywise","private":true,"workspaces":["apps/api","apps/web"],"scripts":{"build":"npm run build --workspace @buywise/api && npm run build --workspace @buywise/web"}}
