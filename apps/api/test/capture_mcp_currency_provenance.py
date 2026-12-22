@@ -124,6 +124,12 @@ async def _capture(args: argparse.Namespace) -> None:
         "structured_content_object": True,
         "upstream_sha": upstream_sha,
         "fixture_sha256": digest,
+        "python_version": sys.version.split()[0],
+        "uv_version": subprocess.check_output(["uv", "--version"], text=True).strip(),
+        "node_version": subprocess.check_output(["node", "--version"], text=True).strip(),
+        "runner_label": os.environ.get("STAGE10_7_RUNNER_LABEL", "ubuntu-latest"),
+        "runner_os": os.environ.get("ImageOS", "unreported"),
+        "runner_image_version": os.environ.get("ImageVersion", "unreported"),
     }
     args.proof.write_text(json.dumps(proof, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(proof, ensure_ascii=False))
