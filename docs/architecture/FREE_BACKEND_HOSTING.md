@@ -23,6 +23,14 @@
    CDP-источникам нужен достижимый Chrome с **сохраняемым профилем** (§5.1).
    Минимальная платная альтернатива — §10.
 
+**Статус Stage 4.2 (реализация подготовлена, деплой НЕ выполнялся):**
+`Dockerfile.backend` (один контейнер API+MCP, MCP loopback,
+`API_PORT=$PORT` в entrypoint), `deployment/backend/entrypoint.sh`,
+`render.yaml` (Blueprint: Frankfurt, Free, без карты), поддержка
+`TRUST_PROXY=true` в API. Сборка образа в авторской песочнице не
+выполнялась (нет Docker); entrypoint проверен на уровне процессов.
+Инструкция деплоя — §8 и `deployment/backend/README.md`.
+
 Вариант «две платформы» (API на одной, MCP на другой) отклонён: двойные
 холодные старты, публичный MCP-эндпоинт, лишняя latency (§6).
 
@@ -31,7 +39,7 @@
 - **API**: `apps/api` — Fastify + TypeScript, сборка `npm run build`,
   запуск `node apps/api/dist/index.js`. Слушает `0.0.0.0:$API_PORT`
   (по умолчанию 3001). **Важно:** переменная `PORT` платформы не читается —
-  в start-команде нужен маппинг `API_PORT=$PORT` (§7).
+  в Stage 4.2 entrypoint сам маппит `API_PORT=$PORT` перед стартом API.
 - **MCP-клиент**: `apps/api/src/mcp.ts` — env `MCP_URL`,
   `MCP_HTTP_AUTH_TOKEN`, `MCP_HTTP_TENANT_ID` (Bearer + `x-mcp-tenant`).
   Таймауты вызовов: текст 100 с, ссылка 120 с, корзина 150 с
@@ -185,9 +193,12 @@ smoke-тестом после деплоя владельца).
 На Render — из-за отсутствия карты при полном бюджете 0 ₽ (превышения
 превращаются в приостановку, а не счета). На Cloud Run — если владелец
 осознанно принимает карту с капами ради RAM и Chrome-возможности.
-Объединённый образ «API+MCP под супервизором (init-процесс)» — первая
-работа следующего этапа деплоя (в репозитории его пока нет; есть только
-`Dockerfile.api` и вендорный `Dockerfile` по отдельности).
+Объединённый образ «API+MCP под супервизором» подготовлен в Stage 4.2:
+`Dockerfile.backend` + `deployment/backend/entrypoint.sh` (dumb-init,
+форвард SIGTERM, fail-fast без секретов, loopback-гард на MCP). В песочнице
+Stage 4.2 образ не собирался (нет Docker) — первая сборка на машине
+владельца/Render; entrypoint проверен процессно (старт, health, поиск,
+отмена job, SIGTERM, смерть MCP-ребёнка).
 
 ## 7. Схема соединения
 
@@ -221,12 +232,16 @@ openssl rand -hex 32   # новый MCP_HTTP_AUTH_TOKEN (не историчес
 
 Общие шаги (Render Free, основной путь):
 
-1. Создать объединённый Dockerfile «API+MCP» (следующий этап разработки):
-   node:22 + python:3.12 venv upstream, entrypoint — init/супервизор,
-   API на `$PORT` (маппинг `API_PORT=$PORT`), MCP на `127.0.0.1:8000`.
-   `Dockerfile.api` править под это не нужно — собирается новый образ.
-2. На Render: New Web Service из репозитория, регион **Frankfurt**,
-   план **Free**, Docker. Health check path — `/healthz`.
+1. Использовать готовые `Dockerfile.backend` и `render.yaml` (Stage 4.2;
+   локальные команды сборки/запуска — `deployment/backend/README.md`;
+   образ в авторской песочнице не собирался — нет Docker).
+2. На Render: **New → Blueprint** из этого репозитория (подхватит
+   `render.yaml`), регион **Frankfurt**, план **Free**, Docker,
+   health check path `/healthz`. Значения `sync: false` переменных
+   (токен, tenant, `WEB_ORIGINS`) ввести в dashboard; карту **не**
+   привязывать. Если сборка упадёт на пустом `vendor/ru-marketplace-mcp` —
+   Render не подтянул submodule: это проверяется по логу первой сборки
+   (fallback — отдельное решение владельца, не молчаливая замена).
 3. Env (секреты — только в dashboard Render): таблица §9. Карту не
    добавлять (свойство «0 ₽»: лимиты превратятся в паузу, не в счета).
 4. После деплоя: `GET /api/status` → ждать `mcp: ready`; smoke по
@@ -338,6 +353,7 @@ Vision-провайдер при включённом ключе оплачив�
   (комментарии upstream про datacenter IP и Chrome sidecar),
   `apps/api/src/index.ts`, `apps/api/src/mcp.ts`, `apps/api/src/search/jobs.ts`.
 
-Следующий шаг после выбора платформы владельцем — объединённый
-`Dockerfile.backend` (вариант A) и живой smoke-чеклист из
-`MARKETPLACE_STATUS.md` уже на реальном IP платформы.
+Следующий шаг — ручной деплой владельцем по §8 (Blueprint из
+`render.yaml`) и живой smoke-чеклист из `MARKETPLACE_STATUS.md` уже на
+реальном IP платформы. До выполнения smoke ни один источник не считается
+работающим.

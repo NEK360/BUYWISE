@@ -57,6 +57,15 @@ npm run typecheck:mobile # TypeScript мобильного приложения
 
 В репозитории не обнаружено настроенного публичного хостинга, DNS, TLS-сертификата или сервера. Публикация публичного домена требует от владельца Docker-хоста/облачного ресурса, DNS и TLS/reverse-proxy; без этих доступов запуск контейнеров локально не создаёт публичный сайт. CI проверяет сборку и тесты, но автоматический production deploy не привязан к неподтверждённой инфраструктуре или секретам.
 
+## Backend на Render Free (подготовка, Stage 4.2)
+
+`Dockerfile.backend` собирает один контейнер «BUYWISE API + upstream MCP»
+(MCP только на loopback, без Chrome/Postgres/Redis), `render.yaml` —
+Blueprint бесплатного сервиса Render в Frankfurt без платёжной карты.
+Деплой не выполнялся: инструкция ручного деплоя владельцем, локальный
+запуск и честные ограничения — в [`deployment/backend/README.md`](deployment/backend/README.md)
+и [`docs/architecture/FREE_BACKEND_HOSTING.md`](docs/architecture/FREE_BACKEND_HOSTING.md).
+
 ## Статический frontend на Hostiman
 
 `apps/web` собирается в самостоятельные статические файлы; Hostiman нужен только для готового `apps/web/dist`, Node/Python/БД там не запускаются. Инструкция публикации, `.htaccess` для SPA/CSP и пример публичной API-origin переменной: [`deployment/hostiman/README.md`](deployment/hostiman/README.md). Build добавляет PWA manifest, иконки, offline shell и generated `.htaccess`; service worker никогда не кэширует `/api/*` или цены. Загружать нужно в отдельный BUYWISE document root, не в VB STORE. Hostiman credentials, BUYWISE domain/DNS и API origin не предоставлены — публикация не выполнялась.
