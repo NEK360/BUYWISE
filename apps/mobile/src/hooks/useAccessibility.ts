@@ -23,7 +23,12 @@ export function useReduceTransparency(): boolean {
   const [reduced, setReduced] = useState(false);
   useEffect(() => {
     let mounted = true;
-    AccessibilityInfo.isReduceTransparencyEnabled().then((v) => {
+    const accessibility = AccessibilityInfo as typeof AccessibilityInfo & {
+      isReduceTransparencyEnabled?: () => Promise<boolean>;
+    };
+    // React Native Web does not expose this native API; the web glass surface
+    // follows CSS backdrop-filter support instead of throwing during mount.
+    accessibility.isReduceTransparencyEnabled?.().then((v) => {
       if (mounted) setReduced(v);
     }).catch(() => undefined);
     const sub = AccessibilityInfo.addEventListener('reduceTransparencyChanged', setReduced);

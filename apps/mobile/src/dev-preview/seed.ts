@@ -1,0 +1,78 @@
+import type { CartItem, FavoriteItem, Offer, SearchResult } from '../types/offer';
+import { DEFAULT_FILTERS } from '../features/results/grouping';
+import { useSearchStore } from '../stores/useSearchStore';
+import { useShopStore } from '../stores/useShopStore';
+
+/**
+ * Fake values used exclusively by the gated local visual-preview route.
+ * Source and title are deliberately branded DEMO; no seller URLs/images are
+ * supplied, and this module is loaded only when __DEV__ and the local preview
+ * environment flag are both enabled.
+ */
+const DEMO_OFFERS: Offer[] = [
+  {
+    id: 'demo-exact-a', stableKey: 'demo|exact-a', source: 'DEMO · Пример A',
+    title: 'DEMO · Наушники беспроводные X1', priceRub: 24_990, url: null,
+    seller: 'Локальный UI preview', inStock: true, observedAt: '2026-12-22T12:00:00.000Z',
+    comparable: true, matchKind: 'exact', matchConfidence: 'high', matchReason: 'Демонстрационные данные',
+    article: 'DEMO-X1', rating: 4.8, ratingCount: 120,
+  },
+  {
+    id: 'demo-exact-b', stableKey: 'demo|exact-b', source: 'DEMO · Пример B',
+    title: 'DEMO · Наушники X1, версия B', priceRub: 26_490, url: null,
+    seller: 'Локальный UI preview', inStock: true, observedAt: '2026-12-22T12:00:00.000Z',
+    comparable: true, matchKind: 'exact', matchConfidence: 'medium', matchReason: 'Демонстрационные данные',
+    article: 'DEMO-X1', rating: 4.6, ratingCount: 85,
+  },
+  {
+    id: 'demo-similar', stableKey: 'demo|similar', source: 'DEMO · Пример C',
+    title: 'DEMO · Наушники похожей категории Y2', priceRub: 19_990, url: null,
+    seller: 'Локальный UI preview', inStock: false, observedAt: '2026-12-22T12:00:00.000Z',
+    comparable: false, matchKind: 'similar', matchConfidence: 'low', matchReason: 'Демонстрационные данные',
+    article: 'DEMO-Y2', rating: 4.4, ratingCount: 47,
+  },
+  {
+    id: 'demo-alternative', stableKey: 'demo|alternative', source: 'DEMO · Пример D',
+    title: 'DEMO · Альтернативная модель Z3', priceRub: 17_500, url: null,
+    seller: 'Локальный UI preview', inStock: null, observedAt: '2026-12-22T12:00:00.000Z',
+    comparable: false, matchKind: 'alternative', matchConfidence: 'low', matchReason: 'Демонстрационные данные',
+    article: 'DEMO-Z3', rating: null, ratingCount: null,
+  },
+];
+
+export function seedLocalVisualPreview(): void {
+  const offers = DEMO_OFFERS.map((offer) => ({ ...offer }));
+  const cheapestComparable = offers.filter((offer) => offer.comparable).sort((a, b) => (a.priceRub ?? Infinity) - (b.priceRub ?? Infinity))[0] ?? null;
+  const result: SearchResult = {
+    mode: 'text',
+    query: 'DEMO · Наушники X1',
+    offers,
+    cheapestComparable,
+    sourceOutcomes: offers.map((offer) => ({ source: offer.source, status: 'demo', elapsedMs: 0, observedAt: offer.observedAt, errorCode: null, retryAfterS: null })),
+    complete: false,
+    warnings: ['Локальные демонстрационные значения для UI-проверки; это не предложения магазинов.'],
+    checkedAt: '2026-12-22T12:00:00.000Z',
+    maxPriceRub: null,
+    preferredBrands: [],
+  };
+
+  useSearchStore.setState({
+    request: { mode: 'text', query: result.query },
+    status: 'success',
+    result,
+    error: null,
+    filters: { ...DEFAULT_FILTERS },
+  });
+  useShopStore.setState({
+    profile: { firstName: 'DEMO', lastName: 'Preview', city: 'Изобильный' },
+    favorites: [
+      { ...offers[0]!, savedAt: result.checkedAt! },
+      { ...offers[2]!, savedAt: result.checkedAt! },
+    ] satisfies FavoriteItem[],
+    cart: [
+      { ...offers[0]!, qty: 1, addedAt: result.checkedAt! },
+      { ...offers[1]!, qty: 2, addedAt: result.checkedAt! },
+    ] satisfies CartItem[],
+    themeMode: 'dark',
+  });
+}

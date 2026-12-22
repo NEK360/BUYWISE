@@ -9,10 +9,14 @@ import type { SearchResult } from '../types/offer';
  * The app talks ONLY to this API — never to MCP — and embeds no secrets.
  * Base URL is public build configuration (EXPO_PUBLIC_BUYWISE_API_URL).
  */
-export function resolveApiBaseUrl(envUrl?: string): string {
+export function resolveApiBaseUrl(envUrl?: string, platform: typeof Platform.OS = Platform.OS): string {
   const fromEnv = envUrl ?? process.env.EXPO_PUBLIC_BUYWISE_API_URL;
   if (fromEnv && fromEnv.trim()) return fromEnv.trim().replace(/\/+$/, '');
-  if (Platform.OS === 'android') return 'http://10.0.2.2:3001';
+  // Expo Web has no emulator loopback address. Use a same-origin /api route
+  // (or configure EXPO_PUBLIC_BUYWISE_API_URL) rather than sending the user's
+  // browser to its own localhost, which is not the sandbox/API host.
+  if (platform === 'web') return '';
+  if (platform === 'android') return 'http://10.0.2.2:3001';
   return 'http://localhost:3001';
 }
 
