@@ -19,6 +19,26 @@
 пакет `design-tokens` (мастер-документ, §19) и дальше меняются только через
 пересмотр дизайн-системы.
 
+## Статус реализации в mobile (Этап 2 foundation, 2026-12-22)
+
+Утверждённая владельцем палитра A перенесена в код как единственный источник
+правды: `apps/mobile/src/theme/tokens.ts` (HEX таблиц TOKEN_PROPOSAL §1–§2,
+типографика §3, геометрия §4, тени, glass-токены 86%/98%). Тема выбирается
+Light/Dark/System и сохраняется локально; светлая и тёмная темы делят геометрию
+и типографику побайтово (контрактный тест `src/theme/__tests__/tokens.test.ts`
+проверяет идентичность шкал и WCAG AA ключевых пар, включая акцентные цены
+и текст на акцентных кнопках). Компоненты системы — `apps/mobile/src/components/`
+(ProductCard, ProductGallery, SearchBar, SearchMethodButton, GlassContainer,
+GlassTabBar, PriceLabel, Rating, FavoriteButton, AddToCartButton, FilterChip,
+MarketplaceBadge, Skeleton, EmptyState, ErrorState и служебные Icon/Logo/
+ScreenHeader). Стекло реализовано по фактической цепочке: нативный Liquid Glass
+(`expo-glass-effect`, iOS 26+) → `expo-blur`+tint → непрозрачная поверхность;
+Reduce Transparency принудительно даёт solid-вариант с той же геометрией;
+стекло никогда не накладывается на фото, поверхность карточек и текст цен.
+Анимации — `apps/mobile/src/animations/motion.ts` + `presets.ts` (токены §12
+ниже; при Reduce Motion длительности обнуляются). Детали и ограничения —
+в `docs/architecture/MOBILE_ARCHITECTURE.md`.
+
 ## Главный визуальный ориентир (решение владельца, 2026-12-22)
 
 Главный референс системы — тёмный экран результатов поиска (Premium Dark UI,

@@ -6,6 +6,7 @@
 
 - `apps/web` — адаптивное React/Vite-приложение, статический SPA/PWA build для отдельного сайта; `VITE_API_BASE_URL` задаёт публичный HTTPS API-origin или same-host путь `/api` на этапе сборки (без секрета); пустое значение оставляет same-origin маршруты.
 - `apps/api` — Fastify API, ограничение частоты запросов, CSP/security headers, валидация ввода, соединение с MCP, PostgreSQL и Redis.
+- `apps/mobile` — нативное React Native/Expo-приложение (iOS/Android, без WebView): дизайн-система Palette A в светлой и тёмной темах, Liquid Glass с fallback, текстовый поиск через существующий BUYWISE API, локальные избранное/корзина/история; поиск по фото/ссылке/артикулу пока честно помечен «не подключено». Архитектура и ограничения: [`docs/architecture/MOBILE_ARCHITECTURE.md`](docs/architecture/MOBILE_ARCHITECTURE.md).
 - `vendor/ru-marketplace-mcp` — закреплённый git submodule исходного MIT-проекта [ru-marketplace-mcp](https://github.com/Vladimir-Human/ru-marketplace-mcp); лицензия и все интеграции/источники остаются в upstream, файлы не копируются и не модифицируются.
 - `docker-compose.yml` — API + MCP + PostgreSQL + Redis; MCP/DB/Redis не публикуют порты на хост, API доступен только через loopback для TLS reverse proxy.
 
@@ -45,6 +46,7 @@ curl -sS http://127.0.0.1:3001/healthz
 curl -sS http://127.0.0.1:3001/api/status
 npm test
 npm run build
+npm run typecheck:mobile # TypeScript мобильного приложения
 ```
 
 `/healthz` — liveness API, `/api/status` — проверка соединений (не проверка доступности каждого магазина). API ограничивает частоту `/api/search` и `/api/basket/compare`. Не публикуйте MCP-порт; используйте TLS reverse proxy перед API, firewall, секреты хостинга и резервное копирование volumes. Если TLS-proxy работает не на loopback, укажите узкий `TRUST_PROXY` (IP/CIDR proxy), не `*`. Список `WEB_ORIGINS` нужен только при cross-origin запросах; не указывайте произвольные сайты.
@@ -72,4 +74,4 @@ npm run build
 
 ## Тесты и лицензии
 
-`npm test` — unit-тесты парсинга ограничений и нормализации предложений; `npm run build` — TypeScript API + frontend. Полный тест live-магазинов требует работающего MCP, сетевого выхода с хоста и отдельной проверки каждого источника. Лицензия upstream MIT доступна в `vendor/ru-marketplace-mcp/LICENSE`; см. также `LICENSE-NOTICE.md` и условия магазинов.
+`npm test` — unit-тесты парсинга ограничений и нормализации предложений (api+web), а также 66 тестов мобильного приложения (токены/контраст, группировка, мапперы, хранилище, сторы, экраны); `npm run build` — TypeScript API + frontend. Аудит CI скоуплен на поддеревья api+web; транзитивные рекомендации build-time зависимостей Expo/Jest — см. `MOBILE_ARCHITECTURE.md`. Полный тест live-магазинов требует работающего MCP, сетевого выхода с хоста и отдельной проверки каждого источника. Лицензия upstream MIT доступна в `vendor/ru-marketplace-mcp/LICENSE`; см. также `LICENSE-NOTICE.md` и условия магазинов.

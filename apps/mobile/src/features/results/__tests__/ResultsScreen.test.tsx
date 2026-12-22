@@ -1,0 +1,76 @@
+import React from 'react';
+import { render, fireEvent, screen } from '@testing-library/react-native';
+import { ThemeProvider } from '../../../theme/ThemeProvider';
+import { ResultsScreen } from '../ResultScreens';
+import { useSearchStore } from '../../../stores/useSearchStore';
+import { DEFAULT_FILTERS } from '../grouping';
+import type { Offer, SearchResult } from '../../../types/offer';
+
+const exactWb: Offer = {
+  id: '1', stableKey: 'wb|https://example.com/1', source: 'Wildberries', title: 'Наушники WB',
+  priceRub: 1000, url: 'https://example.com/1', seller: null, inStock: true, observedAt: null, comparable: true,
+};
+const exactOzon: Offer = {
+  id: '2', stableKey: 'ozon|https://example.com/2', source: 'Ozon', title: 'Наушники Ozon',
+  priceRub: 1200, url: 'https://example.com/2', seller: null, inStock: true, observedAt: null, comparable: true,
+};
+const otherDns: Offer = {
+  id: '3', stableKey: 'dns|https://example.com/3', source: 'DNS', title: 'Другие наушники',
+  priceRub: 900, url: 'https://example.com/3', seller: null, inStock: false, observedAt: null, comparable: false,
+};
+const unknownPrice: Offer = {
+  id: '4', stableKey: 'wb|https://example.com/4', source: 'Wildberries', title: 'Товар без цены',
+  priceRub: null, url: 'https://example.com/4', seller: null, inStock: true, observedAt: null, comparable: false,
+};
+
+const result: SearchResult = {
+  query: 'наушники',
+  offers: [exactWb, exactOzon, otherDns, unknownPrice],
+  cheapestComparable: exactWb,
+  sourceOutcomes: [],
+  complete: true,
+  warnings: [],
+  checkedAt: '2026-12-22T10:00:00Z',
+  maxPriceRub: null,
+  preferredBrands: [],
+};
+
+beforeEach(() => {
+  useSearchStore.setState({
+    request: { mode: 'text', query: 'наушники' },
+    status: 'success',
+    result,
+    error: null,
+    filters: { ...DEFAULT_FILTERS },
+  });
+});
+
+describe('ResultsScreen', () => {
+  it('groups exact offers, shows cheapest and real price spread', async () => {
+    await render(
+      <ThemeProvider>
+        <ResultsScreen />
+      </ThemeProvider>,
+    );
+    expect(await screen.findByText('Тот же товар')).toBeTruthy();
+    expect(screen.getByText('Другие предложения')).toBeTruthy();
+    expect(screen.getByText('Наушники WB')).toBeTruthy();
+    expect(screen.getByText('Другие наушники')).toBeTruthy();
+    expect(screen.getByText(/Самый доступный/)).toBeTruthy();
+    expect(screen.getByText(/Разница цен/)).toBeTruthy();
+    expect(screen.getAllByText(/200 ₽/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('filters out-of-stock offers when the stock filter is on', async () => {
+    await render(
+      <ThemeProvider>
+        <ResultsScreen />
+      </ThemeProvider>,
+    );
+    expect(await screen.findByText('Другие наушники')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Только в наличии'));
+    expect(useSearchStore.getState().filters.inStockOnly).toBe(true);
+    expect(screen.queryByText('Другие наушники')).toBeNull();
+  });
+});

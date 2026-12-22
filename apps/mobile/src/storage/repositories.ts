@@ -1,0 +1,111 @@
+import type { CartItem, FavoriteItem, HistoryEntry } from '../types/offer';
+import type { ThemeMode } from '../theme/tokens';
+import { asyncStorageAdapter, type StorageAdapter } from './adapter';
+
+/**
+ * Local persistence repositories (guest mode).
+ * Interfaces are deliberately account-agnostic so a future backend sync can
+ * implement the same contracts (see docs/architecture/MOBILE_ARCHITECTURE.md).
+ * No secrets are ever stored here.
+ */
+export const STORAGE_KEYS = {
+  favorites: 'buywise.favorites.v1',
+  cart: 'buywise.cart.v1',
+  history: 'buywise.history.v1',
+  themeMode: 'buywise.themeMode.v1',
+  profile: 'buywise.profile.v1',
+  marketplaces: 'buywise.marketplaces.v1',
+  adultOnly: 'buywise.adultOnly.v1',
+} as const;
+
+export interface LocalProfile {
+  firstName: string;
+  lastName: string;
+  city: string;
+}
+
+export interface ShopSettings {
+  themeMode: ThemeMode;
+  profile: LocalProfile;
+  /** Preferred marketplace keys; empty = all available sources (default). */
+  marketplaceKeys: string[];
+  /** Local filter preference: show adult-only categories where the shop supports it. */
+  adultOnly?: boolean;
+}
+
+const DEFAULT_SETTINGS: ShopSettings = {
+  themeMode: 'system',
+  profile: { firstName: '', lastName: '', city: 'Изобильный' },
+  marketplaceKeys: [],
+  adultOnly: false,
+};
+
+async function readJson<T>(adapter: StorageAdapter, key: string, fallback: T): Promise<T> {
+  try {
+    const raw = await adapter.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+async function writeJson<T>(adapter: StorageAdapter, key: string, value: T): Promise<void> {
+  await adapter.setItem(key, JSON.stringify(value));
+}
+
+export interface FavoritesRepository {
+  load(): Promise<FavoriteItem[]>;
+  save(items: FavoriteItem[]): Promise<void>;
+}
+export interface CartRepository {
+  load(): Promise<CartItem[]>;
+  save(items: CartItem[]): Promise<void>;
+}
+export interface HistoryRepository {
+  load(): Promise<HistoryEntry[]>;
+  save(entries: HistoryEntry[]): Promise<void>;
+}
+export interface SettingsRepository {
+  load(): Promise<ShopSettings>;
+  save(settings: ShopSettings): Promise<void>;
+}
+
+export function createRepositories(adapter: StorageAdapter = asyncStorageAdapter) {
+  const favorites: FavoritesRepository = {
+    load: () => readJson<FavoriteItem[]>(adapter, STORAGE_KEYS.favorites, []),
+    save: (items) => writeJson(adapter, STORAGE_KEYS.favorites, items),
+  };
+  const cart: CartRepository = {
+    load: () => readJson<CartItem[]>(adapter, STORAGE_KEYS.cart, []),
+    save: (items) => writeJson(adapter, STORAGE_KEYS.cart, items),
+  };
+  const history: HistoryRepository = {
+    load: () => readJson<HistoryEntry[]>(adapter, STORAGE_KEYS.history, []),
+    save: (entries) => writeJson(adapter, STORAGE_KEYS.history, entries),
+  };
+  const settings: SettingsRepository = {
+    load: async () => {
+      const themeMode = (await adapter.getItem(STORAGE_KEYS.themeMode)) as ThemeMode | null;
+      const profile = await readJson<LocalProfile>(adapter, STORAGE_KEYS.profile, DEFAULT_SETTINGS.profile);
+      const marketplaceKeys = await readJson<string[]>(adapter, STORAGE_KEYS.marketplaces, []);
+      const adultOnlyRaw = await adapter.getItem(STORAGE_KEYS.adultOnly);
+      return {
+        themeMode: themeMode === 'light' || themeMode === 'dark' || themeMode === 'system' ? themeMode : 'system',
+        profile,
+        marketplaceKeys,
+        adultOnly: adultOnlyRaw === 'true',
+      };
+    },
+    save: async (next) => {
+      await adapter.setItem(STORAGE_KEYS.themeMode, next.themeMode);
+      await writeJson(adapter, STORAGE_KEYS.profile, next.profile);
+      await writeJson(adapter, STORAGE_KEYS.marketplaces, next.marketplaceKeys);
+      await adapter.setItem(STORAGE_KEYS.adultOnly, next.adultOnly ? 'true' : 'false');
+    },
+  };
+  return { favorites, cart, history, settings };
+}
+
+/** Default repositories bound to device AsyncStorage. */
+export const repositories = createRepositories();

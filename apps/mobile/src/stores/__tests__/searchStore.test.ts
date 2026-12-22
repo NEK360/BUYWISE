@@ -1,0 +1,106 @@
+import { ApiError } from '../../api/errors';
+import type { SearchResult } from '../../types/offer';
+
+const mockSearchText = jest.fn();
+const mockSearchByPhoto = jest.fn();
+const mockSearchByLink = jest.fn();
+const mockSearchByCode = jest.fn();
+
+jest.mock('../../services/SearchService', () => ({
+  searchService: {
+    searchText: (...args: unknown[]) => mockSearchText(...args),
+    searchByPhoto: (...args: unknown[]) => mockSearchByPhoto(...args),
+    searchByLink: (...args: unknown[]) => mockSearchByLink(...args),
+    searchByCode: (...args: unknown[]) => mockSearchByCode(...args),
+  },
+}));
+
+// eslint-disable-next-line import/first
+import { useSearchStore } from '../useSearchStore';
+// eslint-disable-next-line import/first
+import { searchService } from '../../services/SearchService';
+
+const result: SearchResult = {
+  query: 'наушники',
+  offers: [],
+  cheapestComparable: null,
+  sourceOutcomes: [],
+  complete: true,
+  warnings: [],
+  checkedAt: '2026-12-22T10:00:00.000Z',
+  maxPriceRub: null,
+  preferredBrands: [],
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  useSearchStore.setState({ request: null, status: 'idle', result: null, error: null });
+  void searchService;
+});
+
+describe('useSearchStore', () => {
+  it('runs a text search to success', async () => {
+    mockSearchText.mockResolvedValueOnce(result);
+    const store = useSearchStore.getState();
+    store.start({ mode: 'text', query: 'наушники', sources: ['wb'], inStockOnly: true });
+    expect(useSearchStore.getState().status).toBe('idle');
+    await store.execute();
+    expect(mockSearchText).toHaveBeenCalledWith(
+      { query: 'наушники', sources: ['wb'], inStockOnly: true },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(useSearchStore.getState().status).toBe('success');
+    expect(useSearchStore.getState().result).toBe(result);
+  });
+
+  it('surfaces API errors as typed errors with result cleared', async () => {
+    mockSearchText.mockRejectedValueOnce(
+      new ApiError('backend', 'Сервер недоступен', { code: 'marketplace_unavailable' }),
+    );
+    const store = useSearchStore.getState();
+    store.start({ mode: 'text', query: 'наушники' });
+    await store.execute();
+    const s = useSearchStore.getState();
+    expect(s.status).toBe('error');
+    expect(s.result).toBeNull();
+    expect(s.error).toMatchObject({ kind: 'backend', code: 'marketplace_unavailable' });
+  });
+
+  it('returns to idle when cancelled mid-flight', async () => {
+    mockSearchText.mockImplementationOnce(
+      (_params: unknown, opts: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          opts.signal.addEventListener('abort', () => reject(new ApiError('aborted', 'Поиск отменён.')));
+        }),
+    );
+    const store = useSearchStore.getState();
+    store.start({ mode: 'text', query: 'наушники' });
+    const pending = store.execute();
+    // execute() sets running synchronously before the first await resolves.
+    expect(useSearchStore.getState().status).toBe('running');
+    store.cancel();
+    await pending;
+    expect(useSearchStore.getState().status).toBe('idle');
+    expect(useSearchStore.getState().error).toBeNull();
+  });
+
+  it('routes photo searches to the service and records not_connected', async () => {
+    mockSearchByPhoto.mockRejectedValueOnce(
+      new ApiError('not_connected', 'Поиск по фотографии пока не подключён на сервере.', {
+        code: 'backend_not_connected',
+      }),
+    );
+    const store = useSearchStore.getState();
+    store.start({ mode: 'photo', photoUri: 'file:///tmp/photo.jpg' });
+    await store.execute();
+    expect(mockSearchByPhoto).toHaveBeenCalledWith('file:///tmp/photo.jpg', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(useSearchStore.getState().status).toBe('error');
+    expect(useSearchStore.getState().error?.kind).toBe('not_connected');
+  });
+
+  it('keeps filter updates isolated', () => {
+    useSearchStore.getState().setFilters({ maxPriceRub: 5000, sort: 'priceAsc' });
+    expect(useSearchStore.getState().filters.maxPriceRub).toBe(5000);
+    expect(useSearchStore.getState().filters.sort).toBe('priceAsc');
+  });
+});

@@ -1,0 +1,571 @@
+import { useMemo, useState } from 'react';
+import { Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
+import * as Clipboard from 'expo-clipboard';
+import { useTheme } from '../../theme/ThemeProvider';
+import { ScreenHeader } from '../../components/ScreenHeader';
+import { SearchBar } from '../../components/SearchBar';
+import { FilterChip } from '../../components/FilterChip';
+import { Icon } from '../../components/Icon';
+import { AddToCartButton } from '../../components/AddToCartButton';
+import { GlassContainer } from '../../components/GlassContainer';
+import { ModeSegment } from './ModeSegment';
+import { useShopStore } from '../../stores/useShopStore';
+import { useSearchStore } from '../../stores/useSearchStore';
+import { sourcesForKeys, MARKETPLACE_OPTIONS } from '../marketplaces/marketplaces';
+import { titleForKey } from '../marketplaces/marketplaces';
+import type { SearchMode } from '../../types/offer';
+import { useReduceMotion } from '../../hooks/useAccessibility';
+
+/** Sanity cap for the optional budget filter (client-side only; backend intent parses budgets from the query too). */
+const MAX_BUDGET_RUB = 100_000_000;
+
+function ScreenShell({
+  title,
+  subtitle,
+  mode,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  mode: SearchMode;
+  children: React.ReactNode;
+}) {
+  const theme = useTheme();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  return (
+    <ScrollView
+      style={{ flex: 1, backgroundColor: theme.colors.background }}
+      contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: 120 }}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
+      <ScreenHeader title={title} subtitle={subtitle} onBack={() => router.back()} />
+      <View style={{ paddingHorizontal: theme.spacing.screen, marginTop: theme.spacing.md }}>
+        <ModeSegment active={mode} />
+      </View>
+      {children}
+    </ScrollView>
+  );
+}
+
+function SectionLabel({ children }: { children: string }) {
+  const theme = useTheme();
+  return (
+    <Text style={[theme.typography.caption, { color: theme.colors.textSecondary, letterSpacing: 0.4, marginBottom: theme.spacing.sm }]}>
+      {children.toUpperCase()}
+    </Text>
+  );
+}
+
+/** Multi-select chip row of marketplaces (shared by text/link/sku screens). */
+function MarketplacePicker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const theme = useTheme();
+  return (
+    <View>
+      <SectionLabel>Маркетплейсы</SectionLabel>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm }}>
+        {MARKETPLACE_OPTIONS.map((o) => {
+          const selected = value.includes(o.key);
+          return (
+            <FilterChip
+              key={o.key}
+              label={o.title}
+              selected={selected}
+              onPress={() => onChange(selected ? value.filter((k) => k !== o.key) : [...value, o.key])}
+            />
+          );
+        })}
+      </View>
+      <Text style={[theme.typography.caption, { marginTop: theme.spacing.sm }]}>
+        {value.length === 0
+          ? 'Выбираются все доступные магазины сервера.'
+          : `Выбрано: ${value.map(titleForKey).join(', ')}`}
+      </Text>
+    </View>
+  );
+}
+
+function BudgetField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const theme = useTheme();
+  const { colors, typography, spacing, radii } = theme;
+  const parsed = value.trim() ? Number(value.replace(/[^\d]/g, '')) : null;
+  const error = parsed !== null && (!Number.isFinite(parsed) || parsed < 1 || parsed > MAX_BUDGET_RUB);
+  return (
+    <View>
+      <SectionLabel>Бюджет, ₽ (необязательно)</SectionLabel>
+      <TextInput
+        value={value}
+        onChangeText={(t) => onChange(t.replace(/[^\d]/g, ''))}
+        placeholder="Например 20000"
+        placeholderTextColor={colors.textSecondary}
+        keyboardType="number-pad"
+        style={[
+          typography.bodyLg,
+          {
+            minHeight: 56,
+            borderRadius: radii.md,
+            backgroundColor: colors.surface,
+            borderWidth: 1,
+            borderColor: error ? colors.error : colors.border,
+            paddingHorizontal: spacing.lg,
+            color: colors.textPrimary,
+          },
+        ]}
+        accessibilityLabel="Максимальный бюджет в рублях"
+      />
+      {error ? (
+        <Text style={[typography.caption, { color: colors.error, marginTop: spacing.xs }]}>
+          Укажите сумму от 1 до {MAX_BUDGET_RUB.toLocaleString('ru-RU')} ₽.
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function nowSettings() {
+  const s = useShopStore.getState();
+  return s.marketplaceKeys;
+}
+
+export function TextSearchScreen() {
+  const theme = useTheme();
+  const router = useRouter();
+  const [query, setQuery] = useState('');
+  const [budget, setBudget] = useState('');
+  const [marketplaces, setMarketplaces] = useState<string[]>(() => nowSettings());
+  const [inStockOnly, setInStockOnly] = useState(false);
+  const valid = query.trim().length >= 2;
+  const budgetValue = budget.trim() ? Number(budget.replace(/[^\d]/g, '')) : null;
+  const budgetValid = budgetValue === null || (Number.isFinite(budgetValue) && budgetValue >= 1 && budgetValue <= MAX_BUDGET_RUB);
+
+  const submit = (q: string) => {
+    const trimmed = q.trim();
+    if (trimmed.length < 2) return;
+    useShopStore.getState().addHistory({ mode: 'text', label: trimmed, query: trimmed });
+    useSearchStore.getState().start({
+      mode: 'text',
+      query: trimmed,
+      sources: sourcesForKeys(marketplaces),
+      inStockOnly: inStockOnly || undefined,
+    });
+    useSearchStore.getState().setFilters({
+      maxPriceRub: budgetValid ? budgetValue : null,
+    });
+    router.push('/processing');
+  };
+
+  const suggestions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q.length >= 2
+      ? [
+          { title: `${query.trim()} купить`, hint: 'С уточнением покупки' },
+          { title: query.trim(), hint: 'Точный запрос' },
+          { title: `${query.trim()} цена`, hint: 'С акцентом на цену' },
+        ]
+      : [];
+  }, [query]);
+
+  return (
+    <ScreenShell title="Поиск" subtitle="Текст, название или бренд — найдём предложения магазинов." mode="text">
+      <View style={{ paddingHorizontal: theme.spacing.screen, marginTop: theme.spacing.lg, gap: theme.spacing.xl }}>
+        <SearchBar value={query} onChangeText={setQuery} onSubmit={() => submit(query)} placeholder="Что ищите?" autoFocus testID="search-input" />
+        {!valid && query.length > 0 ? (
+          <Text style={[theme.typography.caption, { color: theme.colors.error }]}>Минимум 2 символа.</Text>
+        ) : null}
+        {suggestions.length ? (
+          <View>
+            <SectionLabel>Подсказки</SectionLabel>
+            <View style={{ gap: theme.spacing.sm }}>
+              {suggestions.map((s) => (
+                <Pressable
+                  key={s.title}
+                  accessibilityRole="button"
+                  accessibilityLabel={s.title}
+                  onPress={() => submit(s.title)}
+                  style={({ pressed }) => ({
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: theme.spacing.md,
+                    padding: theme.spacing.md,
+                    borderRadius: theme.radii.md,
+                    backgroundColor: theme.colors.surface,
+                    borderWidth: 1,
+                    borderColor: theme.colors.border,
+                    opacity: pressed ? 0.8 : 1,
+                  })}
+                >
+                  <Icon name="search" size={20} color={theme.colors.accent} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={theme.typography.headline} numberOfLines={1}>
+                      {s.title}
+                    </Text>
+                    <Text style={theme.typography.caption}>{s.hint}</Text>
+                  </View>
+                  <Icon name="chevronRight" size={18} color={theme.colors.textSecondary} />
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        ) : null}
+        <BudgetField value={budget} onChange={setBudget} />
+        <MarketplacePicker value={marketplaces} onChange={setMarketplaces} />
+        <FilterChip label="Только в наличии" selected={inStockOnly} onPress={() => setInStockOnly((v) => !v)} />
+        <AddToCartButton
+          variant="primary"
+          label={valid && budgetValid ? 'Найти' : 'Найти'}
+          onPress={() => submit(query)}
+        />
+        <Text style={[theme.typography.caption, { color: theme.colors.textSecondary, textAlign: 'center' }]}>
+          Цены и наличие уточняйте на странице товара в магазине.
+        </Text>
+      </View>
+    </ScreenShell>
+  );
+}
+
+export function PhotoSearchScreen() {
+  const theme = useTheme();
+  const router = useRouter();
+  const [uri, setUri] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reduceMotion = useReduceMotion();
+
+  const pick = async (fromCamera: boolean) => {
+    setError(null);
+    try {
+      const perm = fromCamera
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        setError(
+          fromCamera
+            ? 'Нет доступа к камере. Разрешите его в настройках приложения.'
+            : 'Нет доступа к галерее. Разрешите его в настройках приложения.',
+        );
+        return;
+      }
+      const result = fromCamera
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8 })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+      if (!result.canceled && result.assets[0]?.uri) {
+        setUri(result.assets[0].uri);
+      }
+    } catch {
+      setError('Не удалось открыть изображение. Попробуйте ещё раз.');
+    }
+  };
+
+  const search = () => {
+    if (!uri) return;
+    useShopStore.getState().addHistory({ mode: 'photo', label: 'Поиск по фото' });
+    useSearchStore.getState().start({ mode: 'photo', photoUri: uri });
+    router.push('/photo-processing');
+  };
+
+  return (
+    <ScreenShell title="Поиск по фото" subtitle="Сфотографируйте товар или выберите снимок из галереи." mode="photo">
+      <View style={{ paddingHorizontal: theme.spacing.screen, marginTop: theme.spacing.lg, gap: theme.spacing.xl }}>
+        {uri ? (
+          <View>
+            <View
+              style={{
+                borderRadius: theme.radii.lg,
+                overflow: 'hidden',
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+              }}
+            >
+              <Image source={{ uri }} style={{ width: '100%', aspectRatio: 4 / 3, backgroundColor: theme.colors.surfaceSecondary }} contentFit="cover" transition={reduceMotion ? 0 : 160} />
+            </View>
+            <View style={{ flexDirection: 'row', gap: theme.spacing.md, marginTop: theme.spacing.md }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Заменить фото"
+                onPress={() => setUri(null)}
+                style={({ pressed }) => ({
+                  flex: 1,
+                  minHeight: 52,
+                  borderRadius: theme.radii.full,
+                  backgroundColor: theme.colors.surface,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: pressed ? 0.8 : 1,
+                })}
+              >
+                <Text style={theme.typography.buttonMd}>Заменить</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Удалить фото"
+                onPress={() => setUri(null)}
+                style={({ pressed }) => ({
+                  width: 52,
+                  height: 52,
+                  borderRadius: theme.radii.full,
+                  backgroundColor: theme.colors.surface,
+                  borderWidth: 1,
+                  borderColor: theme.colors.border,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: pressed ? 0.8 : 1,
+                })}
+              >
+                <Icon name="trash" size={21} color={theme.colors.error} />
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <View style={{ gap: theme.spacing.md }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Сфотографировать товар"
+              onPress={() => void pick(true)}
+              style={({ pressed }) => ({
+                height: 150,
+                borderRadius: theme.radii.lg,
+                backgroundColor: theme.colors.surface,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: theme.spacing.sm,
+                opacity: pressed ? 0.85 : 1,
+              })}
+            >
+              <Icon name="camera" size={34} color={theme.colors.accent} />
+              <Text style={theme.typography.title3}>Сделать фото</Text>
+              <Text style={theme.typography.caption}>Откроется камера устройства</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Выбрать фото из галереи"
+              onPress={() => void pick(false)}
+              style={({ pressed }) => ({
+                height: 150,
+                borderRadius: theme.radii.lg,
+                backgroundColor: theme.colors.surface,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: theme.spacing.sm,
+                opacity: pressed ? 0.85 : 1,
+              })}
+            >
+              <Icon name="imageOff" size={34} color={theme.colors.accent} />
+              <Text style={theme.typography.title3}>Выбрать из галереи</Text>
+              <Text style={theme.typography.caption}>JPEG или PNG со снимком товара</Text>
+            </Pressable>
+          </View>
+        )}
+        {error ? <Text style={[theme.typography.caption, { color: theme.colors.error }]}>{error}</Text> : null}
+        {uri ? <AddToCartButton variant="primary" label="Найти похожие" onPress={search} /> : null}
+        <GlassContainer radius={theme.radii.lg} strong={false} style={{ padding: theme.spacing.lg }}>
+          <View style={{ flexDirection: 'row', gap: theme.spacing.md }}>
+            <Icon name="sparkles" size={22} color={theme.colors.accent} />
+            <View style={{ flex: 1 }}>
+              <Text style={theme.typography.headline}>Как проходит поиск по фото</Text>
+              <Text style={[theme.typography.bodySm, { marginTop: 4 }]}>
+                Приложению нужно определить товар на снимке и сравнить его с витринами магазинов. Этот способ появится,
+                когда будет подключён серверный поиск по фото.
+              </Text>
+            </View>
+          </View>
+        </GlassContainer>
+      </View>
+    </ScreenShell>
+  );
+}
+
+function isHttpsUrl(text: string): boolean {
+  try {
+    const u = new URL(text.trim());
+    return u.protocol === 'https:' && Boolean(u.hostname) && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
+
+export function LinkSearchScreen() {
+  const theme = useTheme();
+  const router = useRouter();
+  const [url, setUrl] = useState('');
+  const [marketplaces, setMarketplaces] = useState<string[]>(() => nowSettings());
+  const valid = isHttpsUrl(url);
+
+  const submit = () => {
+    if (!valid) return;
+    useShopStore.getState().addHistory({ mode: 'link', label: 'Поиск по ссылке', url: url.trim() });
+    useSearchStore.getState().start({ mode: 'link', url: url.trim(), sources: sourcesForKeys(marketplaces) });
+    router.push('/processing');
+  };
+
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const paste = async () => {
+    try {
+      const text = await Clipboard.getStringAsync();
+      if (text) setUrl(text.trim());
+    } catch {
+      setErrorText('Не удалось прочитать буфер обмена.');
+    }
+  };
+
+  return (
+    <ScreenShell title="Поиск по ссылке" subtitle="Вставьте ссылку на товар — откроется страница поиска." mode="link">
+      <View style={{ paddingHorizontal: theme.spacing.screen, marginTop: theme.spacing.lg, gap: theme.spacing.xl }}>
+        <View>
+          <SectionLabel>Ссылка на товар (https)</SectionLabel>
+          <TextInput
+            value={url}
+            onChangeText={setUrl}
+            placeholder="https://…"
+            placeholderTextColor={theme.colors.textSecondary}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            style={[
+              theme.typography.bodyLg,
+              {
+                minHeight: 56,
+                borderRadius: theme.radii.md,
+                backgroundColor: theme.colors.surface,
+                borderWidth: 1,
+                borderColor: url && !valid ? theme.colors.error : theme.colors.border,
+                paddingHorizontal: theme.spacing.lg,
+                color: theme.colors.textPrimary,
+              },
+            ]}
+            accessibilityLabel="Ссылка на товар"
+            returnKeyType="search"
+            onSubmitEditing={submit}
+          />
+          {url && !valid ? (
+            <Text style={[theme.typography.caption, { color: theme.colors.error, marginTop: theme.spacing.xs }]}>
+              Нужна полная ссылка, начинающаяся с https://
+            </Text>
+          ) : null}
+          {errorText ? <Text style={[theme.typography.caption, { color: theme.colors.error }]}>{errorText}</Text> : null}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Вставить из буфера обмена"
+          onPress={paste}
+          style={({ pressed }) => ({
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: theme.spacing.sm,
+            alignSelf: 'flex-start',
+            minHeight: 48,
+            paddingHorizontal: theme.spacing.lg,
+            borderRadius: theme.radii.full,
+            backgroundColor: theme.colors.surfaceSecondary,
+            opacity: pressed ? 0.8 : 1,
+          })}
+        >
+          <Icon name="link" size={18} color={theme.colors.accent} />
+          <Text style={[theme.typography.buttonMd, { color: theme.colors.accent }]}>Вставить</Text>
+        </Pressable>
+        <MarketplacePicker value={marketplaces} onChange={setMarketplaces} />
+        <AddToCartButton variant="primary" label="Найти товар" onPress={submit} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Открыть ссылку в браузере"
+          disabled={!valid}
+          onPress={() => void Linking.openURL(url.trim())}
+          style={({ pressed }) => ({ opacity: valid ? (pressed ? 0.7 : 1) : 0.4, alignSelf: 'center' })}
+        >
+          <Text style={[theme.typography.buttonMd, { color: theme.colors.accent }]}>Открыть ссылку в браузере</Text>
+        </Pressable>
+      </View>
+    </ScreenShell>
+  );
+}
+
+export function SkuSearchScreen() {
+  const theme = useTheme();
+  const router = useRouter();
+  const [code, setCode] = useState('');
+  const [marketplaces, setMarketplaces] = useState<string[]>(() => nowSettings());
+  const [storeHint, setStoreHint] = useState<string | null>(null);
+  const valid = code.trim().length >= 3;
+
+  const submit = () => {
+    if (!valid) return;
+    useShopStore.getState().addHistory({ mode: 'sku', label: code.trim(), query: code.trim() });
+    useSearchStore.getState().start({
+      mode: 'sku',
+      code: code.trim(),
+      storeHint,
+      sources: sourcesForKeys(marketplaces),
+      query: code.trim(),
+    });
+    router.push('/processing');
+  };
+
+  return (
+    <ScreenShell title="Поиск по артикулу" subtitle="Номер товара из карточки магазина." mode="sku">
+      <View style={{ paddingHorizontal: theme.spacing.screen, marginTop: theme.spacing.lg, gap: theme.spacing.xl }}>
+        <View>
+          <SectionLabel>Артикул</SectionLabel>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm }}>
+            <TextInput
+              value={code}
+              onChangeText={setCode}
+              placeholder="Например 123456789"
+              placeholderTextColor={theme.colors.textSecondary}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              style={[
+                theme.typography.bodyLg,
+                {
+                  flex: 1,
+                  minHeight: 56,
+                  borderRadius: theme.radii.md,
+                  backgroundColor: theme.colors.surface,
+                  borderWidth: 1,
+                  borderColor: code && !valid ? theme.colors.error : theme.colors.border,
+                  paddingHorizontal: theme.spacing.lg,
+                  color: theme.colors.textPrimary,
+                },
+              ]}
+              accessibilityLabel="Артикул товара"
+              returnKeyType="search"
+              onSubmitEditing={submit}
+            />
+            <View style={{ width: 56, height: 56, borderRadius: theme.radii.md, backgroundColor: theme.colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="barcode" size={24} color={theme.colors.textSecondary} />
+            </View>
+          </View>
+          {code && !valid ? (
+            <Text style={[theme.typography.caption, { color: theme.colors.error, marginTop: theme.spacing.xs }]}>
+              Минимум 3 символа.
+            </Text>
+          ) : null}
+        </View>
+        <View>
+          <SectionLabel>Магазин (необязательно)</SectionLabel>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm }}>
+            <FilterChip label="Не указано" selected={storeHint === null} onPress={() => setStoreHint(null)} />
+            {MARKETPLACE_OPTIONS.map((o) => (
+              <FilterChip
+                key={o.key}
+                label={o.title}
+                selected={storeHint === o.key}
+                onPress={() => setStoreHint(storeHint === o.key ? null : o.key)}
+              />
+            ))}
+          </View>
+        </View>
+        <MarketplacePicker value={marketplaces} onChange={setMarketplaces} />
+        <AddToCartButton variant="primary" label="Найти по артикулу" onPress={submit} />
+      </View>
+    </ScreenShell>
+  );
+}
