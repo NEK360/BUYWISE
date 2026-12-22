@@ -81,7 +81,7 @@ export function ProfileScreen() {
             <View style={{ flexDirection: 'row', gap: spacing.md }}>
               <Icon name="crown" size={22} color={colors.accent} />
               <View style={{ flex: 1 }}>
-                <Text style={typography.headline}>BUYWISE Premium</Text>
+                <Text style={typography.headline}>Премиум BUYWISE</Text>
                 <Text style={[typography.bodySm, { marginTop: 4 }]}>Платные возможности пока не подключены. Поиск и сравнение остаются бесплатными; цена подписки не установлена.</Text>
               </View>
             </View>
@@ -100,7 +100,7 @@ export function ProfileScreen() {
             onPress={() => router.push('/marketplaces')}
           />
           <ProfileRow icon="clock" title="История поиска" subtitle={`${historyCount} записей на этом устройстве`} onPress={() => router.push('/history')} />
-          <ProfileRow icon="crown" title="BUYWISE Premium" subtitle="Скоро. Без обязательной подписки для поиска" onPress={() => router.push('/premium')} />
+          <ProfileRow icon="crown" title="Премиум BUYWISE" subtitle="Скоро. Без обязательной подписки для поиска" onPress={() => router.push('/premium')} />
 
           <View>
             <Text style={[typography.headline, { marginBottom: spacing.sm }]}>Тема оформления</Text>
@@ -419,7 +419,7 @@ export function PremiumScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <View style={{ paddingTop: insets.top + 8 }}>
-        <ScreenHeader title="BUYWISE Premium" subtitle="Подписка без платежей на этом этапе" onBack={() => router.back()} />
+        <ScreenHeader title="Премиум BUYWISE" subtitle="Подписка без платежей на этом этапе" onBack={() => router.back()} />
       </View>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: spacing.screen, paddingTop: spacing.lg, paddingBottom: 60 }}>
         <View
@@ -445,16 +445,16 @@ export function PremiumScreen() {
           >
             <Icon name="crown" size={34} color={colors.onAccent} />
           </View>
-          <Text style={[typography.title2, { textAlign: 'center' }]}>Premium скоро</Text>
+          <Text style={[typography.title2, { textAlign: 'center' }]}>Премиум скоро</Text>
           <Text style={[typography.bodySm, { textAlign: 'center', marginTop: spacing.sm }]}>
-            Premium уберёт рекламную паузу во время поиска по фото. Цены подписки пока не установлены и не показываются:
+            Премиум уберёт рекламную паузу во время поиска по фото. Цены подписки пока не установлены и не показываются:
             они появятся после расчёта себестоимости сервиса.
           </Text>
         </View>
 
         <View style={{ gap: spacing.md, marginTop: spacing.xl }}>
           <PremiumBenefit title="Без рекламной паузы при поиске по фото" text="Реклама никогда не задерживает уже выполненный поиск и не блокирует приложение." />
-          <PremiumBenefit title="Поиск всегда бесплатный" text="Premium не требуется для текстового поиска, сравнения цен, избранного и корзины." />
+          <PremiumBenefit title="Поиск всегда бесплатный" text="Премиум не требуется для текстового поиска, сравнения цен, избранного и корзины." />
           <PremiumBenefit title="Платежей пока нет" text="Подключение приёма платежей — отдельный этап после проверки экономики подписки." />
         </View>
 

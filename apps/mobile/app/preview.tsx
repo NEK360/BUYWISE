@@ -7,7 +7,7 @@ import { useTheme } from '../src/theme/ThemeProvider';
 
 const PREVIEW_ENABLED = __DEV__ && process.env.EXPO_PUBLIC_BUYWISE_PREVIEW === '1';
 
-/** Local-only launcher for screenshot QA. It is unavailable outside dev preview mode. */
+/** Локальный запуск для проверки экранов; недоступен вне режима разработки. */
 export default function LocalVisualPreviewRoute() {
   const theme = useTheme();
   const router = useRouter();
@@ -38,13 +38,13 @@ export default function LocalVisualPreviewRoute() {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background, paddingTop: insets.top }}>
-      <ScreenHeader title="Локальный visual preview" subtitle="Только development · не production" />
+      <ScreenHeader title="Локальный просмотр интерфейса" subtitle="Только для разработки · не производственная версия" />
       <ScrollView contentContainerStyle={{ padding: theme.spacing.screen, paddingBottom: 40, gap: theme.spacing.md }}>
         <View style={{ padding: theme.spacing.lg, borderRadius: theme.radii.lg, backgroundColor: '#4B3420', borderWidth: 1, borderColor: '#D49A51' }}>
-          <Text style={[theme.typography.headline, { color: '#FFE0A8' }]}>DEMO — вымышленные данные</Text>
+          <Text style={[theme.typography.headline, { color: '#FFE0A8' }]}>ДЕМО — вымышленные данные</Text>
           <Text style={[theme.typography.bodySm, { color: '#FFF1D6', marginTop: 4 }]}>Цены, рейтинги, продавцы и наличие ниже созданы исключительно для локального просмотра интерфейса. Ссылки на магазины и фото не подставлены.</Text>
         </View>
-        <Text style={theme.typography.bodySm}>{seeded ? 'Демо-состояние загружено в существующие Zustand stores.' : 'Подготавливаем изолированное preview-состояние…'}</Text>
+        <Text style={theme.typography.bodySm}>{seeded ? 'Демо-состояние загружено в локальное хранилище приложения.' : 'Подготавливаем изолированное демонстрационное состояние…'}</Text>
         {destinations.map((item) => (
           <Pressable
             key={item.route}

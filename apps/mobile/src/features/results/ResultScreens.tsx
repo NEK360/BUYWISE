@@ -518,7 +518,7 @@ export function PhotoProcessingScreen() {
                 <Text style={typography.headline}>Реклама</Text>
                 <Text style={[typography.bodySm, { marginTop: 4 }]}>
                   Пока идёт только этот поиск по фото, здесь может показываться реклама. Она не задерживает поиск и
-                  исчезнет в Premium.
+                  исчезнет в премиум-версии.
                 </Text>
               </View>
             </View>

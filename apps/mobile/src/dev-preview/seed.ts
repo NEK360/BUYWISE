@@ -4,39 +4,39 @@ import { useSearchStore } from '../stores/useSearchStore';
 import { useShopStore } from '../stores/useShopStore';
 
 /**
- * Fake values used exclusively by the gated local visual-preview route.
- * Source and title are deliberately branded DEMO; no seller URLs/images are
- * supplied, and this module is loaded only when __DEV__ and the local preview
- * environment flag are both enabled.
+ * Вымышленные значения используются только в закрытом локальном маршруте
+ * предварительного просмотра. Источники и названия явно помечены как ДЕМО;
+ * ссылки и изображения продавцов отсутствуют. Модуль загружается только при
+ * включённом __DEV__ и локальном флаге предварительного просмотра.
  */
 const DEMO_OFFERS: Offer[] = [
   {
-    id: 'demo-exact-a', stableKey: 'demo|exact-a', source: 'DEMO · Пример A',
-    title: 'DEMO · Наушники беспроводные X1', priceRub: 24_990, url: null,
-    seller: 'Локальный UI preview', inStock: true, observedAt: '2026-12-22T12:00:00.000Z',
+    id: 'demo-exact-a', stableKey: 'demo|exact-a', source: 'ДЕМО · Пример A',
+    title: 'ДЕМО · Наушники беспроводные X1', priceRub: 24_990, url: null,
+    seller: 'Локальный просмотр интерфейса', inStock: true, observedAt: '2026-12-22T12:00:00.000Z',
     comparable: true, matchKind: 'exact', matchConfidence: 'high', matchReason: 'Демонстрационные данные',
-    article: 'DEMO-X1', rating: 4.8, ratingCount: 120,
+    article: 'ДЕМО-X1', rating: 4.8, ratingCount: 120,
   },
   {
-    id: 'demo-exact-b', stableKey: 'demo|exact-b', source: 'DEMO · Пример B',
-    title: 'DEMO · Наушники X1, версия B', priceRub: 26_490, url: null,
-    seller: 'Локальный UI preview', inStock: true, observedAt: '2026-12-22T12:00:00.000Z',
+    id: 'demo-exact-b', stableKey: 'demo|exact-b', source: 'ДЕМО · Пример B',
+    title: 'ДЕМО · Наушники X1, версия B', priceRub: 26_490, url: null,
+    seller: 'Локальный просмотр интерфейса', inStock: true, observedAt: '2026-12-22T12:00:00.000Z',
     comparable: true, matchKind: 'exact', matchConfidence: 'medium', matchReason: 'Демонстрационные данные',
-    article: 'DEMO-X1', rating: 4.6, ratingCount: 85,
+    article: 'ДЕМО-X1', rating: 4.6, ratingCount: 85,
   },
   {
-    id: 'demo-similar', stableKey: 'demo|similar', source: 'DEMO · Пример C',
-    title: 'DEMO · Наушники похожей категории Y2', priceRub: 19_990, url: null,
-    seller: 'Локальный UI preview', inStock: false, observedAt: '2026-12-22T12:00:00.000Z',
+    id: 'demo-similar', stableKey: 'demo|similar', source: 'ДЕМО · Пример C',
+    title: 'ДЕМО · Наушники похожей категории Y2', priceRub: 19_990, url: null,
+    seller: 'Локальный просмотр интерфейса', inStock: false, observedAt: '2026-12-22T12:00:00.000Z',
     comparable: false, matchKind: 'similar', matchConfidence: 'low', matchReason: 'Демонстрационные данные',
-    article: 'DEMO-Y2', rating: 4.4, ratingCount: 47,
+    article: 'ДЕМО-Y2', rating: 4.4, ratingCount: 47,
   },
   {
-    id: 'demo-alternative', stableKey: 'demo|alternative', source: 'DEMO · Пример D',
-    title: 'DEMO · Альтернативная модель Z3', priceRub: 17_500, url: null,
-    seller: 'Локальный UI preview', inStock: null, observedAt: '2026-12-22T12:00:00.000Z',
+    id: 'demo-alternative', stableKey: 'demo|alternative', source: 'ДЕМО · Пример D',
+    title: 'ДЕМО · Альтернативная модель Z3', priceRub: 17_500, url: null,
+    seller: 'Локальный просмотр интерфейса', inStock: null, observedAt: '2026-12-22T12:00:00.000Z',
     comparable: false, matchKind: 'alternative', matchConfidence: 'low', matchReason: 'Демонстрационные данные',
-    article: 'DEMO-Z3', rating: null, ratingCount: null,
+    article: 'ДЕМО-Z3', rating: null, ratingCount: null,
   },
 ];
 
@@ -45,7 +45,7 @@ export function seedLocalVisualPreview(): void {
   const cheapestComparable = offers.filter((offer) => offer.comparable).sort((a, b) => (a.priceRub ?? Infinity) - (b.priceRub ?? Infinity))[0] ?? null;
   const result: SearchResult = {
     mode: 'text',
-    query: 'DEMO · Наушники X1',
+    query: 'ДЕМО · Наушники X1',
     offers,
     cheapestComparable,
     sourceOutcomes: offers.map((offer) => ({ source: offer.source, status: 'demo', elapsedMs: 0, observedAt: offer.observedAt, errorCode: null, retryAfterS: null })),
@@ -64,7 +64,7 @@ export function seedLocalVisualPreview(): void {
     filters: { ...DEFAULT_FILTERS },
   });
   useShopStore.setState({
-    profile: { firstName: 'DEMO', lastName: 'Preview', city: 'Изобильный' },
+    profile: { firstName: 'ДЕМО', lastName: 'Предпросмотр', city: 'Изобильный' },
     favorites: [
       { ...offers[0]!, savedAt: result.checkedAt! },
       { ...offers[2]!, savedAt: result.checkedAt! },
