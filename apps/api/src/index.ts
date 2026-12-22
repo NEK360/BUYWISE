@@ -58,7 +58,9 @@ app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body,
     return;
   }
   try {
-    done(null, JSON.parse(body as string));
+    // Tolerate a UTF-8 BOM (Windows PowerShell 5.1 Out-File/Set-Content emit
+    // one); JSON.parse rejects it, but the payload itself is valid UTF-8 JSON.
+    done(null, JSON.parse((body as string).replace(/^\uFEFF/, '')));
   } catch (err) {
     // Match Fastify's default parser contract: malformed JSON is a client
     // error (400), not a 500. The default parser annotates statusCode=400;

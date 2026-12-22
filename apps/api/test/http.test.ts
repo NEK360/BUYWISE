@@ -92,6 +92,19 @@ test('DELETE job cancel with JSON content-type and no body reaches the handler',
     const postBody = (await post.json()) as { code?: string };
     assert.notEqual(postBody.code, 'FST_ERR_CTP_EMPTY_JSON_BODY');
 
+    // UTF-8 BOM (Windows PowerShell 5.1 Out-File/Set-Content emit one) must
+    // not break parsing: BOM + valid JSON reaches the handler, which here
+    // answers 503 mcp_not_configured (no MCP in the test env) — proof the
+    // body was parsed, not rejected by the JSON layer.
+    const bom = await fetch(`${base}/api/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '\uFEFF' + JSON.stringify({ query: 'наушники' }),
+    });
+    assert.equal(bom.status, 503);
+    const bomBody = (await bom.json()) as { code?: string };
+    assert.equal(bomBody.code, 'mcp_not_configured');
+
     // Malformed JSON still fails fast with 400 at the parser layer.
     const bad = await fetch(`${base}/api/search`, {
       method: 'POST',

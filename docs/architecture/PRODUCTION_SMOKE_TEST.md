@@ -134,3 +134,39 @@ curl -s -X POST $B/api/search/photo -H 'content-type: application/json' -d @/tmp
 Hostiman. До этого момента подключать фронт для тестов можно (статус,
 пустые/частичные выдачи будут честными), но утверждать «магазины работают»
 нельзя. DNS и домены этим этапом не менялись.
+
+
+## Stage 5.1 (2026-12-22): кодировка «????» и повторный production-тест
+
+Диагноз по коду и тестам: серверная цепочка UTF-8 корректна (Fastify +
+наш JSON-парсер декодируют UTF-8;pipeline передаёт кириллицу в MCP без
+изменений — тесты `passes Cyrillic queries...`/`truncates overlong...`).
+«?» в выводе production-теста — клиентская сторона: **Windows PowerShell
+5.1** отправляет строковое тело запроса в ASCII (кириллица → «?») и
+печатает UTF-8-ответ в OEM-консоли. Если в ответе поле `query` тоже
+содержит «?» — тело было повреждено **до** сервера; M.Video при этом
+честно возвращал 200 с нулём результатов на запрос «????».
+Дополнительно Stage 5.1 добавил BOM-толерантность JSON-парсера
+(PowerShell 5.1 `Out-File -Encoding utf8` пишет BOM — раньше такой
+запрос умирал с 400 в парсере).
+
+Корректный перетест из PowerShell (тело — байты UTF-8):
+
+```powershell
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$B = 'https://buywise-api-w3cw.onrender.com'
+$json = '{"query":"беспроводные наушники","sources":["wb","yandex_market","mvideo","eldorado","nix","regard","ozon","dns"]}'
+$bytes = [Text.Encoding]::UTF8.GetBytes($json)
+$r = Invoke-RestMethod -Method Post -Uri "$B/api/search" -ContentType 'application/json; charset=utf-8' -Body $bytes -TimeoutSec 300
+$r.query                      # «?» здесь = тело повреждено до сервера
+$r.sourceOutcomes | Format-Table source, status, offersReturned, errorCode, errorMessage
+$r.offers | Select-Object source, priceRub, title, url
+$r.complete
+```
+
+Или `curl.exe` (не алиас PowerShell!) с `--data-binary @file.json`,
+где файл сохранён в UTF-8 без BOM. В перетест обязательно включить
+`eldorado`/`nix`/`regard` (anonymous HTTP кандидаты, в первом тесте их
+не было) — именно они вместе с `mvideo` определяют, что реально работает
+на бесплатном тарифе. CDP-источники и заблокированные на edge WB/Ozon
+не заработают независимо от кодировки — это ожидаемый честный partial.

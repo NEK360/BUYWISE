@@ -290,3 +290,80 @@ test('code-mode reason does not claim a present article is missing', () => {
     assert.ok(!(offer.matchReason ?? '').includes('не указан'), `misleading reason: ${offer.matchReason}`);
   }
 });
+
+// --- Stage 5.1: Cyrillic integrity, outcomes normalization, complete semantics ---
+
+test('passes Cyrillic queries to upstream intact (no encoding corruption)', async () => {
+  const caller = fakeCaller(() => comparePayload);
+  const pipeline = new SearchPipeline(caller, null);
+  const q = 'беспроводные наушники';
+  const result = await pipeline.executeText({ mode: 'text', query: q });
+  assert.equal(caller.calls[0]?.args.query, q);
+  assert.equal(result.query, q);
+  assert.ok(!String(caller.calls[0]?.args.query).includes('?'));
+});
+
+test('truncates overlong Cyrillic queries without mojibake', async () => {
+  const caller = fakeCaller(() => comparePayload);
+  const pipeline = new SearchPipeline(caller, null);
+  const long = 'наушники '.repeat(40).trim(); // 359 chars
+  await pipeline.executeText({ mode: 'text', query: long });
+  const sent = String(caller.calls[0]?.args.query ?? '');
+  assert.ok(sent.length <= 200 && sent.length > 150, `unexpected sent length ${sent.length}`);
+  assert.ok(sent.startsWith('наушники'));
+  assert.ok(!sent.includes('?'));
+});
+
+test('normalizes source outcomes, preserves partial results, and downgrades inconsistent complete', async () => {
+  const payload = {
+    query: 'наушники',
+    complete: true, // upstream claims finished coverage...
+    offers: [
+      { source: 'yandex_market', title: 'Наушники X', price_rub: 3990, url: 'https://market.yandex.ru/p/1', currency: 'rub' },
+    ],
+    cheapest_comparable: { source: 'yandex_market', title: 'Наушники X', price_rub: 3990, url: 'https://market.yandex.ru/p/1', currency: 'rub' },
+    source_outcomes: [
+      // ...but three of four sources actually failed (WB edge 403 like production):
+      { source: 'wildberries', status: 'BLOCKED', error_code: 'http_403', message: 'HTTP 403 from edge', elapsed_ms: 812, offers_returned: 0 },
+      { source: 'yandex_market', status: 'ok', offersReturned: 1, elapsedMs: 900 },
+      { source: 'dns', status: 'unavailable', error: { code: 'cdp_unavailable', message: 'Chrome/CDP is not reachable' } },
+      { source: 'ozon', status: 'timeout', retry_after_s: 30 },
+      { no_source: true }, // sourceless junk must be dropped, not crash
+    ],
+    warnings: [],
+  };
+  const caller = fakeCaller(() => payload);
+  const pipeline = new SearchPipeline(caller, null);
+  const result = await pipeline.executeText({ mode: 'text', query: 'наушники' });
+  assert.equal(result.offers.length, 1, 'partial results survive failed sources');
+  assert.equal(result.complete, false, 'inconsistent upstream complete:true must be downgraded');
+  assert.equal(result.sourceOutcomes.length, 4);
+  const wb = result.sourceOutcomes.find((o) => o.source === 'wildberries');
+  assert.equal(wb?.status, 'blocked'); // vocabulary preserved, lowercased
+  assert.equal(wb?.elapsedMs, 812);
+  assert.equal(wb?.offersReturned, 0);
+  assert.equal(wb?.errorCode, 'http_403');
+  const dns = result.sourceOutcomes.find((o) => o.source === 'dns');
+  assert.equal(dns?.status, 'unavailable');
+  assert.equal(dns?.errorCode, 'cdp_unavailable');
+  assert.match(dns?.errorMessage ?? '', /Chrome/);
+  const ozon = result.sourceOutcomes.find((o) => o.source === 'ozon');
+  assert.equal(ozon?.status, 'timeout');
+  assert.equal(ozon?.retryAfterS, 30);
+  const yandex = result.sourceOutcomes.find((o) => o.source === 'yandex_market');
+  assert.equal(yandex?.status, 'ok');
+  assert.equal(yandex?.offersReturned, 1);
+});
+
+test('complete is true only when upstream flag and every outcome agree', async () => {
+  const allOk = { query: 'наушники', complete: true, offers: [], source_outcomes: [{ source: 'wb', status: 'ok' }], warnings: [] };
+  const p1 = new SearchPipeline(fakeCaller(() => allOk), null);
+  const r1 = await p1.executeText({ mode: 'text', query: 'наушники' });
+  assert.equal(r1.complete, true);
+  assert.equal(r1.offers.length, 0, 'legit empty result stays empty, not an error');
+
+  const upstreamFalse = { ...allOk, complete: false };
+  const p2 = new SearchPipeline(fakeCaller(() => upstreamFalse), null);
+  const r2 = await p2.executeText({ mode: 'text', query: 'наушники' });
+  assert.equal(r2.complete, false, 'upstream false is respected even when outcomes are ok');
+});

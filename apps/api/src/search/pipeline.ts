@@ -14,6 +14,7 @@ import {
   type SearchRequest,
   type SearchResponse,
   type SourceCardInfo,
+  type SourceOutcomeInfo,
   type TextSearchRequest,
 } from './types.js';
 import type { JobStage } from './jobs.js';
@@ -32,6 +33,67 @@ const asObject = (value: unknown): JsonObject | null =>
 
 const asStringList = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+
+function outcomeNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value);
+  return null;
+}
+
+function outcomeString(value: unknown, maxLength = 300): string | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? trimmed.slice(0, maxLength) : null;
+  }
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    const obj = value as Record<string, unknown>;
+    return outcomeString(obj.message ?? obj.error, maxLength) ?? outcomeString(obj.code, maxLength);
+  }
+  return null;
+}
+
+/**
+ * Canonical per-source outcomes (Stage 5.1). The upstream status vocabulary
+ * is preserved verbatim (trimmed/lowercased) so no failure mode hides behind
+ * a generic label: 'ok', 'blocked', 'timeout', 'parser_drift', 'unavailable',
+ * ... A missing/empty status becomes 'error'. Entries without a source are
+ * dropped. Error text is bounded and comes only from upstream's own fields —
+ * nothing is fabricated here.
+ */
+export function normalizeSourceOutcomes(raw: unknown): SourceOutcomeInfo[] {
+  if (!Array.isArray(raw)) return [];
+  const result: SourceOutcomeInfo[] = [];
+  for (const item of raw) {
+    const obj = asObject(item);
+    if (!obj) continue;
+    const source = outcomeString(findField(obj, 'source'), 80);
+    if (!source) continue;
+    const status = outcomeString(findField(obj, 'status'), 40)?.toLowerCase();
+    const errorObject = asObject(findField(obj, 'error'));
+    result.push({
+      source,
+      status: status && status.length > 0 ? status : 'error',
+      offersReturned: outcomeNumber(findField(obj, 'offers_returned', 'offersReturned', 'offers_count', 'count')),
+      elapsedMs: outcomeNumber(findField(obj, 'elapsed_ms', 'elapsedMs', 'elapsed')),
+      errorCode: outcomeString(findField(obj, 'error_code', 'errorCode', 'code') ?? errorObject?.code, 120),
+      errorMessage: outcomeString(findField(obj, 'message', 'error_message', 'errorMessage', 'error', 'detail')),
+      retryAfterS: outcomeNumber(findField(obj, 'retry_after_s', 'retryAfterS', 'retry_after')),
+      observedAt: outcomeString(findField(obj, 'observed_at', 'observedAt', 'checked_at', 'checkedAt'), 80),
+    });
+  }
+  return result;
+}
+
+/**
+ * `complete` is true only when upstream reports finished coverage AND every
+ * reported source outcome is 'ok'. An upstream `complete: true` shipped
+ * alongside a blocked/failed source is downgraded to false so partial
+ * results stay honest. With no outcomes reported, upstream's flag stands.
+ */
+export function resolveComplete(upstreamComplete: unknown, outcomes: SourceOutcomeInfo[]): boolean {
+  if (upstreamComplete !== true) return false;
+  return outcomes.every((outcome) => outcome.status === 'ok');
+}
 
 const offerKey = (offer: { source?: unknown; url?: unknown; priceRub?: unknown; price_rub?: unknown }): string => {
   const price = typeof offer.priceRub === 'number' ? offer.priceRub
@@ -99,6 +161,7 @@ export class SearchPipeline {
     const cheapestComparable = cheapestComparableRaw
       ? classifyOffers([cheapestComparableRaw], {})[0] ?? null
       : null;
+    const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const response = asObject(payload) ?? {};
     return {
       mode: 'text',
@@ -106,8 +169,8 @@ export class SearchPipeline {
       intent: { maxPriceRub: intent.maxPriceRub, preferredBrands: intent.preferredBrands },
       offers: classified,
       cheapestComparable,
-      sourceOutcomes: (findField(payload, 'source_outcomes') as unknown[]) ?? [],
-      complete: findField(payload, 'complete') === true,
+      sourceOutcomes,
+      complete: resolveComplete(findField(payload, 'complete'), sourceOutcomes),
       totalOffers: classified.length,
       warnings: asStringList(response.warnings),
       checkedAt: new Date().toISOString(),
@@ -156,14 +219,15 @@ export class SearchPipeline {
       inStock: typeof root.source_in_stock === 'boolean' ? root.source_in_stock : null,
     };
 
+    const sourceOutcomes = normalizeSourceOutcomes(findField(comparison, 'source_outcomes'));
     const warnings = [...new Set([...asStringList(comparison.warnings), ...asStringList(root.warnings)])];
     return {
       mode: 'link',
       query: sourceCard.title || resolved.url,
       offers: classified,
       cheapestComparable,
-      sourceOutcomes: (findField(comparison, 'source_outcomes') as unknown[]) ?? [],
-      complete: findField(comparison, 'complete') === true,
+      sourceOutcomes,
+      complete: resolveComplete(findField(comparison, 'complete'), sourceOutcomes),
       totalOffers: classified.length,
       warnings,
       checkedAt: new Date().toISOString(),
@@ -193,14 +257,15 @@ export class SearchPipeline {
     const cheapestComparable = rawCandidate
       ? classifyOffers([{ ...rawCandidate, comparable: true }], { code })[0] ?? null
       : null;
+    const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const response = asObject(payload) ?? {};
     return {
       mode: 'sku',
       query: code,
       offers: classified,
       cheapestComparable,
-      sourceOutcomes: (findField(payload, 'source_outcomes') as unknown[]) ?? [],
-      complete: findField(payload, 'complete') === true,
+      sourceOutcomes,
+      complete: resolveComplete(findField(payload, 'complete'), sourceOutcomes),
       totalOffers: classified.length,
       warnings: asStringList(response.warnings),
       checkedAt: new Date().toISOString(),
@@ -243,14 +308,15 @@ export class SearchPipeline {
     const cheapestComparable = rawCandidate
       ? classifyOffers([{ ...rawCandidate, comparable: true }], {})[0] ?? null
       : null;
+    const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const response = asObject(payload) ?? {};
     return {
       mode: 'photo',
       query: recognized.title,
       offers: classified,
       cheapestComparable,
-      sourceOutcomes: (findField(payload, 'source_outcomes') as unknown[]) ?? [],
-      complete: findField(payload, 'complete') === true,
+      sourceOutcomes,
+      complete: resolveComplete(findField(payload, 'complete'), sourceOutcomes),
       totalOffers: classified.length,
       warnings: asStringList(response.warnings),
       checkedAt: new Date().toISOString(),

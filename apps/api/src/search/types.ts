@@ -30,12 +30,25 @@ export interface SourceCardInfo {
   inStock: boolean | null;
 }
 
+/** Canonical per-source upstream outcome (Stage 5.1 normalization). */
+export interface SourceOutcomeInfo {
+  source: string;
+  /** Upstream status preserved verbatim (trimmed/lowercased): ok/blocked/timeout/parser_drift/... */
+  status: string;
+  offersReturned: number | null;
+  elapsedMs: number | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  retryAfterS: number | null;
+  observedAt: string | null;
+}
+
 export interface SearchResponse {
   mode: SearchMode;
   query: string;
   offers: NormalizedOffer[];
   cheapestComparable: NormalizedOffer | null;
-  sourceOutcomes: unknown[];
+  sourceOutcomes: SourceOutcomeInfo[];
   complete: boolean;
   totalOffers: number;
   warnings: string[];
