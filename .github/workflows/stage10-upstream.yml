@@ -7,11 +7,25 @@ on:
       - "patches/upstream-currency-provenance.patch"
       - "patches/upstream-currency-provenance.base-sha"
       - ".github/workflows/stage10-upstream.yml"
+      - "scripts/stage10_7_mcp_stdio_server.py"
+      - "apps/api/src/**"
+      - "apps/api/test/**"
+      - "apps/api/package.json"
+      - "package.json"
+      - "package-lock.json"
+      - "docs/reports/STAGE_10_7_MCP_CURRENCY_PROVENANCE_INTEGRATION.md"
   pull_request:
     paths:
       - "patches/upstream-currency-provenance.patch"
       - "patches/upstream-currency-provenance.base-sha"
       - ".github/workflows/stage10-upstream.yml"
+      - "scripts/stage10_7_mcp_stdio_server.py"
+      - "apps/api/src/**"
+      - "apps/api/test/**"
+      - "apps/api/package.json"
+      - "package.json"
+      - "package-lock.json"
+      - "docs/reports/STAGE_10_7_MCP_CURRENCY_PROVENANCE_INTEGRATION.md"
 
 permissions:
   contents: read
@@ -66,26 +80,58 @@ jobs:
           test "$actual" = "$expected"
           patch="$GITHUB_WORKSPACE/patches/upstream-currency-provenance.patch"
           test -s "$patch"
+          actual_patch_sha="$(sha256sum "$patch" | awk '{print $1}')"
+          expected_patch_sha="7a12137ba5a93f72562da56faf044929965fd5e9dcf6118fa4b74585fa4e1dc8"
+          if [[ "$actual_patch_sha" != "$expected_patch_sha" ]]; then
+            echo "Stage 10.4 patch checksum mismatch: $actual_patch_sha" >&2
+            exit 1
+          fi
           git -C upstream apply --check "$patch"
           git -C upstream apply "$patch"
           changes="$(git -C upstream status --porcelain --untracked-files=all)"
-          if [[ -z "$changes" ]]; then
-            echo "Patch applied but produced no visible working-tree changes" >&2
+          actual_paths="$(printf '%s\n' "$changes" | sed 's/^...//' | sort)"
+          expected_paths="$(printf '%s\n' \
+            packages/compare-connector/src/compare_connector/adapters.py \
+            packages/compare-connector/src/compare_connector/adapters_grocery.py \
+            packages/compare-connector/src/compare_connector/adapters_verticals.py \
+            packages/compare-connector/src/compare_connector/models_output.py \
+            packages/compare-connector/tests/test_currency_provenance.py | sort)"
+          if [[ "$actual_paths" != "$expected_paths" ]]; then
+            echo "Applied diff paths do not match the Stage 10.4 patch manifest" >&2
+            printf 'Actual:\n%s\nExpected:\n%s\n' "$actual_paths" "$expected_paths" >&2
             exit 1
           fi
+          git -C upstream diff --check
           printf '%s\n' "$changes"
-          echo "Applied patch to upstream $actual"
+          echo "Applied unchanged Stage 10.4 patch $actual_patch_sha to upstream $actual"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
-      - name: Install Python 3.12 and sync frozen upstream workspace
+      - name: Set up BUYWISE Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install BUYWISE test dependencies
+        run: npm ci
+
+      - name: Sync locked upstream workspace
         working-directory: upstream
         shell: bash
         run: |
           set -euo pipefail
-          uv python install 3.12
-          uv sync --all-packages --frozen
+          python --version
+          python -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
+          uv --version
+          uv sync --all-packages --locked
 
       - name: Run focused Stage 10.4 provenance and MCP-wire regressions
         working-directory: upstream
@@ -116,3 +162,35 @@ jobs:
           set -euo pipefail
           uv run pytest -q -m "not live and not cdp"
           uv run pytest -q scripts
+
+      - name: Capture patched upstream compare_prices through Python MCP stdio
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$GITHUB_WORKSPACE/apps/api/test/fixtures/mcp-currency-provenance-structured-content.json"
+          proof="$RUNNER_TEMP/stage10-7-mcp-capture-proof.json"
+          rm -f "$fixture" "$proof"
+          uv run --locked --directory upstream python \
+            "$GITHUB_WORKSPACE/apps/api/test/capture_mcp_currency_provenance.py" \
+            --upstream "$GITHUB_WORKSPACE/upstream" \
+            --server-wrapper "$GITHUB_WORKSPACE/scripts/stage10_7_mcp_stdio_server.py" \
+            --fixture "$fixture" \
+            --proof "$proof"
+          test -s "$fixture"
+          test -s "$proof"
+
+      - name: Replay captured structuredContent through BUYWISE API HTTP harness
+        env:
+          BUYWISE_MCP_CAPTURE_FIXTURE: ${{ github.workspace }}/apps/api/test/fixtures/mcp-currency-provenance-structured-content.json
+          BUYWISE_MCP_CAPTURE_PROOF: ${{ runner.temp }}/stage10-7-mcp-capture-proof.json
+        run: node --import tsx --test apps/api/test/mcp-currency-provenance.integration.ts
+
+      - name: Upload MCP capture and call_tool proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage10-7-mcp-capture-${{ github.sha }}
+          path: |
+            apps/api/test/fixtures/mcp-currency-provenance-structured-content.json
+            ${{ runner.temp }}/stage10-7-mcp-capture-proof.json
+          if-no-files-found: error
+          retention-days: 30
