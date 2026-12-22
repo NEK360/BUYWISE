@@ -1,0 +1,41 @@
+name: Gitleaks
+
+# Secret scanning for every push / pull request, plus a weekly full-history scan.
+# - pull_request / push: the action scans the commits introduced by the change.
+# - schedule / workflow_dispatch: the action scans the full reachable history.
+# The full-history scan is expected to pass only because .gitleaks.toml allowlists
+# the single historical commit d3615e41d67c3ce746e4f938188fd63520ffe112, where a
+# compromised MCP token was once committed (.env). That does NOT mean history is
+# clean; it means that one known finding is dispositioned separately while any
+# finding in any other commit fails this job. See .gitleaks.toml.
+# Real secret values are never printed by this workflow beyond Gitleaks' own
+# redacted reporting; do not add steps that echo repository files or env values.
+on:
+  push:
+    branches: [main, 'arena/**']
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 4 * * 1' # Mondays 04:00 UTC: full-history scan
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history so push/PR ranges and scheduled scans are complete
+      # Official Gitleaks GitHub Action, pinned by full commit SHA (v3.0.0).
+      # Do not replace with a floating tag without re-verifying the release.
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # GITLEAKS_LICENSE is required only for GitHub Organizations.
+          # NEK360 is a personal account, so it is not set. If the repository
+          # moves to an organization, add the repository secret GITLEAKS_LICENSE
+          # and uncomment the next line:
+          # GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}

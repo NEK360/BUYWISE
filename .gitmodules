@@ -1,0 +1,3 @@
+[submodule "vendor/ru-marketplace-mcp"]
+	path = vendor/ru-marketplace-mcp
+	url = https://github.com/Vladimir-Human/ru-marketplace-mcp.git

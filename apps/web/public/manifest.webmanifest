@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "BUYWISE — покупки с умом",
+  "short_name": "BUYWISE",
+  "description": "Независимый помощник для поиска и сравнения актуальных цен.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f7f8f6",
+  "theme_color": "#f7f8f6",
+  "lang": "ru",
+  "icons": [
+    { "src": "/icons/buywise-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/buywise-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icons/buywise.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

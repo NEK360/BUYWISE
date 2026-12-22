@@ -1,25 +1,75 @@
-# BUYWISE starter
+# BUYWISE
 
-Cloud-first prototype: React/Vite PWA UI → Fastify API → upstream `compare-mcp` over MCP Streamable HTTP.
+Независимый shopping agent для российского рынка: обычный поисковый запрос → извлечение простых ограничений → реальный MCP `compare_prices` → цены, продавцы, ссылки и статусы источников. Много-магазинная корзина использует `compare_basket` исходного проекта и показывает варианты покупки в одном магазине или с разделением на несколько. BUYWISE не подставляет демонстрационные предложения и не считает неизвестную доставку бесплатной.
 
-## Start locally
+## Структура и интеграция
 
-Requirements: Docker Engine + Docker Compose plugin. The first build may take a while because it installs the complete upstream Python workspace.
+- `apps/web` — адаптивное React/Vite-приложение, статический SPA/PWA build для отдельного сайта; `VITE_API_BASE_URL` задаёт публичный HTTPS API-origin или same-host путь `/api` на этапе сборки (без секрета); пустое значение оставляет same-origin маршруты.
+- `apps/api` — Fastify API, ограничение частоты запросов, CSP/security headers, валидация ввода, соединение с MCP, PostgreSQL и Redis.
+- `vendor/ru-marketplace-mcp` — закреплённый git submodule исходного MIT-проекта [ru-marketplace-mcp](https://github.com/Vladimir-Human/ru-marketplace-mcp); лицензия и все интеграции/источники остаются в upstream, файлы не копируются и не модифицируются.
+- `docker-compose.yml` — API + MCP + PostgreSQL + Redis; MCP/DB/Redis не публикуют порты на хост, API доступен только через loopback для TLS reverse proxy.
 
-1. Copy `.env.example` to `.env`.
-2. Generate `MCP_HTTP_AUTH_TOKEN`: `python -c "import secrets; print(secrets.token_urlsafe(32))"` and put it in `.env`.
-3. Keep `MCP_HTTP_TENANT_ID=buywise-internal` or set your own internal tenant ID.
-4. Run `docker compose up --build`.
-5. Open `http://localhost:5173`; API health is `http://localhost:3001/healthz`.
-6. Search for `iphone 16 128gb`.
+Upstream README и `docs/TOOLS.ru.md` описывают 51 площадку, 123 инструмента и разные классы источников: анонимный HTTP, гибридные и Chrome CDP. Наличие интеграции в исходном проекте **не означает**, что она доступна на конкретном сервере. HTTP/CDP могут блокироваться площадкой; Chrome CDP требует отдельно поднятого защищённого браузерного worker и здесь не включён. MCP `compare_prices` возвращает `source_outcomes`, частичные результаты не скрываются. Используются инструменты `compare_prices`, `compare_basket` профиля upstream `compare-mcp`.
 
-## Current milestone / limitations
+## Быстрый локальный запуск
 
-- API invokes upstream `compare_prices` and returns raw MCP tool output.
-- Browser/CDP workers are not yet configured; sources requiring Chrome may not answer. This is not yet full 51-source coverage.
-- Upstream basket totals do not include delivery. Unknown delivery must never be treated as free.
-- PostgreSQL and Redis are provisioned but persistence, BullMQ, accounts, AI parsing and basket optimization are not implemented yet.
-- MCP credentials stay server-side. Do not expose the MCP service publicly.
-- Upstream source and MIT notice are preserved in `vendor/ru-marketplace-mcp/LICENSE`.
+Требования: Node.js 22+, npm 10+, Docker Engine и Docker Compose v2. Для live marketplace-поиска и production Compose нужны Docker-образы; без MCP API честно сообщит, что источники не настроены. Склонируйте с upstream submodule:
 
-Next: verify handshake and live search; normalize results; add source health; async queues; category-aware fan-out; CDP worker pools; delivery-aware basket optimizer.
+```bash
+git clone --recurse-submodules https://github.com/NEK360/BUYWISE.git
+cd BUYWISE
+# Для уже скачанного checkout: git submodule update --init --recursive
+```
+
+```bash
+cp .env.example .env
+# Сгенерируйте три независимых секрета, например: openssl rand -hex 32
+# Заполните MCP_HTTP_AUTH_TOKEN, POSTGRES_PASSWORD и REDIS_PASSWORD.
+# Токен MCP нужно установить одинаковым у API и MCP; Compose передаёт его обоим сервисам.
+docker compose up --build -d
+```
+
+Веб-интерфейс и API отдаются одним production-сервисом на `http://127.0.0.1:3001`. Для локальной разработки:
+
+```bash
+npm install
+npm run dev
+```
+
+Vite будет доступен на `http://localhost:5173`, API — на `http://localhost:3001`. Настройте секреты MCP в окружении API и поднимите отдельный upstream MCP endpoint для поиска.
+
+Проверки:
+
+```bash
+curl -sS http://127.0.0.1:3001/healthz
+curl -sS http://127.0.0.1:3001/api/status
+npm test
+npm run build
+```
+
+`/healthz` — liveness API, `/api/status` — проверка соединений (не проверка доступности каждого магазина). API ограничивает частоту `/api/search` и `/api/basket/compare`. Не публикуйте MCP-порт; используйте TLS reverse proxy перед API, firewall, секреты хостинга и резервное копирование volumes. Если TLS-proxy работает не на loopback, укажите узкий `TRUST_PROXY` (IP/CIDR proxy), не `*`. Список `WEB_ORIGINS` нужен только при cross-origin запросах; не указывайте произвольные сайты.
+
+## Production / развёртывание
+
+Стек готов к самостоятельному развёртыванию на Docker-хосте или платформе, поддерживающей Docker Compose: PostgreSQL 17, Redis 7 с паролем и AOF, upstream MCP-контейнер, Node API/собранный frontend. Compose публикует только API на `127.0.0.1`; подключите существующий reverse proxy к порту (по умолчанию 3001) с HTTPS и публичным доменом. Данные базы и Redis находятся в именованных volumes.
+
+В репозитории не обнаружено настроенного публичного хостинга, DNS, TLS-сертификата или сервера. Публикация публичного домена требует от владельца Docker-хоста/облачного ресурса, DNS и TLS/reverse-proxy; без этих доступов запуск контейнеров локально не создаёт публичный сайт. CI проверяет сборку и тесты, но автоматический production deploy не привязан к неподтверждённой инфраструктуре или секретам.
+
+## Статический frontend на Hostiman
+
+`apps/web` собирается в самостоятельные статические файлы; Hostiman нужен только для готового `apps/web/dist`, Node/Python/БД там не запускаются. Инструкция публикации, `.htaccess` для SPA/CSP и пример публичной API-origin переменной: [`deployment/hostiman/README.md`](deployment/hostiman/README.md). Build добавляет PWA manifest, иконки, offline shell и generated `.htaccess`; service worker никогда не кэширует `/api/*` или цены. Загружать нужно в отдельный BUYWISE document root, не в VB STORE. Hostiman credentials, BUYWISE domain/DNS и API origin не предоставлены — публикация не выполнялась.
+
+Важно: сейчас PostgreSQL и Redis проверяются health/status API и разворачиваются с персистентными volumes; профиль пользователя, история запросов и корзины намеренно не сохраняются в БД — корзина живёт в localStorage браузера. Очередей/воркеров пока нет.
+
+## Как трактуются данные
+
+- Парсер извлекает бюджет и словарь поддерживаемых брендов — это локальные правила, не подключённая LLM.
+- Каталог/сравнение всегда идут через upstream MCP. Если MCP недоступен, интерфейс показывает ошибку, а не фиктивные цены.
+- Применяется сравнение `cheapest_comparable` upstream; текстовое сопоставление BUYWISE дополнительно не выдаёт похожие названия за подтверждённую одинаковую модель.
+- Корзина считает только суммы, сообщённые MCP. Неизвестные доставка, минимальный заказ и сборы исключены и явно помечены как неизвестные.
+- Источник может не передать время проверки или наличие; поля остаются неизвестными, не синтезируются.
+- По умолчанию не используются CDP-сессии: подключайте их только отдельно, изолированно и после аудита безопасности браузера.
+
+## Тесты и лицензии
+
+`npm test` — unit-тесты парсинга ограничений и нормализации предложений; `npm run build` — TypeScript API + frontend. Полный тест live-магазинов требует работающего MCP, сетевого выхода с хоста и отдельной проверки каждого источника. Лицензия upstream MIT доступна в `vendor/ru-marketplace-mcp/LICENSE`; см. также `LICENSE-NOTICE.md` и условия магазинов.

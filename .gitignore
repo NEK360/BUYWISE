@@ -1,6 +1,14 @@
 node_modules/
+**/node_modules/
 dist/
+**/dist/
+# Local environment files: never commit real secrets. Only *.example templates
+# with placeholder values may be tracked (see .env.example in the repo root).
 .env
 .env.*
+.envrc
 !.env.example
 *.log
+coverage/
+.DS_Store
+deployment/hostiman/*.zip
