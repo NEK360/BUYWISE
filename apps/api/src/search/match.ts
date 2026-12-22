@@ -46,8 +46,11 @@ export function classifyOffer(offer: NormalizedOffer, ctx: MatchContext): Normal
     matchConfidence = 'high';
     matchReason = 'Артикул совпал с идентификатором в карточке предложения';
   } else if (ctx.code) {
+    // A code was requested but this offer carries no matching identifier.
+    // Say exactly that — if the card *does* carry an article (the common
+    // case), claiming it is "not specified" would be false.
     matchConfidence = 'low';
-    matchReason = 'Артикул в карточке предложения не указан — совпадение не подтверждено';
+    matchReason = 'Артикул из карточки не совпал с запрошенным — совпадение не подтверждено';
   }
 
   return { ...offer, matchKind, matchReason, matchConfidence };

@@ -1,0 +1,105 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createServer } from 'node:net';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+
+/**
+ * Stage 4 HTTP regression: the mobile client always sends
+ * `Content-Type: application/json` — including the body-less
+ * DELETE /api/search/jobs/:id cancel. Fastify's default JSON parser rejects
+ * an empty body with FST_ERR_CTP_EMPTY_JSON_BODY (400) before the route
+ * runs, which silently broke server-side job cancellation from the app
+ * (found live against the stub harness, 2026-12-22).
+ */
+
+const apiDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+async function freePort(): Promise<number> {
+  return new Promise((resolvePort, reject) => {
+    const srv = createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const address = srv.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      srv.close(() => resolvePort(port));
+    });
+  });
+}
+
+async function startTestServer(): Promise<{ base: string; stop: () => Promise<void> }> {
+  const port = await freePort();
+  const child: ChildProcess = spawn(
+    process.execPath,
+    ['--import', 'tsx', 'src/index.ts'],
+    {
+      cwd: apiDir,
+      env: { ...process.env, API_PORT: String(port), LOG_LEVEL: 'silent' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  const base = `http://127.0.0.1:${port}`;
+  const deadline = Date.now() + 30_000;
+  let lastError: unknown = null;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) break;
+    try {
+      const res = await fetch(`${base}/healthz`);
+      if (res.ok) {
+        return {
+          base,
+          stop: async () => {
+            child.kill('SIGTERM');
+            await new Promise<void>((done) => {
+              if (child.exitCode !== null) return done();
+              child.once('exit', () => done());
+              setTimeout(() => { child.kill('SIGKILL'); done(); }, 3_000).unref();
+            });
+          },
+        };
+      }
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((done) => setTimeout(done, 250));
+  }
+  child.kill('SIGKILL');
+  throw new Error(`test API did not become healthy: ${String(lastError)}`);
+}
+
+test('DELETE job cancel with JSON content-type and no body reaches the handler', async () => {
+  const { base, stop } = await startTestServer();
+  try {
+    // Exact shape the mobile client sends: Content-Type set, no body.
+    // Before the fix this was 400 FST_ERR_CTP_EMPTY_JSON_BODY; the handler
+    // must now answer 404 job_not_found for an unknown id.
+    const res = await fetch(`${base}/api/search/jobs/00000000-0000-4000-8000-000000000000`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const body = (await res.json()) as { code?: string };
+    assert.equal(res.status, 404);
+    assert.equal(body.code, 'job_not_found');
+
+    // Empty-body POST must also reach the route (route-level validation),
+    // not die in the content-type parser.
+    const post = await fetch(`${base}/api/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    assert.equal(post.status, 400);
+    const postBody = (await post.json()) as { code?: string };
+    assert.notEqual(postBody.code, 'FST_ERR_CTP_EMPTY_JSON_BODY');
+
+    // Malformed JSON still fails fast with 400 at the parser layer.
+    const bad = await fetch(`${base}/api/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{not json',
+    });
+    assert.equal(bad.status, 400);
+  } finally {
+    await stop();
+  }
+});

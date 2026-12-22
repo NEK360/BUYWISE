@@ -31,6 +31,27 @@ const app = Fastify({
   bodyLimit: 32 * 1024,
   trustProxy: process.env.TRUST_PROXY?.split(',').map((entry) => entry.trim()).filter(Boolean) ?? false,
 });
+
+// Empty JSON bodies are valid for body-less requests (e.g. the mobile client's
+// DELETE /api/search/jobs/:id cancel, which always sends Content-Type:
+// application/json with no payload). Fastify's default parser rejects those
+// with FST_ERR_CTP_EMPTY_JSON_BODY (400) before the route runs, which silently
+// broke job cancellation from the app. Treat an empty body as {} instead.
+app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+  if (!body || (typeof body === 'string' && body.trim() === '')) {
+    done(null, {});
+    return;
+  }
+  try {
+    done(null, JSON.parse(body as string));
+  } catch (err) {
+    // Match Fastify's default parser contract: malformed JSON is a client
+    // error (400), not a 500. The default parser annotates statusCode=400;
+    // a bare SyntaxError would otherwise surface as a server error.
+    (err as { statusCode?: number }).statusCode = 400;
+    done(err as Error, undefined);
+  }
+});
 const marketplace = new MarketplaceClient();
 const vision = createVisionProviderFromEnv();
 const pipeline = new SearchPipeline(marketplace, vision);

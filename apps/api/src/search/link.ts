@@ -61,6 +61,10 @@ export function resolveMarketplaceUrl(raw: unknown): ResolvedProductUrl | null {
   if (!host || host.includes('_')) return null;
   for (const [source, rules] of Object.entries(HOST_RULES)) {
     if (rules.some((rule) => hostMatches(host, rule))) {
+      // Rebuild from the normalized hostname so a trailing-dot host can
+      // never leak into the URL handed upstream (defence in depth: upstream
+      // re-validates its own registry, but we canonicalize what we send).
+      parsed.hostname = host;
       return { source, url: parsed.toString() };
     }
   }

@@ -269,3 +269,24 @@ test('ads eligibility is off by default and honors premium and env gates', () =>
   assert.equal(premium.reason, 'premium_active');
   assert.equal(premium.premium, true);
 });
+
+// --- Stage 4 regressions (integration findings, live stub harness) ---
+
+test('canonicalizes trailing-dot hosts in resolved marketplace URLs', () => {
+  const resolved = resolveMarketplaceUrl('https://www.ozon.ru./product/x-1/');
+  assert.equal(resolved?.source, 'ozon');
+  assert.ok(resolved);
+  assert.equal(new URL(resolved.url).hostname, 'www.ozon.ru');
+  assert.ok(!resolved.url.includes('ozon.ru./'), `trailing dot leaked upstream: ${resolved.url}`);
+});
+
+test('code-mode reason does not claim a present article is missing', () => {
+  const offers = collectOffers(comparePayload);
+  const classified = classifyOffers(offers, { code: '999999999' });
+  assert.ok(classified.length > 0);
+  for (const offer of classified) {
+    assert.equal(offer.matchKind, 'unknown');
+    assert.ok(offer.matchReason && offer.matchReason.includes('не совпал'), `unexpected reason: ${offer.matchReason}`);
+    assert.ok(!(offer.matchReason ?? '').includes('не указан'), `misleading reason: ${offer.matchReason}`);
+  }
+});
