@@ -1,10 +1,13 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/ThemeProvider';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { ProductCard } from '../../components/ProductCard';
+import { ProductGallery } from '../../components/ProductGallery';
+import { FilterChip } from '../../components/FilterChip';
+import { GlassContainer } from '../../components/GlassContainer';
 import { EmptyState } from '../../components/EmptyState';
 import { Icon } from '../../components/Icon';
 import { PriceLabel, formatRub } from '../../components/PriceLabel';
@@ -18,6 +21,10 @@ export function FavoritesScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const favorites = useShopStore((s) => s.favorites);
+  const [filter, setFilter] = useState<'all' | 'stock' | 'rated'>('all');
+  const hasStock = favorites.some((f) => f.inStock !== null && f.inStock !== undefined);
+  const hasRating = favorites.some((f) => f.rating != null);
+  const visibleFavorites = favorites.filter((f) => filter === 'stock' ? f.inStock === true : filter === 'rated' ? f.rating != null : true);
   const openOffer = (offer: Offer) => router.push(`/product/${encodeURIComponent(offer.stableKey)}` as never);
 
   return (
@@ -25,13 +32,20 @@ export function FavoritesScreen() {
       <View style={{ paddingTop: insets.top + 8 }}>
         <ScreenHeader
           title="Избранное"
-          subtitle={favorites.length ? `Сохранено: ${favorites.length}` : undefined}
+          subtitle={favorites.length ? `${favorites.length} ${favorites.length === 1 ? 'товар' : 'товаров'}` : undefined}
         />
       </View>
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingHorizontal: theme.spacing.screen, paddingTop: theme.spacing.lg, paddingBottom: 130 }}
       >
+        {favorites.length > 0 ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: theme.spacing.sm, paddingBottom: theme.spacing.lg }}>
+            <FilterChip label="Все товары" selected={filter === 'all'} onPress={() => setFilter('all')} />
+            {hasStock ? <FilterChip label="В наличии" selected={filter === 'stock'} onPress={() => setFilter(filter === 'stock' ? 'all' : 'stock')} /> : null}
+            {hasRating ? <FilterChip label="С рейтингом" selected={filter === 'rated'} onPress={() => setFilter(filter === 'rated' ? 'all' : 'rated')} /> : null}
+          </ScrollView>
+        ) : null}
         {favorites.length === 0 ? (
           <EmptyState
             icon="heart"
@@ -42,7 +56,7 @@ export function FavoritesScreen() {
           />
         ) : (
           <View style={{ gap: theme.spacing.md }}>
-            {favorites.map((f, i) => (
+            {visibleFavorites.length === 0 ? <Text style={theme.typography.caption}>Нет избранных товаров с такими данными.</Text> : visibleFavorites.map((f, i) => (
               <ProductCard key={f.stableKey} offer={f} index={i} onPressDetails={openOffer} />
             ))}
           </View>
@@ -106,7 +120,8 @@ function CartLineRow({ line }: { line: CartItem }) {
         borderColor: colors.border,
       }}
     >
-      <Pressable accessibilityRole="button" accessibilityLabel={offer.title} onPress={openOffer} style={{ flex: 1 }}>
+      <ProductGallery images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []} storeUrl={storeUrl} height={88} radius={radii.sm} />
+      <Pressable accessibilityRole="button" accessibilityLabel={offer.title} onPress={openOffer} style={{ flex: 1, justifyContent: 'center' }}>
         <Text style={typography.cardTitle} numberOfLines={2}>
           {offer.title}
         </Text>
@@ -195,7 +210,7 @@ export function CartScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <View style={{ paddingTop: insets.top + 8 }}>
-        <ScreenHeader title="Корзина" subtitle={cart.length ? `Позиций: ${cart.reduce((n, l) => n + l.qty, 0)}` : undefined} />
+        <ScreenHeader title="Корзина" subtitle={cart.length ? `${groups.length} ${groups.length === 1 ? 'магазин' : 'магазина'} · ${cart.reduce((n, l) => n + l.qty, 0)} поз.` : undefined} />
       </View>
       <ScrollView
         showsVerticalScrollIndicator={false}

@@ -48,7 +48,7 @@ export const useShopStore = create<ShopState>((set, get) => ({
   favorites: [],
   cart: [],
   history: [],
-  themeMode: 'system',
+  themeMode: 'dark',
   profile: { firstName: '', lastName: '', city: 'Изобильный' },
   marketplaceKeys: [],
   adultOnly: false,

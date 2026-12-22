@@ -20,7 +20,7 @@ export interface ColorTokens {
   background: string;
   surface: string;
   surfaceSecondary: string;
-  /** Glass fill at 86% opacity (hex alpha DB). */
+  /** Glass fill: ~76% light / ~72% dark opacity, rendered over a blur material. */
   surfaceGlass: string;
   /** Near-opaque glass for panels over photos (98%). */
   surfaceGlassStrong: string;
@@ -43,10 +43,10 @@ export const lightColors: ColorTokens = {
   background: '#F5F5F7',
   surface: '#FFFFFF',
   surfaceSecondary: '#ECECF1',
-  surfaceGlass: '#FFFFFFDB',
+  surfaceGlass: '#FFFFFFC2',
   surfaceGlassStrong: '#FFFFFFFA',
-  textPrimary: '#16181D',
-  textSecondary: '#565B63',
+  textPrimary: '#17181D',
+  textSecondary: '#6B6C75',
   border: '#D5D8DF',
   borderGlass: '#D5D8DFCC',
   glassHighlight: 'rgba(255,255,255,0.65)',
@@ -61,10 +61,10 @@ export const lightColors: ColorTokens = {
 export const darkColors: ColorTokens = {
   background: '#101114',
   surface: '#1A1C21',
-  surfaceSecondary: '#25272E',
-  surfaceGlass: '#1A1C21DB',
+  surfaceSecondary: '#22242A',
+  surfaceGlass: '#1A1C21B8',
   surfaceGlassStrong: '#1A1C21FA',
-  textPrimary: '#F2F3F5',
+  textPrimary: '#F5F5F7',
   textSecondary: '#A6ABB4',
   border: '#343842',
   borderGlass: 'rgba(255,255,255,0.16)',

@@ -69,7 +69,9 @@ describe('ResultsScreen', () => {
       </ThemeProvider>,
     );
     expect(await screen.findByText('Другие наушники')).toBeTruthy();
-    await fireEvent.press(screen.getByText('Только в наличии'));
+    await fireEvent.press(screen.getByLabelText('Фильтры и сортировка'));
+    await fireEvent.press(screen.getByText('В наличии'));
+    await fireEvent.press(screen.getByText(/Показать результаты/));
     expect(useSearchStore.getState().filters.inStockOnly).toBe(true);
     expect(screen.queryByText('Другие наушники')).toBeNull();
   });

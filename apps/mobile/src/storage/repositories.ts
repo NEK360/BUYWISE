@@ -34,7 +34,7 @@ export interface ShopSettings {
 }
 
 const DEFAULT_SETTINGS: ShopSettings = {
-  themeMode: 'system',
+  themeMode: 'dark',
   profile: { firstName: '', lastName: '', city: 'Изобильный' },
   marketplaceKeys: [],
   adultOnly: false,
@@ -91,7 +91,7 @@ export function createRepositories(adapter: StorageAdapter = asyncStorageAdapter
       const marketplaceKeys = await readJson<string[]>(adapter, STORAGE_KEYS.marketplaces, []);
       const adultOnlyRaw = await adapter.getItem(STORAGE_KEYS.adultOnly);
       return {
-        themeMode: themeMode === 'light' || themeMode === 'dark' || themeMode === 'system' ? themeMode : 'system',
+        themeMode: themeMode === 'light' || themeMode === 'dark' || themeMode === 'system' ? themeMode : 'dark',
         profile,
         marketplaceKeys,
         adultOnly: adultOnlyRaw === 'true',

@@ -94,7 +94,7 @@ export function GlassContainer({
     return (
       <BlurView
         testID={testID}
-        intensity={strong ? 60 : 28}
+        intensity={strong ? 72 : 46}
         tint={theme.scheme}
         style={[
           baseStyle,

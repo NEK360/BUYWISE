@@ -70,6 +70,18 @@ describe('applyFilters / sortOffers', () => {
     expect(applyFilters(items, { ...DEFAULT_FILTERS, inStockOnly: true }).map((o) => o.stableKey)).toEqual(['b', 'c']);
   });
 
+  it('filters by actual minimum price, rating and evidence-backed match category', () => {
+    const classified = [
+      offer({ stableKey: 'exact', matchKind: 'exact', comparable: true, priceRub: 900, rating: 4.6 }),
+      offer({ stableKey: 'alternative', matchKind: 'alternative', comparable: false, priceRub: 1200, rating: 4.9 }),
+      offer({ stableKey: 'unknown', matchKind: 'unknown', comparable: false, priceRub: 1500, rating: null }),
+    ];
+    expect(applyFilters(classified, { ...DEFAULT_FILTERS, minPriceRub: 1000 }).map((o) => o.stableKey)).toEqual(['alternative', 'unknown']);
+    expect(applyFilters(classified, { ...DEFAULT_FILTERS, minRating: 4.8 }).map((o) => o.stableKey)).toEqual(['alternative']);
+    expect(applyFilters(classified, { ...DEFAULT_FILTERS, matchCategory: 'alternative' }).map((o) => o.stableKey)).toEqual(['alternative']);
+    expect(applyFilters(classified, { ...DEFAULT_FILTERS, matchCategory: 'unknown' }).map((o) => o.stableKey)).toEqual(['unknown']);
+  });
+
   it('sorts by price with nulls last in both directions', () => {
     expect(sortOffers(items, 'priceAsc').map((o) => o.stableKey)).toEqual(['a', 'c', 'b']);
     expect(sortOffers(items, 'priceDesc').map((o) => o.stableKey)).toEqual(['c', 'a', 'b']);

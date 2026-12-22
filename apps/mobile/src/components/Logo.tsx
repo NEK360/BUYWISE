@@ -1,46 +1,24 @@
 import { Text, View } from 'react-native';
 import { useTheme } from '../theme/ThemeProvider';
 
-/** BUYWISE wordmark: indigo tile with B + logotype. */
+/** Wordmark aligned to the approved home-screen reference. */
 export function Logo({ compact = false }: { compact?: boolean }) {
   const theme = useTheme();
-  const size = compact ? 32 : 38;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <View
-        style={{
-          width: size,
-          height: size,
-          borderRadius: size * 0.32,
-          backgroundColor: theme.colors.accent,
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <Text
-          style={{
-            color: theme.colors.onAccent,
-            fontSize: size * 0.54,
-            lineHeight: size * 0.62,
-            fontWeight: '700',
-            fontFamily: 'Onest_700Bold',
-          }}
-        >
-          B
-        </Text>
-      </View>
+    <View style={{ position: 'relative', justifyContent: 'center', minHeight: compact ? 32 : 44 }}>
       <Text
+        accessibilityLabel="BUYWISE"
         style={{
-          fontSize: compact ? 17 : 20,
-          lineHeight: compact ? 22 : 26,
-          fontWeight: '700',
-          letterSpacing: -0.3,
+          fontSize: compact ? 23 : 30,
+          lineHeight: compact ? 30 : 36,
+          letterSpacing: -0.8,
           fontFamily: 'Onest_700Bold',
           color: theme.colors.textPrimary,
         }}
       >
         BUYWISE
       </Text>
+      <View style={{ position: 'absolute', top: compact ? 3 : 4, left: compact ? 74 : 96, width: 6, height: 6, borderRadius: 3, backgroundColor: theme.colors.accent }} />
     </View>
   );
 }

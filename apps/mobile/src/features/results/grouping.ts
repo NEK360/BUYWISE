@@ -8,15 +8,23 @@ import type { Offer } from '../../types/offer';
  */
 export type SortKey = 'relevance' | 'priceAsc' | 'priceDesc' | 'rating' | 'reviews';
 
+export type MatchCategoryFilter = 'all' | 'exact' | 'similar' | 'alternative' | 'unknown';
+
 export interface ResultFilters {
+  minPriceRub: number | null;
   maxPriceRub: number | null;
+  minRating: number | null;
+  matchCategory: MatchCategoryFilter;
   stores: string[];
   inStockOnly: boolean;
   sort: SortKey;
 }
 
 export const DEFAULT_FILTERS: ResultFilters = {
+  minPriceRub: null,
   maxPriceRub: null,
+  minRating: null,
+  matchCategory: 'all',
   stores: [],
   inStockOnly: false,
   sort: 'relevance',
@@ -54,6 +62,12 @@ export function groupOffers(offers: Offer[]): OfferGroups {
 
 export function applyFilters(offers: Offer[], filters: ResultFilters): Offer[] {
   return offers.filter((o) => {
+    if (filters.minPriceRub !== null && (o.priceRub === null || o.priceRub < filters.minPriceRub)) return false;
+    if (filters.minRating !== null && (o.rating === null || o.rating === undefined || o.rating < filters.minRating)) return false;
+    if (filters.matchCategory !== 'all') {
+      const effectiveKind = o.matchKind ?? (o.comparable ? 'exact' : 'unknown');
+      if (effectiveKind !== filters.matchCategory) return false;
+    }
     if (filters.maxPriceRub !== null) {
       if (o.priceRub === null || o.priceRub > filters.maxPriceRub) return false;
     }

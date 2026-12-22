@@ -73,7 +73,7 @@ describe('FavoritesScreen', () => {
     useShopStore.setState({ favorites: [fav] });
     await wrap(<FavoritesScreen />);
     expect(await screen.findByText('Наушники X200')).toBeTruthy();
-    expect(screen.getByText('Сохранено: 1')).toBeTruthy();
+    expect(screen.getByText('1 товар')).toBeTruthy();
   });
 });
 

@@ -37,10 +37,10 @@ describe('repositories (memory adapter)', () => {
     expect((await repos.history.load())[0]?.label).toBe('наушники');
   });
 
-  it('defaults settings to system theme, Изобильный and all marketplaces', async () => {
+  it('defaults settings to the approved dark theme, Изобильный and all marketplaces', async () => {
     const repos = createRepositories(createMemoryAdapter());
     const settings = await repos.settings.load();
-    expect(settings.themeMode).toBe('system');
+    expect(settings.themeMode).toBe('dark');
     expect(settings.profile.city).toBe('Изобильный');
     expect(settings.marketplaceKeys).toEqual([]);
     expect(settings.adultOnly).toBe(false);

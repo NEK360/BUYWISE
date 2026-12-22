@@ -24,12 +24,12 @@ export function GlassTabBar({ state, navigation }: any) {
         left: 0,
         right: 0,
         bottom: 0,
-        paddingHorizontal: theme.spacing.lg,
-        paddingBottom: 12 + insets.bottom,
+        paddingHorizontal: theme.spacing.xl,
+        paddingBottom: 10 + insets.bottom,
       }}
     >
-      <GlassContainer radius={theme.radii.xl} style={{ height: 66 }}>
-        <View style={{ flexDirection: 'row', height: 66, alignItems: 'center' }}>
+      <GlassContainer radius={theme.radii.xxl} style={{ height: 74 }}>
+        <View style={{ flexDirection: 'row', height: 74, alignItems: 'center' }}>
           {TABS.map((tab) => {
             const focused = focusedName === tab.name;
             const color = focused ? theme.colors.accent : theme.colors.textSecondary;
@@ -54,7 +54,7 @@ export function GlassTabBar({ state, navigation }: any) {
                 onPress={onPress}
                 style={({ pressed }) => ({
                   flex: 1,
-                  height: 66,
+                  height: 74,
                   alignItems: 'center',
                   justifyContent: 'center',
                   opacity: pressed ? 0.75 : 1,

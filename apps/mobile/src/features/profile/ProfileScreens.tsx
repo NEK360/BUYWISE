@@ -72,12 +72,20 @@ export function ProfileScreen() {
               <Text style={typography.title3} numberOfLines={1}>
                 {displayName}
               </Text>
-              <Text style={typography.caption} numberOfLines={1}>
-                {profile.city ? `Город: ${profile.city}` : 'Город не указан'}
-              </Text>
-              <Text style={typography.caption}>Избранное: {favoritesCount} · Корзина: {cartCount}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}><Icon name="mapPin" size={14} color={colors.textSecondary} /><Text style={typography.caption} numberOfLines={1}>{profile.city ? `${profile.city} · Россия` : 'Город не указан'}</Text></View>
+              <Text style={typography.caption}>Гостевой режим · данные хранятся на устройстве</Text>
             </View>
           </View>
+
+          <GlassContainer radius={radii.lg} style={{ padding: spacing.lg }}>
+            <View style={{ flexDirection: 'row', gap: spacing.md }}>
+              <Icon name="crown" size={22} color={colors.accent} />
+              <View style={{ flex: 1 }}>
+                <Text style={typography.headline}>BUYWISE Premium</Text>
+                <Text style={[typography.bodySm, { marginTop: 4 }]}>Платные возможности пока не подключены. Поиск и сравнение остаются бесплатными; цена подписки не установлена.</Text>
+              </View>
+            </View>
+          </GlassContainer>
 
           <ProfileRow
             icon="user"
@@ -150,19 +158,6 @@ export function ProfileScreen() {
             </View>
             <Switch value={adultOnly} onValueChange={(v) => setAdultOnly(v)} accessibilityLabel="Только взрослые товары" />
           </View>
-
-          <GlassContainer radius={radii.lg} style={{ padding: spacing.lg }}>
-            <View style={{ flexDirection: 'row', gap: spacing.md }}>
-              <Icon name="sparkles" size={22} color={colors.accent} />
-              <View style={{ flex: 1 }}>
-                <Text style={typography.headline}>Premium</Text>
-                <Text style={[typography.bodySm, { marginTop: 4 }]}>
-                  Подписка уберёт рекламную паузу при поиске по фото. Поиск и сравнение всегда бесплатны. Цены Premium не
-                  установлены — они появятся после расчёта себестоимости.
-                </Text>
-              </View>
-            </View>
-          </GlassContainer>
 
           <ProfileRow icon="info" title="О приложении" subtitle="BUYWISE 0.1.0 · версия для разработки" onPress={() => router.push('/about')} />
         </View>

@@ -11,6 +11,7 @@ interface ProductGalleryProps {
   /** Store product page opened on photo tap (https only; null disables). */
   storeUrl?: string | null;
   height?: number;
+  width?: number;
   radius?: number;
 }
 
@@ -19,12 +20,13 @@ interface ProductGalleryProps {
  * Tap opens the original store page. No photo is ever fabricated:
  * an absent photo renders a neutral placeholder block.
  */
-export function ProductGallery({ images, storeUrl, height = 112, radius = 14 }: ProductGalleryProps) {
+export function ProductGallery({ images, storeUrl, height = 112, width, radius = 14 }: ProductGalleryProps) {
   const theme = useTheme();
   const reduceMotion = useReduceMotion();
   const [index, setIndex] = useState(0);
   const lastOffset = useRef(0);
   const valid = images.map((i) => httpsUrlOrNull(i)).filter((i): i is string => Boolean(i));
+  const frameWidth = width ?? height;
   const safeStoreUrl = httpsUrlOrNull(storeUrl ?? undefined);
 
   const openStore = () => {
@@ -35,7 +37,7 @@ export function ProductGallery({ images, storeUrl, height = 112, radius = 14 }: 
     return (
       <View
         style={{
-          width: height,
+          width: frameWidth,
           height,
           borderRadius: radius,
           backgroundColor: theme.colors.surfaceSecondary,
@@ -58,7 +60,7 @@ export function ProductGallery({ images, storeUrl, height = 112, radius = 14 }: 
       >
         <Image
           source={{ uri: valid[0] }}
-          style={{ width: height, height, borderRadius: radius }}
+          style={{ width: frameWidth, height, borderRadius: radius }}
           contentFit="cover"
           transition={reduceMotion ? 0 : 160}
           accessibilityLabel="Фотография товара"
@@ -68,7 +70,7 @@ export function ProductGallery({ images, storeUrl, height = 112, radius = 14 }: 
   }
 
   return (
-    <View style={{ width: height, height }}>
+    <View style={{ width: frameWidth, height }}>
       <FlatList
         data={valid}
         keyExtractor={(uri, i) => `${uri}-${i}`}
@@ -79,13 +81,13 @@ export function ProductGallery({ images, storeUrl, height = 112, radius = 14 }: 
           const offset = e.nativeEvent.contentOffset.x;
           if (Math.abs(offset - lastOffset.current) < 4) return;
           lastOffset.current = offset;
-          setIndex(Math.round(offset / height));
+          setIndex(Math.round(offset / frameWidth));
         }}
         renderItem={({ item }) => (
           <Pressable accessibilityRole="button" accessibilityLabel="Открыть товар в магазине" onPress={openStore} disabled={!safeStoreUrl}>
             <Image
               source={{ uri: item }}
-              style={{ width: height, height, borderRadius: radius }}
+              style={{ width: frameWidth, height, borderRadius: radius }}
               contentFit="cover"
               transition={reduceMotion ? 0 : 160}
             />

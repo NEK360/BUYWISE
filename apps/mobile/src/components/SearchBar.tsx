@@ -28,7 +28,7 @@ export function SearchBar({
   const { colors, typography, spacing, radii } = theme;
 
   const inner = (
-    <View style={{ flexDirection: 'row', alignItems: 'center', height: 56, paddingLeft: spacing.lg, paddingRight: spacing.sm, gap: spacing.sm }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', height: 64, paddingLeft: spacing.lg, paddingRight: spacing.sm, gap: spacing.sm }}>
       <Icon name="search" size={22} color={colors.textSecondary} />
       {onPress ? (
         <Text style={[typography.bodyLg, { color: colors.textSecondary, flex: 1 }]} numberOfLines={1}>

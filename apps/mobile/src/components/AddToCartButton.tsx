@@ -7,15 +7,16 @@ interface AddToCartButtonProps {
   /** 'compact' sits on offer cards; 'primary' is a full-width 56dp button. */
   variant?: 'compact' | 'primary';
   label?: string;
+  accessibilityLabel?: string;
 }
 
-export function AddToCartButton({ onPress, variant = 'compact', label = 'В корзину' }: AddToCartButtonProps) {
+export function AddToCartButton({ onPress, variant = 'compact', label = 'В корзину', accessibilityLabel }: AddToCartButtonProps) {
   const theme = useTheme();
   const primary = variant === 'primary';
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       onPress={onPress}
       style={({ pressed }) => ({
         flexDirection: 'row',

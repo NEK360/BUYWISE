@@ -1,4 +1,4 @@
-import { Linking, ScrollView, Text, View } from 'react-native';
+import { Linking, Pressable, ScrollView, Share, Text, useWindowDimensions, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -9,6 +9,7 @@ import { PriceLabel } from '../../components/PriceLabel';
 import { Rating } from '../../components/Rating';
 import { FavoriteButton } from '../../components/FavoriteButton';
 import { AddToCartButton } from '../../components/AddToCartButton';
+import { GlassContainer } from '../../components/GlassContainer';
 import { EmptyState } from '../../components/EmptyState';
 import { Icon } from '../../components/Icon';
 import { useShopStore } from '../../stores/useShopStore';
@@ -34,6 +35,7 @@ export function ProductDetailsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id: string }>();
+  const window = useWindowDimensions();
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
   const offer = id ? findOffer(id) : undefined;
   const toggleFavorite = useShopStore((s) => s.toggleFavorite);
@@ -73,21 +75,13 @@ export function ProductDetailsScreen() {
         <ScreenHeader
           title="Товар"
           onBack={() => router.back()}
-          right={<FavoriteButton active={isFav} onPress={() => toggleFavorite(offer)} size={44} />}
+          right={<View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}><Pressable accessibilityRole="button" accessibilityLabel="Поделиться товаром" onPress={() => void Share.share({ message: storeUrl ? `${offer.title} — ${storeUrl}` : offer.title }).catch(() => undefined)} style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' }}><Icon name="share" size={20} color={colors.accent} /></Pressable><FavoriteButton active={isFav} onPress={() => toggleFavorite(offer)} size={44} /></View>}
         />
       </View>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 130 }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 118 + insets.bottom }}>
         <View style={{ paddingHorizontal: spacing.screen }}>
-          <View
-            style={{
-              borderRadius: radii.lg,
-              backgroundColor: colors.surface,
-              borderWidth: 1,
-              borderColor: colors.border,
-              padding: spacing.md,
-            }}
-          >
-            <ProductGallery images={images} storeUrl={storeUrl} height={280} radius={radii.md} />
+          <View style={{ borderRadius: radii.xl, overflow: 'hidden', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}>
+            <ProductGallery images={images} storeUrl={storeUrl} width={window.width - spacing.screen * 2 - 2} height={Math.min(360, Math.max(280, window.width * 0.88))} radius={radii.xl} />
           </View>
 
           <View style={{ marginTop: spacing.lg }}>
@@ -126,14 +120,6 @@ export function ProductDetailsScreen() {
             открывает товар в магазине.
           </Text>
 
-          <View style={{ marginTop: spacing.lg }}>
-            <AddToCartButton variant="primary" label="В корзину BUYWISE" onPress={() => addToCart(offer)} />
-          </View>
-          {storeUrl ? (
-            <View style={{ marginTop: spacing.md }}>
-              <AddToCartButton variant="primary" label="Купить в магазине" onPress={openStore} />
-            </View>
-          ) : null}
         </View>
 
         {sameOffers.length ? (
@@ -180,6 +166,16 @@ export function ProductDetailsScreen() {
           </View>
         </View>
       </ScrollView>
+      <View style={{ position: 'absolute', left: spacing.screen, right: spacing.screen, bottom: Math.max(insets.bottom, spacing.sm), borderRadius: radii.lg, overflow: 'hidden' }}>
+        <GlassContainer radius={radii.lg} style={{ padding: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+          <View style={{ flex: 0.8, paddingLeft: spacing.sm }}>
+            <PriceLabel value={offer.priceRub} size="md" />
+            <Text style={typography.caption} numberOfLines={1}>Цена предложения</Text>
+          </View>
+          <AddToCartButton label="В корзину" accessibilityLabel="В корзину BUYWISE" onPress={() => addToCart(offer)} />
+          {storeUrl ? <Pressable accessibilityRole="button" accessibilityLabel="Купить в магазине" onPress={openStore} style={{ minHeight: 46, paddingHorizontal: spacing.md, borderRadius: radii.md, backgroundColor: colors.accent, flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={[typography.buttonMd, { color: colors.onAccent }]}>В магазин</Text><Icon name="external" size={18} color={colors.onAccent} /></Pressable> : null}
+        </GlassContainer>
+      </View>
     </View>
   );
 }

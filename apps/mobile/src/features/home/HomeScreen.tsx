@@ -8,7 +8,8 @@ import { SearchBar } from '../../components/SearchBar';
 import { SearchMethodButton } from '../../components/SearchMethodButton';
 import { ProductTile } from '../../components/ProductCard';
 import { SkeletonCard } from '../../components/Skeleton';
-import { Icon } from '../../components/Icon';
+import { Icon, type IconName } from '../../components/Icon';
+import { GlassContainer } from '../../components/GlassContainer';
 import { useShopStore } from '../../stores/useShopStore';
 import { useSearchStore } from '../../stores/useSearchStore';
 import { searchService } from '../../services/SearchService';
@@ -19,17 +20,32 @@ const COLLECTIONS: { title: string; query: string }[] = [
   { title: 'Для дома', query: 'товары для дома' },
   { title: 'Беспроводные наушники', query: 'беспроводные наушники' },
 ];
+const POPULAR = ['Наушники Sony', 'Смартфоны', 'Пылесосы', 'Кроссовки', 'Кофемашины'];
+const CATEGORIES: { title: string; query: string; icon: IconName }[] = [
+  { title: 'Электроника', query: 'электроника', icon: 'laptop' },
+  { title: 'Бытовая техника', query: 'бытовая техника', icon: 'washingMachine' },
+  { title: 'Одежда и обувь', query: 'одежда и обувь', icon: 'shirt' },
+  { title: 'Дом и уют', query: 'товары для дома', icon: 'sofa' },
+];
 
 type CollectionState =
   | { status: 'loading' }
   | { status: 'ready'; offers: Offer[] }
   | { status: 'ideas' };
 
+const SEARCH_MODES: { label: string; icon: IconName; route: string }[] = [
+  { label: 'Текст', icon: 'search', route: '/search' },
+  { label: 'Фото', icon: 'camera', route: '/photo' },
+  { label: 'Ссылка', icon: 'link', route: '/link' },
+  { label: 'Артикул', icon: 'barcode', route: '/sku' },
+];
+
 export function HomeScreen() {
   const theme = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const history = useShopStore((s) => s.history);
+  const profile = useShopStore((s) => s.profile);
   const marketplaceKeys = useShopStore((s) => s.marketplaceKeys);
   const [collections, setCollections] = useState<CollectionState>({ status: 'loading' });
 
@@ -50,17 +66,12 @@ export function HomeScreen() {
 
   const startSearch = (query: string) => {
     useShopStore.getState().addHistory({ mode: 'text', label: query, query });
-    useSearchStore.getState().start({
-      mode: 'text',
-      query,
-      sources: sourcesForKeys(marketplaceKeys),
-    });
+    useSearchStore.getState().start({ mode: 'text', query, sources: sourcesForKeys(marketplaceKeys) });
     router.push('/processing');
   };
 
   const openOffer = (offer: Offer) => {
     useSearchStore.getState().start({ mode: 'text', query: offer.title });
-    // Cache the tapped offer so details work even outside a results session.
     useSearchStore.setState((s) => ({
       result: s.result
         ? { ...s.result, offers: s.result.offers.some((o) => o.stableKey === offer.stableKey) ? s.result.offers : [offer, ...s.result.offers] }
@@ -80,142 +91,106 @@ export function HomeScreen() {
     router.push(`/product/${encodeURIComponent(offer.stableKey)}`);
   };
 
-  const { colors, typography, spacing } = theme;
+  const { colors, typography, spacing, radii } = theme;
   const recent = history.slice(0, 5);
+  const city = profile.city?.trim() || 'Город не указан';
 
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: colors.background }}
-      contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: 130 }}
+      contentContainerStyle={{ paddingTop: insets.top + 8, paddingBottom: 150 }}
       showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
     >
       <View style={{ paddingHorizontal: spacing.screen }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <Logo />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="BUYWISE Premium"
-            hitSlop={8}
-            onPress={() => router.push('/premium')}
-            style={({ pressed }) => ({
-              width: 48,
-              height: 48,
-              borderRadius: 24,
-              alignItems: 'center',
-              justifyContent: 'center',
-              opacity: pressed ? 0.7 : 1,
-            })}
-          >
-            <Icon name="crown" size={24} color={colors.accent} />
-          </Pressable>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Город: ${city}`} onPress={() => router.push('/personal')}>
+              <GlassContainer radius={radii.full} style={{ minHeight: 40, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Icon name="mapPin" size={16} color={colors.accent} />
+                  <Text style={[typography.caption, { color: colors.textPrimary }]} numberOfLines={1}>{city}</Text>
+                </View>
+              </GlassContainer>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Профиль"
+              hitSlop={5}
+              onPress={() => router.navigate('/(tabs)/profile' as never)}
+              style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 1 })}
+            >
+              <Icon name="user" size={22} color={colors.textSecondary} />
+            </Pressable>
+          </View>
         </View>
 
-        <View style={{ marginTop: spacing.lg }}>
-          <SearchBar placeholder="Что ищите?" onPress={() => router.push('/search')} />
+        <View style={{ marginTop: spacing.xl }}>
+          <SearchBar placeholder="Что хотите найти?" onPress={() => router.push('/search')} />
         </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingTop: spacing.md, paddingBottom: 2 }}>
+          {SEARCH_MODES.map((mode, index) => (
+            <SearchMethodButton key={mode.label} icon={mode.icon} label={mode.label} selected={index === 0} onPress={() => router.push(mode.route as never)} />
+          ))}
+        </ScrollView>
 
-        <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.lg }}>
-          <SearchMethodButton icon="camera" label="Фото" onPress={() => router.push('/photo')} />
-          <SearchMethodButton icon="link" label="Ссылка" onPress={() => router.push('/link')} />
-          <SearchMethodButton icon="barcode" label="Артикул" onPress={() => router.push('/sku')} />
+        <View style={{ marginTop: spacing.xl }}>
+          <Text style={typography.title3}>Популярные запросы</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
+            {POPULAR.map((query) => (
+              <Pressable key={query} accessibilityRole="button" accessibilityLabel={`Найти: ${query}`} onPress={() => startSearch(query)}>
+                <GlassContainer radius={radii.full} style={{ minHeight: 42, paddingHorizontal: spacing.md, justifyContent: 'center' }}>
+                  <Text style={typography.bodySm}>{query}</Text>
+                </GlassContainer>
+              </Pressable>
+            ))}
+          </View>
         </View>
 
         {recent.length ? (
           <View style={{ marginTop: spacing.xl }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Text style={typography.title3}>Недавние</Text>
+              <Text style={typography.title3}>Недавние запросы</Text>
               <Pressable accessibilityRole="button" onPress={() => router.push('/history')} hitSlop={8}>
                 <Text style={[typography.buttonMd, { color: colors.accent }]}>История</Text>
               </Pressable>
             </View>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
               {recent.map((h) => (
-                <Pressable
-                  key={h.id}
-                  accessibilityRole="button"
-                  accessibilityLabel={h.label}
-                  onPress={() => {
-                    if (h.mode === 'text' && h.query) startSearch(h.query);
-                    else router.push('/history');
-                  }}
-                  style={({ pressed }) => ({
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 6,
-                    minHeight: 44,
-                    paddingHorizontal: spacing.lg,
-                    borderRadius: theme.radii.full,
-                    backgroundColor: colors.surfaceSecondary,
-                    opacity: pressed ? 0.8 : 1,
-                  })}
-                >
-                  <Icon name="clock" size={16} color={colors.textSecondary} />
-                  <Text style={[typography.bodySm, { color: colors.textPrimary }]} numberOfLines={1}>
-                    {h.label}
-                  </Text>
+                <Pressable key={h.id} accessibilityRole="button" accessibilityLabel={h.label} onPress={() => h.mode === 'text' && h.query ? startSearch(h.query) : router.push('/history')}>
+                  <GlassContainer radius={radii.full} style={{ minHeight: 42, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Icon name="clock" size={15} color={colors.textSecondary} />
+                      <Text style={typography.bodySm} numberOfLines={1}>{h.label}</Text>
+                    </View>
+                  </GlassContainer>
                 </Pressable>
               ))}
             </View>
           </View>
         ) : null}
 
-        <View style={{ marginTop: spacing.xl }}>
-          <Text style={typography.title2}>Подборки</Text>
-          <Text style={[typography.caption, { marginTop: 4 }]}>
-            Реальные предложения с серверов поиска или идеи запросов — без выдуманных цен.
-          </Text>
+        <View style={{ marginTop: spacing.xl, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Text style={typography.title2}>Подборки товаров</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Открыть поиск товаров" onPress={() => router.push('/search')}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+              <Text style={[typography.buttonMd, { color: colors.accent }]}>Все</Text>
+              <Icon name="chevronRight" size={18} color={colors.accent} />
+            </View>
+          </Pressable>
         </View>
       </View>
 
-      <View style={{ marginTop: spacing.lg }}>
+      <View style={{ marginTop: spacing.md }}>
         {collections.status === 'loading' ? (
-          <View style={{ paddingHorizontal: spacing.screen, gap: spacing.md }}>
-            <SkeletonCard />
-            <SkeletonCard />
-          </View>
+          <View style={{ paddingHorizontal: spacing.screen }}><SkeletonCard /></View>
         ) : collections.status === 'ideas' ? (
-          <View style={{ paddingHorizontal: spacing.screen, gap: spacing.md }}>
-            {COLLECTIONS.map((c) => (
-              <Pressable
-                key={c.title}
-                accessibilityRole="button"
-                accessibilityLabel={`Идея поиска: ${c.title}`}
-                onPress={() => startSearch(c.query)}
-                style={({ pressed }) => ({
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: spacing.md,
-                  padding: spacing.lg,
-                  borderRadius: theme.radii.lg,
-                  backgroundColor: colors.surface,
-                  borderWidth: 1,
-                  borderColor: colors.border,
-                  opacity: pressed ? 0.8 : 1,
-                })}
-              >
-                <View
-                  style={{
-                    width: 48,
-                    height: 48,
-                    borderRadius: theme.radii.full,
-                    backgroundColor: colors.surfaceSecondary,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Icon name="search" size={22} color={colors.accent} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={typography.headline} numberOfLines={1}>
-                    {c.title}
-                  </Text>
-                  <Text style={typography.caption} numberOfLines={1}>
-                    Идея для поиска · {c.query}
-                  </Text>
-                </View>
-                <Icon name="chevronRight" size={20} color={colors.textSecondary} />
-              </Pressable>
-            ))}
+          <View style={{ marginHorizontal: spacing.screen, padding: spacing.lg, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
+            <Text style={typography.bodySm}>Подборки пока не загрузились. Попробуйте поиск по одной из тем:</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.md }}>
+              {COLLECTIONS.map((c) => <Pressable key={c.query} onPress={() => startSearch(c.query)}><Text style={[typography.buttonMd, { color: colors.accent }]}>{c.title}</Text></Pressable>)}
+            </View>
           </View>
         ) : (
           <FlatList
@@ -224,13 +199,23 @@ export function HomeScreen() {
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ paddingHorizontal: spacing.screen, gap: spacing.md }}
-            renderItem={({ item, index }) => (
-              <View style={{ width: 172 }}>
-                <ProductTile offer={item} index={index} onPressDetails={openOffer} />
-              </View>
-            )}
+            renderItem={({ item, index }) => <View style={{ width: 172 }}><ProductTile offer={item} index={index} onPressDetails={openOffer} /></View>}
           />
         )}
+      </View>
+
+      <View style={{ paddingHorizontal: spacing.screen, marginTop: spacing.xl }}>
+        <Text style={typography.title2}>Категории</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingTop: spacing.md, paddingBottom: spacing.md }}>
+          {CATEGORIES.map((category) => (
+            <Pressable key={category.title} accessibilityRole="button" onPress={() => startSearch(category.query)}>
+              <GlassContainer radius={radii.lg} style={{ width: 118, height: 112, padding: spacing.md, justifyContent: 'space-between' }}>
+                <View style={{ alignItems: 'flex-start' }}><Icon name={category.icon} size={25} color={colors.textSecondary} /></View>
+                <Text style={[typography.caption, { color: colors.textPrimary }]} numberOfLines={2}>{category.title}</Text>
+              </GlassContainer>
+            </Pressable>
+          ))}
+        </ScrollView>
       </View>
     </ScrollView>
   );

@@ -87,9 +87,10 @@ React Navigation и эмитит `tabPress`. Поиска в таббаре не
 `/link`, `/sku`, `/processing`, `/results`, `/photo-processing`,
 `/photo-results`, `/search-error`, `/product/:id`, `/personal`,
 `/marketplaces`, `/history`, `/premium`, `/about`. Соответствие экранов
-спецификации S1–S19 — таблица в конце `SCREEN_SPEC.md` (важные упрощения
-foundation-этапа: фильтры S7 — секциями внутри результатов, настройки S13/S14 —
-секциями профиля, отдельных bottom-sheets нет).
+спецификации S1–S19 — таблица в конце `SCREEN_SPEC.md`. Stage 6 visual pass
+добавил интерактивный glass bottom-sheet фильтров/сортировки в результаты;
+критерии, недоступные в API-данных (доставка, популярность, отсутствующая
+классификация), не отображаются как действующие фильтры.
 
 ## 5. Тема, стекло, анимации
 
