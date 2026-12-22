@@ -102,7 +102,13 @@ jobs:
               tail -n 120 "$RUNNER_TEMP/stage10-4-provenance.log"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            echo '::error title=Stage 10.4 focused pytest::See the job summary for captured pytest output.'
+            while IFS= read -r line; do
+              [[ -n "$line" ]] || continue
+              line="${line//'%'/'%25'}"
+              line="${line//$'\r'/'%0D'}"
+              line="${line//$'\n'/'%0A'}"
+              echo "::error title=Stage 10.4 pytest output::$line"
+            done < <(tail -n 35 "$RUNNER_TEMP/stage10-4-provenance.log")
           fi
           exit "$result"
 
