@@ -71,7 +71,7 @@ Upstream `pyproject.toml` требует Python `>=3.12`; для проверк�
 
 ## Stage 10.7.1 — CI integration (выполнение ожидает GitHub Actions)
 
-**Текущий статус: BLOCKED до выполнения workflow.** Ни успешный MCP capture, ни HTTP integration в GitHub Actions пока не получены; рабочая реализация не считается доказательством запуска. Этот раздел будет дополнен фактическим run URL и результатами после публикации изменений в PR #3. Первая блокировка Stage 10.7 из-за Python 3.12/TLS выше сохранена без изменений.
+**Текущий статус: BLOCKED до успешного workflow.** Ни успешный MCP capture, ни HTTP integration в GitHub Actions пока не получены; рабочая реализация не считается доказательством запуска. Первая попытка Actions [51193195027](https://github.com/NEK360/BUYWISE/actions/runs/51193195027) завершилась до установки Python: `actions/setup-python` отверг `cache: false` с сообщением `Caching for 'false' is not supported`. Исправление — убрать необязательный параметр cache; код MCP/API и upstream patch ещё не исполнялись. Новый run ожидает push исправления. Первая блокировка Stage 10.7 из-за локального Python 3.12/TLS выше сохранена без изменений.
 
 ### Аудит до Stage 10.7.1
 
