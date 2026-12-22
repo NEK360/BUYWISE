@@ -24,6 +24,7 @@ const suggestions = [
 ];
 const currency = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 const rub = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? '—' : `${currency.format(value)} ₽`;
+const nativeAmount = (value: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value);
 const safeUrl = (value: string | null | undefined) => {
   if (!value) return null;
   try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password ? url.toString() : null; }
@@ -408,6 +409,12 @@ function HomeContent({ history, onReplay, onSuggestion }: { history: SearchHisto
   </div>;
 }
 
+const SOURCE_STATUS_LABELS: Record<string, string> = {
+  ok: 'Ответил', success: 'Ответил', blocked: 'Заблокирован', rate_limited: 'Лимит запросов',
+  timeout: 'Тайм-аут', parser_drift: 'Изменился формат', unavailable: 'Недоступен',
+  challenge_required: 'Нужна проверка', error: 'Ошибка', skipped: 'Пропущен',
+};
+
 function ResultsView({ result, offers, exact, similar, alternatives, others, hasBackendClassification, respondedStores, displayedPrice, filters, onFilters, onFavorite, favorites, onAddCart, cart, onDetail }: {
   result: SearchResult; offers: Offer[]; exact: Offer[]; similar: Offer[]; alternatives: Offer[]; others: Offer[];
   hasBackendClassification: boolean; respondedStores: number; displayedPrice: number | null;
@@ -421,10 +428,10 @@ function ResultsView({ result, offers, exact, similar, alternatives, others, has
       <div><button className="back-link" onClick={() => document.getElementById('product-search')?.focus()}><ArrowLeft size={15} />Изменить запрос</button><div className="eyebrow">РЕЗУЛЬТАТЫ ПОИСКА</div><h2>{result.query || result.recognizedProduct?.title || 'Результаты'}</h2>
         <p>{result.complete ? 'Источники завершили ответ' : 'Выдача может быть неполной'} · проверено {dateText(result.checkedAt)}</p>
       </div>
-      <div className="result-price-card"><span>{result.cheapestComparable ? 'Лучшая подтверждённая цена' : 'Минимум среди ответов'}</span><strong>{rub(displayedPrice)}</strong>{!result.cheapestComparable && <small>Сопоставимость не подтверждена</small>}</div>
+      <div className="result-price-card"><span>{result.cheapestComparable ? 'Лучшая сопоставимая цена' : 'Минимум среди ответов'}</span><strong>{rub(displayedPrice)}</strong>{result.cheapestComparable ? <small>Сопоставимость по правилам источника не подтверждает точную модель или комплектность</small> : <small>Сопоставимость не подтверждена</small>}</div>
     </div>
     {result.mode === 'photo' && result.recognizedProduct && <div className="recognized-note"><Camera size={16} /><span>Распознано сервисом: <b>{result.recognizedProduct.title}</b>{result.recognizedProduct.confidence ? ` · уверенность ${result.recognizedProduct.confidence}` : ''}</span></div>}
-    {result.sourceCard && <div className="source-card-note"><Link2 size={16} /><span>Карточка источника: {result.sourceCard.title} · {rub(result.sourceCard.priceRub)}{typeof result.savingsRub === 'number' ? ` · разница ${rub(result.savingsRub)}` : ''}</span></div>}
+    {result.sourceCard && <div className="source-card-note"><Link2 size={16} /><span>Карточка источника: {result.sourceCard.title} · {result.sourceCard.priceRub != null ? rub(result.sourceCard.priceRub) : result.sourceCard.priceNative != null && result.sourceCard.currency ? `${nativeAmount(result.sourceCard.priceNative)} ${result.sourceCard.currency.toUpperCase()} (не сравнивается с ₽)` : 'цена не подтверждена'}{typeof result.savingsRub === 'number' ? ` · разница ${rub(result.savingsRub)}` : ''}</span></div>}
     <div className="result-status glass-panel">
       <div className="result-stat"><span className="result-stat-icon"><PackageSearch size={18} /></span><span><small>Предложения</small><b>{result.totalOffers || result.offers.length}</b></span></div>
       <span className="stat-divider" />
@@ -432,6 +439,23 @@ function ResultsView({ result, offers, exact, similar, alternatives, others, has
       <div className={`completeness ${result.complete ? 'complete' : 'partial'}`}><i />{result.complete ? 'Полная выдача' : 'Частичный ответ'}</div>
       <button className="filter-open" onClick={onFilters}><SlidersHorizontal size={16} />Фильтры{(filters.inStockOnly || filters.minPrice || filters.maxPrice || filters.stores.length) ? <span>Активны</span> : null}</button>
     </div>
+    {totalStores > 0 && <details className="source-outcomes">
+      <summary>Статусы источников: {respondedStores} из {totalStores} ответили</summary>
+      <ul>{result.sourceOutcomes.map((outcome, index) => {
+        const status = outcome.status.toLowerCase();
+        const details = [
+          typeof outcome.offersReturned === 'number' ? `${outcome.offersReturned} предложений` : null,
+          outcome.errorCode ?? null,
+          typeof outcome.elapsedMs === 'number' ? `${Math.round(outcome.elapsedMs)} мс` : null,
+          typeof outcome.retryAfterS === 'number' ? `повторить через ${Math.ceil(outcome.retryAfterS)} с` : null,
+          outcome.requiresUserAction ? 'нужно действие пользователя' : null,
+          !outcome.requiresUserAction && outcome.retryable === true && outcome.retryableNow === false ? 'повтор сейчас бесполезен' : null,
+          typeof outcome.challengeType === 'string' ? `проверка: ${outcome.challengeType}` : null,
+        ].filter(Boolean).join(' · ');
+        return <li key={`${outcome.source}-${index}`}><b>{outcome.source}</b><span>{details ? ` · ${details}` : ''}</span><em>{SOURCE_STATUS_LABELS[status] ?? status}</em></li>;
+      })}</ul>
+    </details>}
+    {totalStores > 0 && respondedStores === 0 && <div className="notice notice-warning" role="status"><CircleAlert size={17} /><p>Ни один источник не подтвердил успешный ответ. Пустая выдача не означает, что товара нет в магазинах.</p></div>}
     {result.warnings.length > 0 && <div className="notice notice-warning" role="status"><CircleAlert size={17} /><div>{result.warnings.map((warning, index) => <p key={`${index}-${warning}`}>{warning}</p>)}</div></div>}
     {result.offers.length > 0 && !result.cheapestComparable && <div className="notice notice-info"><ShieldCheck size={17} /><p>Сервис не подтвердил точное совпадение. Сравните комплектацию и состояние у продавца перед покупкой.</p></div>}
     {offers.length === 0 ? <EmptyState icon={<PackageSearch size={24} />} title={result.offers.length ? 'По этим условиям ничего не найдено' : 'Источники не вернули предложений'} description={result.offers.length ? 'Измените фильтры, чтобы снова увидеть доступные результаты.' : 'Это честный пустой результат: BUYWISE не добавляет демонстрационные товары.'} /> : <div className="result-groups">
@@ -467,7 +491,7 @@ function OfferCard({ offer, favorite, cartItem, onDetail, onFavorite, onAddCart 
     <div className="offer-card-content"><div className="offer-source"><Store size={14} /><span>{offer.source}</span>{offer.matchKind === 'exact' || offer.comparable ? <span className="verified-mark" title="Сопоставимость подтверждена API"><BadgeCheck size={14} /></span> : null}</div>
       <button className="offer-title" onClick={onDetail}>{offer.title}</button>
       <div className="offer-price-row"><strong>{rub(offer.priceRub)}</strong>{offer.rating != null && <span className="rating-value"><Star size={13} fill="currentColor" />{offer.rating.toFixed(1)}{offer.ratingCount != null ? ` · ${offer.ratingCount}` : ''}</span>}</div>
-      <div className="offer-meta">{offer.inStock === true ? <span className="stock available"><Check size={13} />В наличии</span> : offer.inStock === false ? <span className="stock unavailable">Нет в наличии</span> : <span className="stock">Наличие не указано</span>}{offer.seller && <span className="seller-name" title={offer.seller}>Продавец: {offer.seller}</span>}{offer.observedAt && <span>Проверено {dateText(offer.observedAt)}</span>}</div>
+      <div className="offer-meta">{offer.inStock === true ? <span className="stock available"><Check size={13} />В наличии</span> : offer.inStock === false ? <span className="stock unavailable">Нет в наличии</span> : <span className="stock">Наличие не указано</span>}{offer.seller && <span className="seller-name" title={offer.seller}>Продавец: {offer.seller}</span>}{offer.priceRub === null && offer.priceNative != null && offer.currency && <span>Цена источника: {nativeAmount(offer.priceNative)} {offer.currency.toUpperCase()} · вне RUB-сравнения</span>}{offer.priceWithSubscriptionRub != null && <span>Цена при подписке: {rub(offer.priceWithSubscriptionRub)}</span>}{offer.priceRub === null && offer.priceNative == null && offer.priceKind && offer.priceKind.toLowerCase() !== 'regular' && <span>Условная цена не включена в рублёвое сравнение</span>}{offer.observedAt && <span>Проверено {dateText(offer.observedAt)}</span>}</div>
       <div className="offer-actions"><button className={`secondary-button add-cart-button ${cartItem ? 'added' : ''}`} onClick={onAddCart}><Plus size={16} />{cartItem ? `В корзине · ${cartItem.quantity}` : 'В корзину'}</button>{storeUrl ? <a className="store-link" href={storeUrl} target="_blank" rel="noopener noreferrer">К продавцу <ExternalLink size={14} /></a> : <span className="store-link unavailable-link">Ссылка недоступна</span>}</div>
     </div>
   </article>;
@@ -493,7 +517,7 @@ function OfferDialog({ offer, onClose, isFavorite, onFavorite, onAddCart }: { of
   const image = images[imageIndex];
   const safe = safeUrl(offer.url);
   return <DialogShell title="Предложение" subtitle={offer.source} onClose={onClose} wide>
-    <div className="product-detail"><div className={`detail-image ${image ? '' : 'media-empty'}`}>{image ? <><img src={image} alt={`${offer.title}${images.length > 1 ? ` · фото ${imageIndex + 1}` : ''}`} />{images.length > 1 && <><button className="gallery-arrow gallery-prev" onClick={() => setImageIndex((imageIndex - 1 + images.length) % images.length)} aria-label="Предыдущее фото"><ChevronLeft size={19} /></button><button className="gallery-arrow gallery-next" onClick={() => setImageIndex((imageIndex + 1) % images.length)} aria-label="Следующее фото"><ChevronRight size={19} /></button><span className="gallery-count">{imageIndex + 1} / {images.length}</span></>}</> : <PackageSearch size={36} />}</div><div className="detail-info"><span className="detail-source"><Store size={14} />{offer.source}</span><h3>{offer.title}</h3><strong className="detail-price">{rub(offer.priceRub)}</strong>{offer.comparable || offer.matchKind === 'exact' ? <span className="detail-match"><BadgeCheck size={15} />Сопоставимость подтверждена сервисом</span> : <span className="detail-match muted">Совпадение не подтверждено</span>}
+    <div className="product-detail"><div className={`detail-image ${image ? '' : 'media-empty'}`}>{image ? <><img src={image} alt={`${offer.title}${images.length > 1 ? ` · фото ${imageIndex + 1}` : ''}`} />{images.length > 1 && <><button className="gallery-arrow gallery-prev" onClick={() => setImageIndex((imageIndex - 1 + images.length) % images.length)} aria-label="Предыдущее фото"><ChevronLeft size={19} /></button><button className="gallery-arrow gallery-next" onClick={() => setImageIndex((imageIndex + 1) % images.length)} aria-label="Следующее фото"><ChevronRight size={19} /></button><span className="gallery-count">{imageIndex + 1} / {images.length}</span></>}</> : <PackageSearch size={36} />}</div><div className="detail-info"><span className="detail-source"><Store size={14} />{offer.source}</span><h3>{offer.title}</h3><strong className="detail-price">{rub(offer.priceRub)}</strong>{offer.matchKind === 'exact' ? <span className="detail-match"><BadgeCheck size={15} />Артикул совпал с идентификатором предложения</span> : offer.comparable ? <span className="detail-match muted">Сопоставимо для ценового ранжирования; точная модель не подтверждена</span> : <span className="detail-match muted">Совпадение не подтверждено</span>}
       <dl className="detail-list">{offer.seller && <><dt>Продавец</dt><dd>{offer.seller}</dd></>}{offer.article && <><dt>Артикул</dt><dd>{offer.article}</dd></>}{offer.rating != null && <><dt>Рейтинг</dt><dd>{offer.rating.toFixed(1)}{offer.ratingCount != null ? ` · ${offer.ratingCount} отзывов` : ''}</dd></>}{offer.inStock !== null && offer.inStock !== undefined && <><dt>Наличие</dt><dd>{offer.inStock ? 'Источник указал наличие' : 'Источник указал отсутствие'}</dd></>}{offer.deliveryText && <><dt>Доставка</dt><dd>{offer.deliveryText}</dd></>}{offer.observedAt && <><dt>Проверено</dt><dd>{dateText(offer.observedAt)}</dd></>}</dl>
       {offer.matchReason && <p className="detail-reason">{offer.matchReason}</p>}
       <div className="detail-actions"><button className="secondary-button" onClick={onFavorite}><Heart size={16} fill={isFavorite ? 'currentColor' : 'none'} />{isFavorite ? 'В избранном' : 'В избранное'}</button><button className="primary-button" onClick={onAddCart}><Plus size={16} />В корзину</button>{safe ? <a className="text-action store-link" href={safe} target="_blank" rel="noopener noreferrer">Страница продавца <ExternalLink size={14} /></a> : <span className="no-link">Ссылка продавца не предоставлена</span>}</div>

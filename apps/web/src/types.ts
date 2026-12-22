@@ -22,13 +22,33 @@ export interface Offer {
   matchKind?: MatchKind | null;
   matchReason?: string | null;
   deliveryText?: string | null;
+  priceKind?: string | null;
+  currency?: string | null;
+  priceNative?: number | null;
+  priceWithSubscriptionRub?: number | null;
+  customsDutyRub?: number | null;
+  landedPriceRub?: number | null;
+  customsRegime?: string | null;
+  unitPriceRub?: number | null;
+  unitPriceUnit?: 'kg' | 'l' | 'pcs' | null;
+  packageQuantity?: number | null;
+  brand?: string | null;
+  productId?: string | null;
+  variantId?: string | null;
+  identity?: { brand: string; model: string; mpn: string; gtin: string; variantAttributes: Record<string, string>; nativeProductId: string; source: string } | null;
+  evidence?: { source: string; observedAt: string; nativeId: string; identity: NonNullable<Offer['identity']>; condition: string; availability: string; currency: string } | null;
 }
 
 export interface SearchResult {
   mode: SearchMode;
   query: string;
   offers: Offer[];
+  cheapest?: Offer | null;
   cheapestComparable: Offer | null;
+  priceSpreadRub?: number | null;
+  sourcesQueried?: string[];
+  sourcesOk?: string[];
+  serverVersion?: string | null;
   sourceOutcomes: Array<{
     source: string;
     status: string;
@@ -37,6 +57,16 @@ export interface SearchResult {
     errorCode?: string | null;
     errorMessage?: string | null;
     observedAt?: string | null;
+    retryAfterS?: number | null;
+    detail?: string | null;
+    warnings?: string[];
+    region?: string | null;
+    retryable?: boolean | null;
+    retryableNow?: boolean | null;
+    retryWhen?: string | null;
+    userAction?: string | null;
+    requiresUserAction?: boolean | null;
+    challengeType?: string | null;
     [key: string]: unknown;
   }>;
   complete: boolean;
@@ -45,7 +75,7 @@ export interface SearchResult {
   checkedAt: string;
   intent?: { maxPriceRub: number | null; preferredBrands: string[] };
   recognizedProduct?: { title: string; brand?: string | null; model?: string | null; category?: string | null; confidence?: string | null };
-  sourceCard?: { source: string; title: string; priceRub: number | null; url: string | null; inStock: boolean | null };
+  sourceCard?: { source: string; title: string; priceRub: number | null; priceNative?: number | null; currency?: string | null; priceKind?: string | null; observedAt?: string | null; url: string | null; inStock: boolean | null };
   savingsRub?: number | null;
   savingsPct?: number | null;
 }

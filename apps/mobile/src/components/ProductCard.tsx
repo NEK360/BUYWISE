@@ -27,6 +27,10 @@ function useOfferActions(offer: Offer) {
   return { toggleFavorite, addToCart, isFav };
 }
 
+function nativePrice(value: number): string {
+  return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value);
+}
+
 function openExternal(url: string | null | undefined) {
   const safe = httpsUrlOrNull(url ?? undefined);
   if (safe) void Linking.openURL(safe).catch(() => undefined);
@@ -86,6 +90,15 @@ export function ProductCard({ offer, onPressDetails, index = 0 }: CardProps) {
         </View>
         {offer.inStock === false ? (
           <Text style={[typography.caption, { color: colors.error, marginTop: 2 }]}>Нет в наличии</Text>
+        ) : null}
+        {offer.priceRub === null && offer.priceNative != null && offer.currency ? (
+          <Text style={[typography.caption, { marginTop: 2 }]}>{nativePrice(offer.priceNative)} {offer.currency.toUpperCase()} · не включено в сравнение цен в ₽</Text>
+        ) : null}
+        {offer.priceWithSubscriptionRub != null ? (
+          <Text style={[typography.caption, { marginTop: 2 }]}>Цена при подписке: {nativePrice(offer.priceWithSubscriptionRub)} ₽</Text>
+        ) : null}
+        {offer.priceRub === null && offer.priceNative == null && offer.priceKind && offer.priceKind.toLowerCase() !== 'regular' ? (
+          <Text style={[typography.caption, { marginTop: 2 }]}>Условная цена не включена в рублёвое сравнение</Text>
         ) : null}
         {offer.deliveryText ? (
           <Text style={[typography.caption, { marginTop: 2 }]} numberOfLines={1}>

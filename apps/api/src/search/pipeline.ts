@@ -41,6 +41,10 @@ function outcomeNumber(value: unknown): number | null {
   return null;
 }
 
+function outcomeBoolean(value: unknown): boolean | null {
+  return typeof value === 'boolean' ? value : null;
+}
+
 function outcomeString(value: unknown, maxLength = 300): string | null {
   if (typeof value === 'string') {
     const trimmed = value.trim();
@@ -80,6 +84,15 @@ export function normalizeSourceOutcomes(raw: unknown): SourceOutcomeInfo[] {
       errorMessage: outcomeString(findField(obj, 'message', 'error_message', 'errorMessage', 'error', 'detail')),
       retryAfterS: outcomeNumber(findField(obj, 'retry_after_s', 'retryAfterS', 'retry_after')),
       observedAt: outcomeString(findField(obj, 'observed_at', 'observedAt', 'checked_at', 'checkedAt'), 80),
+      detail: outcomeString(findField(obj, 'detail'), 300),
+      warnings: asStringList(findField(obj, 'warnings')).map((warning) => warning.slice(0, 300)),
+      region: outcomeString(findField(obj, 'region'), 100),
+      retryable: outcomeBoolean(findField(obj, 'retryable')),
+      retryableNow: outcomeBoolean(findField(obj, 'retryable_now', 'retryableNow')),
+      retryWhen: outcomeString(findField(obj, 'retry_when', 'retryWhen'), 80),
+      userAction: outcomeString(findField(obj, 'user_action', 'userAction'), 160),
+      requiresUserAction: outcomeBoolean(findField(obj, 'requires_user_action', 'requiresUserAction')),
+      challengeType: outcomeString(findField(obj, 'challenge_type', 'challengeType'), 80),
     });
   }
   return result;
@@ -95,6 +108,44 @@ export function resolveComplete(upstreamComplete: unknown, outcomes: SourceOutco
   if (upstreamComplete !== true) return false;
   return outcomes.every((outcome) => outcome.status === 'ok');
 }
+
+function requireCompareResponse(value: unknown): JsonObject {
+  const payload = asObject(value);
+  if (!payload || !Array.isArray(payload.offers) || !Array.isArray(payload.source_outcomes)
+    || typeof payload.complete !== 'boolean' || !Array.isArray(payload.warnings)) {
+    throw new SearchPipelineError(502, 'invalid_mcp_response', 'Сервис сравнения вернул ответ неподдерживаемого формата. Результаты не показаны как пустая выдача.');
+  }
+  return payload;
+}
+
+const sourceObservedAt = (outcomes: SourceOutcomeInfo[]): Map<string, string> => new Map(
+  outcomes.filter((outcome) => outcome.observedAt).map((outcome) => [outcome.source, outcome.observedAt!]),
+);
+
+const attachSourceObservedAt = (offer: NormalizedOffer | null, observed: Map<string, string>): NormalizedOffer | null => {
+  if (!offer || offer.observedAt) return offer;
+  const observedAt = observed.get(offer.source);
+  return observedAt ? { ...offer, observedAt } : offer;
+};
+
+const sourceNames = (payload: unknown, key: string, camelKey: string): string[] => asStringList(findField(payload, key, camelKey));
+const positiveSourceAmount = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+
+const upstreamCount = (payload: unknown, fallback: number): number => {
+  const value = findField(payload, 'total_offers', 'totalOffers');
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+};
+
+const compareSummary = (payload: unknown, fallbackCount: number) => {
+  const spread = outcomeNumber(findField(payload, 'price_spread_rub', 'priceSpreadRub'));
+  return {
+    sourcesQueried: sourceNames(payload, 'sources_queried', 'sourcesQueried'),
+    sourcesOk: sourceNames(payload, 'sources_ok', 'sourcesOk'),
+    totalOffers: upstreamCount(payload, fallbackCount),
+    priceSpreadRub: spread !== null && spread >= 0 ? spread : null,
+    serverVersion: outcomeString(findField(payload, 'server_version', 'serverVersion'), 80),
+  };
+};
 
 const offerKey = (offer: { source?: unknown; url?: unknown; priceRub?: unknown; price_rub?: unknown }): string => {
   const price = typeof offer.priceRub === 'number' ? offer.priceRub
@@ -148,15 +199,18 @@ export class SearchPipeline {
 
   async executeText(request: TextSearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
     const intent = parseIntent(request.query);
-    const payload = await this.callCompare('compare_prices', {
+    const payload = requireCompareResponse(await this.callCompare('compare_prices', {
       query: capUpstreamQuery(intent.searchQuery),
       per_source_limit: 5,
       ...(request.sources?.length ? { sources: request.sources } : {}),
       in_stock_only: request.inStockOnly === true,
       sort_by: 'price',
-    }, TEXT_TIMEOUT_MS, signal);
-    const filtered = filterOffers(collectOffers(payload), intent.maxPriceRub, intent.preferredBrands);
-    const rawCheapestComparable = normalizeOffer(findField(payload, 'cheapest_comparable'));
+    }, TEXT_TIMEOUT_MS, signal));
+    const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
+    const observed = sourceObservedAt(sourceOutcomes);
+    const filtered = filterOffers(collectOffers(payload), intent.maxPriceRub, intent.preferredBrands)
+      .map((offer) => attachSourceObservedAt(offer, observed)!);
+    const rawCheapestComparable = attachSourceObservedAt(normalizeOffer(findField(payload, 'cheapest_comparable')), observed);
     const candidate = rawCheapestComparable
       ? filterOffers([rawCheapestComparable], intent.maxPriceRub, intent.preferredBrands)[0] ?? null
       : null;
@@ -166,18 +220,24 @@ export class SearchPipeline {
     const cheapestComparable = cheapestComparableRaw
       ? classifyOffers([cheapestComparableRaw], {})[0] ?? null
       : null;
-    const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
+    const cheapest = attachSourceObservedAt(normalizeOffer(findField(payload, 'cheapest')), observed);
+    const summary = compareSummary(payload, classified.length);
     const response = asObject(payload) ?? {};
     return {
       mode: 'text',
       query: intent.query,
       intent: { maxPriceRub: intent.maxPriceRub, preferredBrands: intent.preferredBrands },
       offers: classified,
+      cheapest,
       cheapestComparable,
+      priceSpreadRub: summary.priceSpreadRub,
       sourceOutcomes,
+      sourcesQueried: summary.sourcesQueried,
+      sourcesOk: summary.sourcesOk,
       complete: resolveComplete(findField(payload, 'complete'), sourceOutcomes),
-      totalOffers: classified.length,
+      totalOffers: summary.totalOffers,
       warnings: asStringList(response.warnings),
+      serverVersion: summary.serverVersion,
       checkedAt: new Date().toISOString(),
     };
   }
@@ -185,16 +245,17 @@ export class SearchPipeline {
   async executeLink(request: LinkSearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
     const resolved = resolveMarketplaceUrl(request.url);
     if (!resolved) throw unsupportedUrlError();
-    const payload = await this.callCompare('compare_from_url', {
+    const payload = asObject(await this.callCompare('compare_from_url', {
       url: resolved.url,
       per_source_limit: 10,
       ...(request.sources?.length ? { sources: request.sources } : {}),
       in_stock_only: request.inStockOnly === true,
-    }, LINK_TIMEOUT_MS, signal);
-    const root = asObject(payload) ?? {};
-    const comparison = asObject(root.comparison) ?? {};
+    }, LINK_TIMEOUT_MS, signal)) ?? {};
+    const root = payload;
+    const comparison = requireCompareResponse(root.comparison);
     const rawOffers = Array.isArray(comparison.offers) ? comparison.offers : [];
-
+    const sourceOutcomes = normalizeSourceOutcomes(findField(comparison, 'source_outcomes'));
+    const observed = sourceObservedAt(sourceOutcomes);
     const comparableKeys = new Set<string>();
     const cheaperRaw = Array.isArray(root.cheaper_comparable_offers) ? root.cheaper_comparable_offers : [];
     for (const item of cheaperRaw) {
@@ -204,41 +265,52 @@ export class SearchPipeline {
     const bestRaw = asObject(root.best_alternative);
     if (bestRaw) comparableKeys.add(offerKey(bestRaw));
 
-    const collected = collectOffers({ offers: rawOffers }).map((offer) => (
-      comparableKeys.has(offerKey({ source: offer.source, url: offer.url ?? '', priceRub: offer.priceRub ?? '' }))
+    const collected = collectOffers({ offers: rawOffers }).map((offer) => {
+      const marked = comparableKeys.has(offerKey({ source: offer.source, url: offer.url ?? '', priceRub: offer.priceRub ?? '' }))
         ? { ...offer, comparable: true }
-        : offer
-    ));
+        : offer;
+      return attachSourceObservedAt(marked, observed)!;
+    });
     const classified = classifyOffers(collected, {});
 
-    const bestNormalized = bestRaw ? normalizeOffer(bestRaw) : null;
+    const bestNormalized = bestRaw ? attachSourceObservedAt(normalizeOffer(bestRaw), observed) : null;
     const cheapestComparable = bestNormalized
       ? classifyOffers([{ ...bestNormalized, comparable: true }], {})[0] ?? null
       : null;
-
+    const cheapest = attachSourceObservedAt(normalizeOffer(findField(comparison, 'cheapest')), observed);
     const sourceCard: SourceCardInfo = {
       source: typeof root.resolved_source === 'string' ? root.resolved_source : resolved.source,
       title: typeof root.source_title === 'string' ? root.source_title : '',
-      priceRub: typeof root.source_price_rub === 'number' ? root.source_price_rub : null,
+      priceRub: positiveSourceAmount(findField(root, 'source_price_rub', 'sourcePriceRub')),
+      priceNative: positiveSourceAmount(findField(root, 'source_price_native', 'sourcePriceNative')),
+      currency: outcomeString(findField(root, 'source_currency', 'sourceCurrency'), 12),
+      priceKind: outcomeString(findField(root, 'source_price_kind', 'sourcePriceKind'), 80),
+      observedAt: observed.get(resolved.source) ?? null,
       url: resolved.url,
-      inStock: typeof root.source_in_stock === 'boolean' ? root.source_in_stock : null,
+      inStock: typeof findField(root, 'source_in_stock', 'sourceInStock') === 'boolean'
+        ? findField(root, 'source_in_stock', 'sourceInStock') as boolean : null,
     };
 
-    const sourceOutcomes = normalizeSourceOutcomes(findField(comparison, 'source_outcomes'));
+    const summary = compareSummary(comparison, classified.length);
     const warnings = [...new Set([...asStringList(comparison.warnings), ...asStringList(root.warnings)])];
     return {
       mode: 'link',
       query: sourceCard.title || resolved.url,
       offers: classified,
+      cheapest,
       cheapestComparable,
+      priceSpreadRub: summary.priceSpreadRub,
       sourceOutcomes,
+      sourcesQueried: summary.sourcesQueried,
+      sourcesOk: summary.sourcesOk,
       complete: resolveComplete(findField(comparison, 'complete'), sourceOutcomes),
-      totalOffers: classified.length,
+      totalOffers: summary.totalOffers,
       warnings,
+      serverVersion: summary.serverVersion,
       checkedAt: new Date().toISOString(),
       sourceCard,
-      savingsRub: typeof root.savings_rub === 'number' ? root.savings_rub : null,
-      savingsPct: typeof root.savings_pct === 'number' ? root.savings_pct : null,
+      savingsRub: positiveSourceAmount(findField(root, 'savings_rub', 'savingsRub')),
+      savingsPct: positiveSourceAmount(findField(root, 'savings_pct', 'savingsPct')),
     };
   }
 
@@ -248,31 +320,39 @@ export class SearchPipeline {
       throw new SearchPipelineError(400, 'invalid_code', 'Некорректный артикул.');
     }
     const effectiveSources = request.storeHint ? [request.storeHint] : request.sources;
-    const payload = await this.callCompare('compare_prices', {
+    const payload = requireCompareResponse(await this.callCompare('compare_prices', {
       query: code,
       per_source_limit: 5,
       ...(effectiveSources?.length ? { sources: effectiveSources } : {}),
       in_stock_only: request.inStockOnly === true,
       sort_by: 'price',
-    }, TEXT_TIMEOUT_MS, signal);
-    const collected = collectOffers(payload);
-    const rawCandidate = normalizeOffer(findField(payload, 'cheapest_comparable'));
+    }, TEXT_TIMEOUT_MS, signal));
+    const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
+    const observed = sourceObservedAt(sourceOutcomes);
+    const collected = collectOffers(payload).map((offer) => attachSourceObservedAt(offer, observed)!);
+    const rawCandidate = attachSourceObservedAt(normalizeOffer(findField(payload, 'cheapest_comparable')), observed);
     const promoted = promoteComparableOffer(collected, rawCandidate);
     const classified = classifyOffers(promoted, { code });
     const cheapestComparable = rawCandidate
       ? classifyOffers([{ ...rawCandidate, comparable: true }], { code })[0] ?? null
       : null;
-    const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
+    const cheapest = attachSourceObservedAt(normalizeOffer(findField(payload, 'cheapest')), observed);
+    const summary = compareSummary(payload, classified.length);
     const response = asObject(payload) ?? {};
     return {
       mode: 'sku',
       query: code,
       offers: classified,
+      cheapest,
       cheapestComparable,
+      priceSpreadRub: summary.priceSpreadRub,
       sourceOutcomes,
+      sourcesQueried: summary.sourcesQueried,
+      sourcesOk: summary.sourcesOk,
       complete: resolveComplete(findField(payload, 'complete'), sourceOutcomes),
-      totalOffers: classified.length,
+      totalOffers: summary.totalOffers,
       warnings: asStringList(response.warnings),
+      serverVersion: summary.serverVersion,
       checkedAt: new Date().toISOString(),
     };
   }
@@ -299,31 +379,39 @@ export class SearchPipeline {
     }
     onStage?.('comparing');
     const queryParts = [...new Set([recognized.brand, recognized.model, recognized.title].filter((v): v is string => Boolean(v)))];
-    const payload = await this.callCompare('compare_prices', {
+    const payload = requireCompareResponse(await this.callCompare('compare_prices', {
       query: capUpstreamQuery(queryParts.join(' ')),
       per_source_limit: 5,
       ...(request.sources?.length ? { sources: request.sources } : {}),
       in_stock_only: request.inStockOnly === true,
       sort_by: 'price',
-    }, TEXT_TIMEOUT_MS, signal);
-    const collected = collectOffers(payload);
-    const rawCandidate = normalizeOffer(findField(payload, 'cheapest_comparable'));
+    }, TEXT_TIMEOUT_MS, signal));
+    const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
+    const observed = sourceObservedAt(sourceOutcomes);
+    const collected = collectOffers(payload).map((offer) => attachSourceObservedAt(offer, observed)!);
+    const rawCandidate = attachSourceObservedAt(normalizeOffer(findField(payload, 'cheapest_comparable')), observed);
     const promoted = promoteComparableOffer(collected, rawCandidate);
     const classified = classifyOffers(promoted, {});
     const cheapestComparable = rawCandidate
       ? classifyOffers([{ ...rawCandidate, comparable: true }], {})[0] ?? null
       : null;
-    const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
+    const cheapest = attachSourceObservedAt(normalizeOffer(findField(payload, 'cheapest')), observed);
+    const summary = compareSummary(payload, classified.length);
     const response = asObject(payload) ?? {};
     return {
       mode: 'photo',
       query: recognized.title,
       offers: classified,
+      cheapest,
       cheapestComparable,
+      priceSpreadRub: summary.priceSpreadRub,
       sourceOutcomes,
+      sourcesQueried: summary.sourcesQueried,
+      sourcesOk: summary.sourcesOk,
       complete: resolveComplete(findField(payload, 'complete'), sourceOutcomes),
-      totalOffers: classified.length,
+      totalOffers: summary.totalOffers,
       warnings: asStringList(response.warnings),
+      serverVersion: summary.serverVersion,
       checkedAt: new Date().toISOString(),
       recognizedProduct: recognized,
     };

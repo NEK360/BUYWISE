@@ -62,9 +62,9 @@ export function ProductDetailsScreen() {
 
   const storeUrl = httpsUrlOrNull(offer.url ?? undefined);
   const images = offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : [];
-  const sameOffers = allOffers.filter(
-    (o) => o.stableKey !== offer.stableKey && (o.matchKind === offer.matchKind || (offer.comparable && o.comparable)),
-  );
+  const sameOffers = offer.matchKind === 'exact'
+    ? allOffers.filter((o) => o.stableKey !== offer.stableKey && o.matchKind === 'exact')
+    : [];
   const openStore = () => {
     if (storeUrl) void Linking.openURL(storeUrl).catch(() => undefined);
   };
@@ -107,6 +107,12 @@ export function ProductDetailsScreen() {
             <Fact label="Магазин" value={offer.source} />
             {offer.seller ? <Fact label="Продавец" value={offer.seller} /> : null}
             {offer.article ? <Fact label="Артикул" value={offer.article} /> : null}
+            {offer.identity?.brand ? <Fact label="Бренд" value={offer.identity.brand} /> : null}
+            {offer.identity?.model ? <Fact label="Модель" value={offer.identity.model} /> : null}
+            {offer.identity?.gtin ? <Fact label="GTIN" value={offer.identity.gtin} /> : null}
+            {offer.currency && offer.priceNative != null ? <Fact label="Цена источника" value={`${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(offer.priceNative)} ${offer.currency.toUpperCase()} (не в RUB-ранжировании)`} /> : null}
+            {offer.priceWithSubscriptionRub != null ? <Fact label="Цена при подписке" value={`${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(offer.priceWithSubscriptionRub)} ₽`} /> : null}
+            {offer.unitPriceRub != null && offer.unitPriceUnit ? <Fact label="Цена за единицу" value={`${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(offer.unitPriceRub)} ₽/${offer.unitPriceUnit}`} /> : null}
             <Fact
               label="Наличие"
               value={offer.inStock === null || offer.inStock === undefined ? 'Неизвестно' : offer.inStock ? 'В наличии у магазина' : 'Нет в наличии'}

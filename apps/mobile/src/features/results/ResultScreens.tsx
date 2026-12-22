@@ -117,6 +117,8 @@ const GROUP_TITLES: Record<string, { title: string; subtitle: string }> = {
 function ResultsHeader({ result }: { result: NonNullable<ReturnType<typeof useSearchStore.getState>['result']> }) {
   const theme = useTheme();
   const cheapest = result.cheapestComparable;
+  const [showSourceOutcomes, setShowSourceOutcomes] = useState(false);
+  const successfulSources = result.sourceOutcomes.filter((outcome) => ['ok', 'success'].includes((outcome.status ?? '').toLowerCase())).length;
   const spread = priceSpread(groupOffers(result.offers).exact);
   const storeCount = availableStores(result.offers).length;
   return (
@@ -130,13 +132,44 @@ function ResultsHeader({ result }: { result: NonNullable<ReturnType<typeof useSe
       </View>
       <View style={{ padding: theme.spacing.md, borderRadius: theme.radii.lg, backgroundColor: theme.colors.surface, borderWidth: 1, borderColor: theme.colors.border }}>
         {cheapest ? (
-          <Text style={theme.typography.bodySm}>Самый доступный «тот же товар»: <PriceLabel value={cheapest.priceRub} size="md" /> · {cheapest.source}</Text>
-        ) : <Text style={theme.typography.bodySm}>Подтверждённых совпадений с ценой пока нет.</Text>}
-        {spread && cheapest ? <Text style={[theme.typography.caption, { marginTop: theme.spacing.xs }]}>Разница цен между подтверждёнными предложениями: {formatRub(spread.spreadRub)}</Text> : null}
+          <Text style={theme.typography.bodySm}>Самая низкая сопоставимая цена: <PriceLabel value={cheapest.priceRub} size="md" /> · {cheapest.source}</Text>
+        ) : <Text style={theme.typography.bodySm}>Сопоставимых предложений с ценой пока нет.</Text>}
+        {cheapest ? <Text style={[theme.typography.caption, { marginTop: theme.spacing.xs }]}>Сопоставимость по правилам источника не подтверждает точную модель или комплектность.</Text> : null}
+        {spread && cheapest ? <Text style={[theme.typography.caption, { marginTop: theme.spacing.xs }]}>Разница цен между подтверждённо идентичными артикулами: {formatRub(spread.spreadRub)}</Text> : null}
         <Text style={[theme.typography.caption, { marginTop: theme.spacing.xs }]}>{result.complete ? 'Проверены все доступные источники.' : 'Частичные результаты: не все источники ответили.'} Цены могут измениться на странице магазина.</Text>
         {result.recognizedProduct ? <Text style={[theme.typography.bodySm, { marginTop: theme.spacing.xs }]}>На фото: {result.recognizedProduct.title}{result.recognizedProduct.confidence === 'low' ? ' · распознано приблизительно, сверьте результаты' : ''}</Text> : null}
-        {result.sourceCard?.title ? <Text style={[theme.typography.bodySm, { marginTop: theme.spacing.xs }]}>Товар по ссылке: {result.sourceCard.title} · {result.sourceCard.source}{result.sourceCard.priceRub !== null ? <> · <PriceLabel value={result.sourceCard.priceRub} size="md" /></> : null}</Text> : null}
+        {result.sourceCard?.title ? <Text style={[theme.typography.bodySm, { marginTop: theme.spacing.xs }]}>Товар по ссылке: {result.sourceCard.title} · {result.sourceCard.source}{result.sourceCard.priceRub != null ? <> · <PriceLabel value={result.sourceCard.priceRub} size="md" /></> : result.sourceCard.priceNative != null && result.sourceCard.currency ? ` · ${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(result.sourceCard.priceNative)} ${result.sourceCard.currency.toUpperCase()} (не сравнивается с ₽)` : null}</Text> : null}
       </View>
+      {result.sourceOutcomes.length > 0 ? (
+        <View style={{ marginTop: theme.spacing.sm, padding: theme.spacing.md, borderRadius: theme.radii.md, backgroundColor: theme.colors.surface, borderWidth: 1, borderColor: theme.colors.border }}>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: showSourceOutcomes }} onPress={() => setShowSourceOutcomes((visible) => !visible)}>
+            <Text style={[theme.typography.bodySm, { color: theme.colors.accent }]}>Статусы источников: {successfulSources} из {result.sourceOutcomes.length} ответили · {showSourceOutcomes ? 'скрыть' : 'подробности'}</Text>
+          </Pressable>
+          {showSourceOutcomes ? <View style={{ marginTop: theme.spacing.sm, gap: theme.spacing.xs }}>
+            {result.sourceOutcomes.map((outcome, index) => {
+              const status = (outcome.status ?? 'unknown').toLowerCase();
+              const labels: Record<string, string> = { ok: 'ответил', success: 'ответил', blocked: 'заблокирован', rate_limited: 'лимит запросов', timeout: 'тайм-аут', parser_drift: 'изменился формат', unavailable: 'недоступен', challenge_required: 'нужна проверка', error: 'ошибка', skipped: 'пропущен' };
+              const description = [
+                outcome.offersReturned === null ? null : `${outcome.offersReturned} предложений`,
+                outcome.errorCode,
+                typeof outcome.retryAfterS === 'number' ? `повторить не раньше чем через ${Math.ceil(outcome.retryAfterS)} с` : null,
+                outcome.requiresUserAction ? 'нужно действие пользователя' : null,
+                !outcome.requiresUserAction && outcome.retryable === true && outcome.retryableNow === false ? 'повтор сейчас бесполезен' : null,
+                outcome.challengeType ? `проверка: ${outcome.challengeType}` : null,
+              ].filter(Boolean).join(' · ');
+              return <View key={`${outcome.source}-${index}`} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: theme.spacing.sm }}>
+                <Text style={[theme.typography.caption, { flex: 1 }]}>{outcome.source}{description ? ` · ${description}` : ''}</Text>
+                <Text style={theme.typography.caption}>{labels[status] ?? status}</Text>
+              </View>;
+            })}
+          </View> : null}
+        </View>
+      ) : null}
+      {result.sourceOutcomes.length > 0 && successfulSources === 0 ? (
+        <View accessibilityRole="alert" style={{ marginTop: theme.spacing.sm, padding: theme.spacing.md, borderRadius: theme.radii.md, backgroundColor: theme.colors.surfaceSecondary }}>
+          <Text style={theme.typography.bodySm}>Ни один источник не подтвердил успешный ответ. Пустая выдача не означает, что товара нет в магазинах.</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -318,7 +351,7 @@ export function ResultsScreen() {
         sortOptions={sortVisible}
         hasRating={hasRating}
         hasInStock={hasInStockField}
-        matchCategories={[...new Set(result.offers.map((o) => o.matchKind ?? (o.comparable ? 'exact' : 'unknown')))]}
+        matchCategories={[...new Set(result.offers.map((o) => o.matchKind ?? 'unknown'))]}
         resultCount={sortOffers(applyFilters(result.offers, draftFilters), draftFilters.sort).length}
         onClose={() => setSheetOpen(false)}
         onApply={() => { setFilters(draftFilters); setSheetOpen(false); }}

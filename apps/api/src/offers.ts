@@ -1,5 +1,15 @@
 export type JsonObject = Record<string, unknown>;
 
+export type ProductIdentityInfo = {
+  brand: string;
+  model: string;
+  mpn: string;
+  gtin: string;
+  variantAttributes: Record<string, string>;
+  nativeProductId: string;
+  source: string;
+};
+
 export type NormalizedOffer = {
   id: string;
   source: string;
@@ -21,6 +31,24 @@ export type NormalizedOffer = {
   article: string | null;
   currency: string | null;
   priceKind: string | null;
+  priceNative: number | null;
+  priceWithSubscriptionRub: number | null;
+  customsDutyRub: number | null;
+  landedPriceRub: number | null;
+  customsRegime: string | null;
+  unitPriceRub: number | null;
+  unitPriceUnit: 'kg' | 'l' | 'pcs' | null;
+  packageQuantity: number | null;
+  identity: ProductIdentityInfo | null;
+  evidence: {
+    source: string;
+    observedAt: string;
+    nativeId: string;
+    identity: ProductIdentityInfo;
+    condition: string;
+    availability: string;
+    currency: string;
+  } | null;
   // Set later by search/match.ts classification. Absent = not classified.
   matchKind?: 'exact' | 'similar' | 'alternative' | 'unknown';
   matchReason?: string | null;
@@ -35,13 +63,51 @@ const str = (...values: unknown[]): string | null => {
 };
 const price = (...values: unknown[]): number | null => {
   for (const value of values) {
-    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value;
-    if (typeof value === 'string') {
-      const parsed = Number(value.replace(/[^\d.,]/g, '').replace(',', '.'));
-      if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+    if (typeof value === 'number') {
+      if (Number.isFinite(value) && value > 0) return value;
+      continue;
     }
+    if (typeof value !== 'string') continue;
+    // Accept explicit, unambiguous RUB display strings; do not strip arbitrary
+    // characters (which turned values like "1.2K" into a plausible 12 ₽).
+    const cleaned = value
+      .trim()
+      .replace(/(?:₽|руб(?:\.?|лей|ля)?|RUB)/giu, '')
+      .replace(/[\s\u00a0\u202f]/gu, '');
+    if (!/^\d+(?:[,.]\d{1,2})?$/.test(cleaned)) continue;
+    const parsed = Number(cleaned.replace(',', '.'));
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
   return null;
+};
+
+const rubleCurrency = (value: unknown): boolean => {
+  if (typeof value !== 'string' || value.trim() === '') return false;
+  return ['rub', 'rur', '₽', 'руб', 'руб.', 'рубль', 'рубля', 'рублей']
+    .includes(value.trim().toLocaleLowerCase('ru-RU'));
+};
+const positiveAmount = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+const nonNegativeAmount = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+const identityInfo = (value: unknown): ProductIdentityInfo | null => {
+  const item = asObject(value);
+  if (!item) return null;
+  const rawVariants = asObject(item.variant_attributes);
+  const variantAttributes = Object.fromEntries(
+    Object.entries(rawVariants ?? {}).filter((entry): entry is [string, string] =>
+      /^[a-z0-9_-]{1,40}$/i.test(entry[0]) && typeof entry[1] === 'string' && entry[1].trim().length > 0,
+    ).map(([key, variant]) => [key, variant.trim().slice(0, 100)]),
+  );
+  return {
+    brand: str(item.brand) ?? '',
+    model: str(item.model) ?? '',
+    mpn: str(item.mpn) ?? '',
+    gtin: str(item.gtin) ?? '',
+    variantAttributes,
+    nativeProductId: str(item.native_product_id, item.nativeProductId) ?? '',
+    source: str(item.source) ?? '',
+  };
 };
 
 const httpsOnly = (value: string | null): string | null => {
@@ -69,7 +135,13 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
   if (!item) return null;
   const title = str(item.title, item.name, item.product_title, item.product_name, item.name_with_variant);
   if (!title) return null;
-  const priceRub = price(item.price_rub, item.everyday_price_rub, item.price, item.current_price_rub);
+  const currency = str(item.currency);
+  const priceKind = str(item.price_kind, item.priceKind);
+  const everydayPrice = priceKind === null || priceKind.toLowerCase() === 'regular';
+  const reportedPrice = everydayPrice
+    ? [item.price_rub, item.everyday_price_rub, item.price, item.current_price_rub]
+    : [item.price_rub, item.everyday_price_rub];
+  const priceRub = rubleCurrency(item.currency) ? price(...reportedPrice) : null;
   const source = str(item.source, item.marketplace, item.store, item.source_name) ?? 'Магазин';
   // Only https product links leave the API (no http downgrade, no credentials,
   // no exotic schemes a client might open blindly).
@@ -81,6 +153,19 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
   const observedAt = str(item.observed_at, item.checked_at, item.fetched_at);
   const productId = str(item.product_id, item.productId);
   const variantId = str(item.variant_id, item.variantId);
+  const identity = identityInfo(item.identity);
+  const evidenceRaw = asObject(item.evidence);
+  const evidenceIdentity = evidenceRaw ? identityInfo(evidenceRaw.identity) : null;
+  const evidence = evidenceRaw && evidenceIdentity ? {
+    source: str(evidenceRaw.source) ?? '',
+    observedAt: str(evidenceRaw.observed_at, evidenceRaw.observedAt) ?? '',
+    nativeId: str(evidenceRaw.native_id, evidenceRaw.nativeId) ?? '',
+    identity: evidenceIdentity,
+    condition: str(evidenceRaw.condition) ?? '',
+    availability: str(evidenceRaw.availability) ?? '',
+    currency: str(evidenceRaw.currency) ?? '',
+  } : null;
+  const unitPriceUnit = str(item.unit_price_unit, item.unitPriceUnit);
   return {
     id: [source.toLowerCase(), url ?? title.toLowerCase(), priceRub ?? 'unknown', index].join(':'),
     source,
@@ -98,8 +183,18 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
     productId,
     variantId,
     article: str(item.article, item.sku) ?? productId,
-    currency: str(item.currency),
-    priceKind: str(item.price_kind, item.priceKind),
+    currency,
+    priceKind,
+    priceNative: positiveAmount(item.price_native ?? item.priceNative),
+    priceWithSubscriptionRub: positiveAmount(item.price_with_subscription_rub ?? item.priceWithSubscriptionRub),
+    customsDutyRub: nonNegativeAmount(item.customs_duty_rub ?? item.customsDutyRub),
+    landedPriceRub: positiveAmount(item.landed_price_rub ?? item.landedPriceRub),
+    customsRegime: str(item.customs_regime, item.customsRegime),
+    unitPriceRub: positiveAmount(item.unit_price_rub ?? item.unitPriceRub),
+    unitPriceUnit: unitPriceUnit === 'kg' || unitPriceUnit === 'l' || unitPriceUnit === 'pcs' ? unitPriceUnit : null,
+    packageQuantity: positiveAmount(item.package_quantity ?? item.packageQuantity),
+    identity,
+    evidence,
   };
 }
 

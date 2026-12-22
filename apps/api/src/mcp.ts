@@ -100,6 +100,12 @@ const parsePositiveInt = (value: string | undefined, fallback: number, min: numb
   return Number.isInteger(parsed) && parsed >= min && parsed <= max ? parsed : fallback;
 };
 
+type ClientFactory = (name: string, version: string) => Client;
+type TransportFactory = (
+  endpoint: URL,
+  options: ConstructorParameters<typeof StreamableHTTPClientTransport>[1],
+) => StreamableHTTPClientTransport;
+
 export class MarketplaceClient {
   private client: Client | null = null;
   private transport: StreamableHTTPClientTransport | null = null;
@@ -112,6 +118,11 @@ export class MarketplaceClient {
   );
   private readonly queueWaitMs = parsePositiveInt(process.env.MCP_QUEUE_TIMEOUT_MS, 15_000, 0, 120_000);
 
+  constructor(
+    private readonly clientFactory: ClientFactory = (name, version) => new Client({ name, version }, { capabilities: {} }),
+    private readonly transportFactory: TransportFactory = (endpoint, options) => new StreamableHTTPClientTransport(endpoint, options),
+  ) {}
+
   get configured(): boolean {
     return Boolean(this.endpoint && this.authToken && this.tenantId);
   }
@@ -121,13 +132,17 @@ export class MarketplaceClient {
     return this.client ? 'ready' : 'unavailable';
   }
 
-  private resetConnection(): void {
-    // Drop the cached session so the next call reconnects instead of reusing
-    // a transport the server may have dropped. In-flight calls on the old
-    // client fail on their own; the supervisor restarts the container if the
-    // MCP process itself died.
+  private async resetConnection(failedClient?: Client): Promise<void> {
+    // Drop and close the cached session so the next call reconnects rather than
+    // retaining a failed Streamable HTTP transport. Do not tear down a newer
+    // client if another concurrent call has already reconnected successfully.
+    if (failedClient && this.client !== failedClient) return;
+    const client = this.client;
+    const transport = this.transport;
     this.client = null;
     this.transport = null;
+    await client?.close().catch(() => undefined);
+    await transport?.close().catch(() => undefined);
   }
 
   private async connection(): Promise<Client> {
@@ -137,8 +152,8 @@ export class MarketplaceClient {
     this.connectPromise = (async () => {
       const endpoint = new URL(this.endpoint!);
       if (endpoint.protocol !== 'http:' && endpoint.protocol !== 'https:') throw new Error('Invalid MCP URL protocol');
-      const client = new Client({ name: 'buywise-api', version: '0.1.0' }, { capabilities: {} });
-      const transport = new StreamableHTTPClientTransport(endpoint, {
+      const client = this.clientFactory('buywise-api', '0.1.0');
+      const transport = this.transportFactory(endpoint, {
         requestInit: {
           headers: {
             Authorization: `Bearer ${this.authToken}`,
@@ -166,14 +181,14 @@ export class MarketplaceClient {
     try {
       client = await this.connection();
     } catch (error) {
-      this.resetConnection();
+      await this.resetConnection();
       throw error;
     }
     try {
       const result = await client.listTools();
       return result.tools.map((tool) => tool.name);
     } catch (error) {
-      this.resetConnection();
+      await this.resetConnection(client);
       throw error;
     }
   }
@@ -189,7 +204,7 @@ export class MarketplaceClient {
       } catch (error) {
         // Transport/SDK-level failures (timeout, dropped session) invalidate
         // the cached connection; a user abort does not.
-        if (!signal?.aborted) this.resetConnection();
+        if (!signal?.aborted) await this.resetConnection(client);
         throw error;
       }
       const response = raw as { isError?: boolean; structuredContent?: unknown; content?: unknown };
@@ -213,6 +228,6 @@ export class MarketplaceClient {
   async close(): Promise<void> {
     await this.client?.close().catch(() => undefined);
     await this.transport?.close().catch(() => undefined);
-    this.resetConnection();
+    await this.resetConnection();
   }
 }

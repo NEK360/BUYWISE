@@ -35,14 +35,23 @@ function fakeCaller(handler: (name: string, args: Record<string, unknown>) => un
 const comparePayload = {
   query: 'iphone 15 128',
   complete: false,
+  total_offers: 3,
+  sources_queried: ['ozon', 'wildberries', 'dns'],
+  sources_ok: ['ozon', 'wildberries'],
+  price_spread_rub: 2_000,
+  server_version: '3.1.1',
   offers: [
     { source: 'ozon', product_id: '123456789', title: 'iPhone 15 128GB черный', price_rub: 54_990, url: 'https://www.ozon.ru/product/iphone-15-123456789/', in_stock: true, currency: 'rub', image_url: 'https://cdn.example/a.jpg', rating: 4.8, rating_count: 120 },
-    { source: 'wb', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx', currency: 'rub' },
-    { source: 'dns', title: 'Чехол для iPhone 15', price_rub: 990, url: 'https://www.dns-shop.ru/product/1/' },
+    { source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' },
+    { source: 'dns', title: 'Чехол для iPhone 15', currency: 'rub', price_rub: 990, url: 'https://www.dns-shop.ru/product/1/' },
   ],
-  cheapest: { source: 'dns', title: 'Чехол для iPhone 15', price_rub: 990 },
-  cheapest_comparable: { source: 'wb', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' },
-  source_outcomes: [{ source: 'ozon', status: 'ok', offers_returned: 1, elapsed_ms: 812 }],
+  cheapest: { source: 'dns', title: 'Чехол для iPhone 15', currency: 'rub', price_rub: 990 },
+  cheapest_comparable: { source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' },
+  source_outcomes: [
+    { source: 'ozon', status: 'ok', offers_returned: 1, elapsed_ms: 812, observed_at: '2026-12-22T10:00:00Z', warnings: [] },
+    { source: 'wildberries', status: 'ok', offers_returned: 1, elapsed_ms: 934, observed_at: '2026-12-22T10:00:01Z', retryable: false, warnings: [] },
+    { source: 'dns', status: 'blocked', offers_returned: 0, elapsed_ms: 120, error_code: 'challenge_required', observed_at: '', retryable: true, retryable_now: false, retry_when: 'after_user_confirmation', user_action: 'Pass the site challenge in a browser', requires_user_action: true, challenge_type: 'captcha', warnings: ['challenge required'] },
+  ],
   warnings: [],
 };
 
@@ -57,7 +66,7 @@ test('normalizes product codes without inventing identifiers', () => {
 });
 
 test('resolves only allowlisted marketplace hosts, without any network access', () => {
-  assert.equal(resolveMarketplaceUrl('https://www.wildberries.ru/catalog/777/detail.aspx')?.source, 'wb');
+  assert.equal(resolveMarketplaceUrl('https://www.wildberries.ru/catalog/777/detail.aspx')?.source, 'wildberries');
   assert.equal(resolveMarketplaceUrl('https://www.ozon.ru/product/x-1/')?.source, 'ozon');
   assert.equal(resolveMarketplaceUrl('https://market.yandex.ru/card/1')?.source, 'yandex_market');
   assert.equal(resolveMarketplaceUrl('http://www.ozon.ru/product/1/'), null);
@@ -70,17 +79,18 @@ test('resolves only allowlisted marketplace hosts, without any network access', 
   assert.equal(err.code, 'unsupported_marketplace_url');
 });
 
-test('classifies matches only from evidence: comparable flag or code equality', () => {
+test('classifies exact matches only from a matching product code, not upstream comparable ranking', () => {
   const offers = collectOffers(comparePayload);
   const classified = classifyOffers(offers, { code: '123456789' });
   const bySource = Object.fromEntries(classified.map((o) => [o.source, o]));
   assert.equal(bySource.ozon?.matchKind, 'exact');
   assert.equal(bySource.ozon?.matchConfidence, 'high');
-  assert.equal(bySource.wb?.matchKind, 'unknown');
+  assert.equal(bySource.wildberries?.matchKind, 'unknown');
   assert.equal(bySource.dns?.matchKind, 'unknown');
   const noCode = classifyOffers([{ ...offers[0]!, comparable: true }], {});
-  assert.equal(noCode[0]?.matchKind, 'exact');
-  assert.match(noCode[0]?.matchReason ?? '', /Сервис сравнения/);
+  assert.equal(noCode[0]?.matchKind, 'unknown');
+  assert.equal(noCode[0]?.matchConfidence, 'unknown');
+  assert.match(noCode[0]?.matchReason ?? '', /ценового ранжирования/);
 });
 
 test('surfaces upstream image/rating/product fields, null when not reported', () => {
@@ -90,7 +100,7 @@ test('surfaces upstream image/rating/product fields, null when not reported', ()
   assert.equal(ozon?.rating, 4.8);
   assert.equal(ozon?.ratingCount, 120);
   assert.equal(ozon?.article, '123456789');
-  const wb = offers.find((o) => o.source === 'wb');
+  const wb = offers.find((o) => o.source === 'wildberries');
   assert.equal(wb?.imageUrl, null);
   assert.equal(wb?.rating, null);
 });
@@ -128,11 +138,28 @@ test('text pipeline preserves legacy intent fields and adds mode', async () => {
   const result = await pipeline.executeText({ mode: 'text', query: 'iPhone 15 128 до 60 000 рублей' });
   assert.equal(result.mode, 'text');
   assert.equal(result.intent?.maxPriceRub, 60_000);
-  assert.equal(result.cheapestComparable?.source, 'wb');
+  assert.equal(result.cheapestComparable?.source, 'wildberries');
   assert.equal(result.cheapestComparable?.comparable, true);
+  assert.equal(result.cheapestComparable?.matchKind, 'unknown');
   assert.equal(result.complete, false);
-  assert.equal(result.sourceOutcomes.length, 1);
+  assert.equal(result.sourceOutcomes.length, 3);
+  assert.equal(result.sourceOutcomes[2]?.requiresUserAction, true);
+  assert.equal(result.sourceOutcomes[2]?.retryableNow, false);
+  assert.equal(result.offers.find((offer) => offer.source === 'wildberries')?.observedAt, '2026-12-22T10:00:01Z');
+  assert.equal(result.totalOffers, 3);
+  assert.equal(result.sourcesQueried.length, 3);
+  assert.equal(result.sourcesOk.length, 2);
+  assert.equal(result.priceSpreadRub, 2_000);
+  assert.equal(result.serverVersion, '3.1.1');
   assert.equal(caller.calls[0]?.name, 'compare_prices');
+});
+
+test('rejects malformed MCP success payload instead of converting it to a successful empty search', async () => {
+  const pipeline = new SearchPipeline(fakeCaller(() => ({ text: 'not json' })), null);
+  await assert.rejects(
+    pipeline.executeText({ mode: 'text', query: 'наушники' }),
+    (error: unknown) => error instanceof SearchPipelineError && error.status === 502 && error.code === 'invalid_mcp_response',
+  );
 });
 
 test('code pipeline classifies by code and routes storeHint to sources', async () => {
@@ -154,19 +181,25 @@ test('link pipeline maps source card, comparable set and savings', async () => {
     source_title: 'iPhone 15 128GB черный',
     source_price_rub: 54_990,
     source_currency: 'rub',
+    source_price_native: 54_990,
+    source_price_kind: 'regular',
     source_in_stock: true,
-    best_alternative: { source: 'wb', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' },
-    cheaper_comparable_offers: [{ source: 'wb', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' }],
+    best_alternative: { source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' },
+    cheaper_comparable_offers: [{ source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' }],
     savings_rub: 2000,
     savings_pct: 3.64,
     warnings: [],
     comparison: {
       complete: true,
+      total_offers: 2,
+      sources_queried: ['wildberries', 'dns'],
+      sources_ok: ['wildberries', 'dns'],
+      server_version: '3.1.1',
       offers: [
-        { source: 'wb', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' },
-        { source: 'dns', title: 'Референсный iPhone 15', price_rub: 56_990, url: 'https://www.dns-shop.ru/product/2/' },
+        { source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' },
+        { source: 'dns', title: 'Референсный iPhone 15', currency: 'rub', price_rub: 56_990, url: 'https://www.dns-shop.ru/product/2/' },
       ],
-      source_outcomes: [{ source: 'wb', status: 'ok' }],
+      source_outcomes: [{ source: 'wildberries', status: 'ok', offers_returned: 1, observed_at: '2026-12-22T10:00:00Z' }],
       warnings: [],
     },
   };
@@ -177,9 +210,14 @@ test('link pipeline maps source card, comparable set and savings', async () => {
   assert.equal(caller.calls[0]?.name, 'compare_from_url');
   assert.equal(result.sourceCard?.source, 'ozon');
   assert.equal(result.sourceCard?.priceRub, 54_990);
+  assert.equal(result.sourceCard?.priceNative, 54_990);
+  assert.equal(result.sourceCard?.currency, 'rub');
+  assert.equal(result.sourceCard?.observedAt, null);
+  assert.equal(result.totalOffers, 2);
   assert.equal(result.savingsRub, 2000);
-  assert.equal(result.cheapestComparable?.source, 'wb');
-  assert.equal(result.offers.find((o) => o.source === 'wb')?.matchKind, 'exact');
+  assert.equal(result.cheapestComparable?.source, 'wildberries');
+  assert.equal(result.offers.find((o) => o.source === 'wildberries')?.matchKind, 'unknown');
+  assert.equal(result.offers.find((o) => o.source === 'wildberries')?.comparable, true);
   assert.equal(result.offers.find((o) => o.source === 'dns')?.matchKind, 'unknown');
   await assert.rejects(
     pipeline.executeLink({ mode: 'link', url: 'https://example.com/item/1' }),
@@ -211,6 +249,49 @@ test('photo pipeline fails fast without a vision provider and succeeds with one'
   assert.equal(result.recognizedProduct?.title, 'iPhone 15 128GB');
   assert.deepEqual(stages, ['identifying', 'comparing']);
   assert.match(String(caller.calls.at(-1)?.args.query), /Apple/);
+});
+
+test('MCP client closes a failed session and reconnects on the next call', async () => {
+  const names = ['MCP_URL', 'MCP_HTTP_AUTH_TOKEN', 'MCP_HTTP_TENANT_ID'] as const;
+  const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  process.env.MCP_URL = 'http://127.0.0.1:8000/mcp';
+  process.env.MCP_HTTP_AUTH_TOKEN = 'unit-test-token';
+  process.env.MCP_HTTP_TENANT_ID = 'unit-test-tenant';
+  let created = 0;
+  let firstClosed = 0;
+  let firstTransportClosed = 0;
+  const clientFactory = () => {
+    created += 1;
+    if (created === 1) return {
+      connect: async () => undefined,
+      callTool: async () => { throw new Error('connection dropped'); },
+      close: async () => { firstClosed += 1; },
+      listTools: async () => ({ tools: [] }),
+    } as never;
+    return {
+      connect: async () => undefined,
+      callTool: async () => ({ structuredContent: { offers: [], source_outcomes: [], complete: true, warnings: [] } }),
+      close: async () => undefined,
+      listTools: async () => ({ tools: [{ name: 'compare_prices' }] }),
+    } as never;
+  };
+  const transportFactory = () => ({ close: async () => { if (created === 1) firstTransportClosed += 1; } }) as never;
+  try {
+    const { MarketplaceClient } = await import('../src/mcp.ts');
+    const client = new MarketplaceClient(clientFactory, transportFactory);
+    await assert.rejects(client.callTool('compare_prices', {}), /connection dropped/);
+    assert.equal(firstClosed, 1);
+    assert.equal(firstTransportClosed, 1);
+    const result = await client.callTool('compare_prices', {});
+    assert.deepEqual(result, { offers: [], source_outcomes: [], complete: true, warnings: [] });
+    assert.equal(created, 2);
+    await client.close();
+  } finally {
+    for (const name of names) {
+      const value = previous[name];
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  }
 });
 
 test('pipeline reports mcp_not_configured when the caller is not configured', async () => {
@@ -357,7 +438,7 @@ test('normalizes source outcomes, preserves partial results, and downgrades inco
 });
 
 test('complete is true only when upstream flag and every outcome agree', async () => {
-  const allOk = { query: 'наушники', complete: true, offers: [], source_outcomes: [{ source: 'wb', status: 'ok' }], warnings: [] };
+  const allOk = { query: 'наушники', complete: true, offers: [], source_outcomes: [{ source: 'wildberries', status: 'ok' }], warnings: [] };
   const p1 = new SearchPipeline(fakeCaller(() => allOk), null);
   const r1 = await p1.executeText({ mode: 'text', query: 'наушники' });
   assert.equal(r1.complete, true);

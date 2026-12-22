@@ -28,10 +28,10 @@ export function applyResultFilters(offers: Offer[], filters: ResultFilters): Off
 export function groupResultOffers(offers: Offer[]): OfferGroups {
   const classified = offers.some((offer) => offer.matchKind != null);
   return {
-    exact: offers.filter((offer) => offer.matchKind === 'exact' || (offer.matchKind == null && offer.comparable)),
+    exact: offers.filter((offer) => offer.matchKind === 'exact'),
     similar: offers.filter((offer) => offer.matchKind === 'similar'),
     alternatives: offers.filter((offer) => offer.matchKind === 'alternative'),
-    others: offers.filter((offer) => !offer.comparable && (offer.matchKind == null || offer.matchKind === 'unknown')),
+    others: offers.filter((offer) => offer.matchKind == null || offer.matchKind === 'unknown'),
     classified,
   };
 }

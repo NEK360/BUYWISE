@@ -8,6 +8,7 @@ export interface RawOffer {
   name?: unknown;
   priceRub?: unknown;
   price_rub?: unknown;
+  everyday_price_rub?: unknown;
   price?: unknown;
   url?: unknown;
   product_url?: unknown;
@@ -41,6 +42,31 @@ export interface RawOffer {
   deliveryText?: unknown;
   delivery?: unknown;
   brand?: unknown;
+  currency?: unknown;
+  priceKind?: unknown;
+  price_kind?: unknown;
+  priceNative?: unknown;
+  price_native?: unknown;
+  priceWithSubscriptionRub?: unknown;
+  price_with_subscription_rub?: unknown;
+  customsDutyRub?: unknown;
+  customs_duty_rub?: unknown;
+  landedPriceRub?: unknown;
+  landed_price_rub?: unknown;
+  customsRegime?: unknown;
+  customs_regime?: unknown;
+  unitPriceRub?: unknown;
+  unit_price_rub?: unknown;
+  unitPriceUnit?: unknown;
+  unit_price_unit?: unknown;
+  packageQuantity?: unknown;
+  package_quantity?: unknown;
+  productId?: unknown;
+  product_id?: unknown;
+  variantId?: unknown;
+  variant_id?: unknown;
+  identity?: unknown;
+  evidence?: unknown;
 }
 
 export interface RawSourceOutcome {
@@ -54,6 +80,24 @@ export interface RawSourceOutcome {
   errorCode?: unknown;
   retry_after_s?: unknown;
   retryAfterS?: unknown;
+  offers_returned?: unknown;
+  offersReturned?: unknown;
+  message?: unknown;
+  error_message?: unknown;
+  detail?: unknown;
+  warnings?: unknown;
+  region?: unknown;
+  retryable?: unknown;
+  retryable_now?: unknown;
+  retryableNow?: unknown;
+  retry_when?: unknown;
+  retryWhen?: unknown;
+  user_action?: unknown;
+  userAction?: unknown;
+  requires_user_action?: unknown;
+  requiresUserAction?: unknown;
+  challenge_type?: unknown;
+  challengeType?: unknown;
   [key: string]: unknown;
 }
 
@@ -70,6 +114,10 @@ export interface RawSourceCard {
   source?: unknown;
   title?: unknown;
   priceRub?: unknown;
+  priceNative?: unknown;
+  currency?: unknown;
+  priceKind?: unknown;
+  observedAt?: unknown;
   url?: unknown;
   inStock?: unknown;
 }
@@ -82,7 +130,16 @@ export interface RawSearchResponse {
   savingsPct?: unknown;
   query?: unknown;
   offers?: unknown;
+  cheapest?: unknown;
   cheapestComparable?: unknown;
+  priceSpreadRub?: unknown;
+  price_spread_rub?: unknown;
+  sourcesQueried?: unknown;
+  sources_queried?: unknown;
+  sourcesOk?: unknown;
+  sources_ok?: unknown;
+  serverVersion?: unknown;
+  server_version?: unknown;
   sourceOutcomes?: unknown;
   complete?: unknown;
   warnings?: unknown;

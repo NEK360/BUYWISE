@@ -16,7 +16,7 @@ const HOST_RULES: Record<string, string[]> = {
   // sources_verticals.py): bare entries are exact-host only, a leading dot
   // admits subdomains. Upstream re-validates regardless, so a mismatch here
   // can only make our 422 stricter, never unsafe.
-  wb: ['wildberries.ru', 'www.wildberries.ru'],
+  wildberries: ['wildberries.ru', 'www.wildberries.ru'],
   ozon: ['ozon.ru', '.ozon.ru'],
   yandex_market: ['market.yandex.ru'],
   megamarket: ['megamarket.ru', '.megamarket.ru'],

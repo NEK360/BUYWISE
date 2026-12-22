@@ -26,6 +26,10 @@ export interface SourceCardInfo {
   source: string;
   title: string;
   priceRub: number | null;
+  priceNative: number | null;
+  currency: string | null;
+  priceKind: string | null;
+  observedAt: string | null;
   url: string;
   inStock: boolean | null;
 }
@@ -41,17 +45,31 @@ export interface SourceOutcomeInfo {
   errorMessage: string | null;
   retryAfterS: number | null;
   observedAt: string | null;
+  detail: string | null;
+  warnings: string[];
+  region: string | null;
+  retryable: boolean | null;
+  retryableNow: boolean | null;
+  retryWhen: string | null;
+  userAction: string | null;
+  requiresUserAction: boolean | null;
+  challengeType: string | null;
 }
 
 export interface SearchResponse {
   mode: SearchMode;
   query: string;
   offers: NormalizedOffer[];
+  cheapest: NormalizedOffer | null;
   cheapestComparable: NormalizedOffer | null;
+  priceSpreadRub: number | null;
   sourceOutcomes: SourceOutcomeInfo[];
+  sourcesQueried: string[];
+  sourcesOk: string[];
   complete: boolean;
   totalOffers: number;
   warnings: string[];
+  serverVersion: string | null;
   checkedAt: string;
   /** Text mode only (legacy intent fields, unchanged since Stage 1). */
   intent?: { maxPriceRub: number | null; preferredBrands: string[] };

@@ -12,6 +12,7 @@ import { SearchPipeline } from './search/pipeline.js';
 import { JobStore, runSearchJob } from './search/jobs.js';
 import { evaluateAdsEligibility } from './search/ads.js';
 import { resolveMarketplaceUrl, unsupportedUrlError } from './search/link.js';
+import { normalizeCompareSources, normalizeOfferVerification, parseVerifyOfferInput } from './search/sourceTools.js';
 import { normalizeProductCode, parseCommonOptions, SearchValidationError } from './search/normalize.js';
 import { createVisionProviderFromEnv, validateVisionImage, VisionValidationError } from './search/vision.js';
 import {
@@ -139,13 +140,60 @@ app.get('/api/status', { config: { rateLimit: { max: 60, timeWindow: '1 minute' 
       mcp = 'ready';
     } catch { mcp = 'unavailable'; }
   }
-  const requiredReady = mcp === 'ready' && (!pool || database === 'ready') && (!redis || cache === 'ready');
+  const requiredCompareTools = ['compare_prices', 'compare_from_url', 'compare_basket'];
+  const missingRequiredCompareTools = mcpTools === null ? requiredCompareTools : requiredCompareTools.filter((name) => !mcpTools!.includes(name));
+  const compare = mcp === 'ready' && missingRequiredCompareTools.length === 0 ? 'ready' : mcp === 'not_configured' ? 'not_configured' : 'unavailable';
+  const requiredReady = compare === 'ready' && (!pool || database === 'ready') && (!redis || cache === 'ready');
   return reply.code(requiredReady ? 200 : 503).send({
     status: requiredReady ? 'ready' : 'degraded',
-    services: { api: 'ready', postgres: database, redis: cache, mcp },
+    services: { api: 'ready', postgres: database, redis: cache, mcp, compare },
     mcpTools: mcpTools?.length ?? null,
+    mcpToolNames: mcpTools,
+    requiredCompareTools,
+    missingRequiredCompareTools,
+    helperTools: {
+      compare_sources: mcpTools?.includes('compare_sources') ?? false,
+      compare_verify_offer: mcpTools?.includes('compare_verify_offer') ?? false,
+    },
     checkedAt: new Date().toISOString(),
   });
+});
+
+app.get('/api/marketplaces', {
+  config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+}, async (request, reply) => {
+  if (!marketplace.configured) return reply.code(503).send({ error: 'MCP-поиск не настроен.', code: 'mcp_not_configured' });
+  try {
+    const raw = await marketplace.callTool('compare_sources', {}, 10_000);
+    return reply.send({ ...normalizeCompareSources(raw), checkedAt: new Date().toISOString(), liveHealthChecked: false });
+  } catch (error) {
+    if (error instanceof McpBusyError) return reply.code(503).send({ error: 'Сервис сравнения занят. Повторите позже.', code: 'search_busy' });
+    request.log.warn({ err: error }, 'Marketplace inventory lookup failed');
+    return reply.code(502).send({ error: 'Не удалось получить список возможностей источников.', code: 'marketplace_unavailable' });
+  }
+});
+
+app.post<{ Body: unknown }>('/api/offers/verify', {
+  config: { rateLimit: { max: 6, timeWindow: '1 minute' } },
+}, async (request, reply) => {
+  if (!marketplace.configured) return reply.code(503).send({ error: 'MCP-поиск не настроен.', code: 'mcp_not_configured' });
+  try {
+    const inventory = normalizeCompareSources(await marketplace.callTool('compare_sources', {}, 10_000));
+    const input = parseVerifyOfferInput(request.body, inventory.installed);
+    const verification = await marketplace.callTool('compare_verify_offer', {
+      source: input.source,
+      product_id_or_url: input.productIdOrUrl,
+      ...(input.expectedPriceRub !== undefined ? { expected_price_rub: input.expectedPriceRub } : {}),
+      ...(input.expectedVariantId ? { expected_variant_id: input.expectedVariantId } : {}),
+      ...(input.expectedIdentity ? { expected_identity: input.expectedIdentity } : {}),
+    }, 90_000);
+    return reply.send({ checkedAt: new Date().toISOString(), verification: normalizeOfferVerification(verification) });
+  } catch (error) {
+    if (error instanceof McpBusyError) return reply.code(503).send({ error: 'Сервис сравнения занят. Повторите позже.', code: 'search_busy' });
+    if (error instanceof SearchPipelineError) return sendError(reply, error);
+    request.log.warn({ err: error }, 'Marketplace offer verification failed');
+    return reply.code(502).send({ error: 'Не удалось перепроверить предложение у магазина.', code: 'marketplace_unavailable' });
+  }
 });
 
 app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }>('/api/search', {

@@ -8,11 +8,11 @@ import type { Offer, SearchResult } from '../../../types/offer';
 
 const exactWb: Offer = {
   id: '1', stableKey: 'wb|https://example.com/1', source: 'Wildberries', title: 'Наушники WB',
-  priceRub: 1000, url: 'https://example.com/1', seller: null, inStock: true, observedAt: null, comparable: true,
+  priceRub: 1000, url: 'https://example.com/1', seller: null, inStock: true, observedAt: null, comparable: true, matchKind: 'exact',
 };
 const exactOzon: Offer = {
   id: '2', stableKey: 'ozon|https://example.com/2', source: 'Ozon', title: 'Наушники Ozon',
-  priceRub: 1200, url: 'https://example.com/2', seller: null, inStock: true, observedAt: null, comparable: true,
+  priceRub: 1200, url: 'https://example.com/2', seller: null, inStock: true, observedAt: null, comparable: true, matchKind: 'exact',
 };
 const otherDns: Offer = {
   id: '3', stableKey: 'dns|https://example.com/3', source: 'DNS', title: 'Другие наушники',
@@ -56,7 +56,7 @@ describe('ResultsScreen', () => {
     expect(screen.getByText('Другие предложения')).toBeTruthy();
     expect(screen.getByText('Наушники WB')).toBeTruthy();
     expect(screen.getByText('Другие наушники')).toBeTruthy();
-    expect(screen.getByText(/Самый доступный/)).toBeTruthy();
+    expect(screen.getByText(/Самая низкая сопоставимая цена/)).toBeTruthy();
     expect(screen.getByText(/Разница цен/)).toBeTruthy();
     expect(screen.getAllByText(/200 ₽/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1);
@@ -82,6 +82,7 @@ describe('ResultsScreen', () => {
         ...result,
         offers: [],
         cheapestComparable: null,
+        sourceOutcomes: [{ source: 'wildberries', status: 'blocked', elapsedMs: 120, observedAt: null, errorCode: 'transport_down', retryAfterS: null, offersReturned: 0, errorMessage: null }],
         complete: false,
         warnings: ['Wildberries: источник временно недоступен.'],
       },
@@ -93,6 +94,10 @@ describe('ResultsScreen', () => {
     );
     expect(await screen.findByText('Wildberries: источник временно недоступен.')).toBeTruthy();
     expect(screen.getByText('Частичные результаты: не все источники ответили. Цены могут измениться на странице магазина.')).toBeTruthy();
+    expect(screen.getByText(/Ни один источник не подтвердил успешный ответ/)).toBeTruthy();
+    await fireEvent.press(screen.getByText(/Статусы источников: 0 из 1 ответили/));
+    expect(screen.getByText(/wildberries · 0 предложений · transport_down/)).toBeTruthy();
+    expect(screen.getByText('заблокирован')).toBeTruthy();
     expect(screen.getByText('Ничего не нашлось по этим условиям')).toBeTruthy();
     expect(screen.queryByText('Наушники WB')).toBeNull();
   });

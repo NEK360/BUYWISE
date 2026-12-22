@@ -4,6 +4,26 @@
  * (imageUrl, rating, ratingCount, article, matchKind, deliveryText)
  * are optional: UI must render them only when present and never invent values.
  */
+export interface ProductIdentity {
+  brand: string;
+  model: string;
+  mpn: string;
+  gtin: string;
+  variantAttributes: Record<string, string>;
+  nativeProductId: string;
+  source: string;
+}
+
+export interface OfferEvidence {
+  source: string;
+  observedAt: string;
+  nativeId: string;
+  identity: ProductIdentity;
+  condition: string;
+  availability: string;
+  currency: string;
+}
+
 export interface Offer {
   /** Backend-provided id (may include array index upstream; do not rely on it alone). */
   id: string;
@@ -28,6 +48,22 @@ export interface Offer {
   matchReason?: string | null;
   /** Human-readable delivery info only when a source actually provides it. */
   deliveryText?: string | null;
+  /** Non-ordinary price condition as reported by the source; never treated as everyday RUB. */
+  priceKind?: string | null;
+  currency?: string | null;
+  priceNative?: number | null;
+  priceWithSubscriptionRub?: number | null;
+  customsDutyRub?: number | null;
+  landedPriceRub?: number | null;
+  customsRegime?: string | null;
+  unitPriceRub?: number | null;
+  unitPriceUnit?: 'kg' | 'l' | 'pcs' | null;
+  packageQuantity?: number | null;
+  brand?: string | null;
+  productId?: string | null;
+  variantId?: string | null;
+  identity?: ProductIdentity | null;
+  evidence?: OfferEvidence | null;
 }
 
 export interface FavoriteItem extends Offer {
@@ -48,6 +84,17 @@ export interface SourceOutcome {
   observedAt: string | null;
   errorCode: string | null;
   retryAfterS: number | null;
+  offersReturned?: number | null;
+  errorMessage?: string | null;
+  detail?: string | null;
+  warnings?: string[];
+  region?: string | null;
+  retryable?: boolean | null;
+  retryableNow?: boolean | null;
+  retryWhen?: string | null;
+  userAction?: string | null;
+  requiresUserAction?: boolean | null;
+  challengeType?: string | null;
 }
 
 /** What the server-side vision step believes is in the user's photo. */
@@ -65,6 +112,10 @@ export interface SourceCardInfo {
   source: string;
   title: string;
   priceRub: number | null;
+  priceNative?: number | null;
+  currency?: string | null;
+  priceKind?: string | null;
+  observedAt?: string | null;
   url: string | null;
   inStock: boolean | null;
 }
@@ -76,7 +127,12 @@ export interface SearchResult {
   sourceCard?: SourceCardInfo | null;
   query: string;
   offers: Offer[];
+  cheapest?: Offer | null;
   cheapestComparable: Offer | null;
+  priceSpreadRub?: number | null;
+  sourcesQueried?: string[];
+  sourcesOk?: string[];
+  serverVersion?: string | null;
   sourceOutcomes: SourceOutcome[];
   complete: boolean;
   warnings: string[];

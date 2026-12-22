@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseIntent } from '../src/intent.ts';
-import { collectOffers, filterOffers, promoteComparableOffer } from '../src/offers.ts';
+import { collectOffers, filterOffers, normalizeOffer, promoteComparableOffer } from '../src/offers.ts';
 
 test('parses Russian price ceiling and preferred brands without inventing an AI parse', () => {
   const intent = parseIntent('Подбери смартфон до 40 000 рублей, желательно Samsung или Xiaomi');
@@ -20,10 +20,10 @@ test('parses compact thousands budgets and leaves queries without limits unchang
 
 test('normalizes actual offers, deduplicates exact source listings, and keeps unknown delivery/stock unknown', () => {
   const offers = collectOffers({ offers: [
-    { title: 'Samsung Galaxy S25 256 GB', source: 'store-a', price_rub: 39_990, url: 'https://shop.example/item', seller: 'Shop' },
-    { title: 'Samsung Galaxy S25 256 GB', source: 'store-a', price_rub: 39_990, url: 'https://shop.example/item' },
-    { title: 'Xiaomi Redmi Note 14', source: 'store-b', price_rub: 29_990 },
-    { title: 'Samsung Galaxy S25 Ultra', source: 'store-c', price_rub: 89_990 },
+    { title: 'Samsung Galaxy S25 256 GB', source: 'store-a', currency: 'rub', price_rub: 39_990, url: 'https://shop.example/item', seller: 'Shop' },
+    { title: 'Samsung Galaxy S25 256 GB', source: 'store-a', currency: 'rub', price_rub: 39_990, url: 'https://shop.example/item' },
+    { title: 'Xiaomi Redmi Note 14', source: 'store-b', currency: 'rub', price_rub: 29_990 },
+    { title: 'Samsung Galaxy S25 Ultra', source: 'store-c', currency: 'rub', price_rub: 89_990 },
   ] });
   assert.equal(offers.length, 3);
   assert.equal(offers[0]?.inStock, null);
@@ -33,10 +33,47 @@ test('normalizes actual offers, deduplicates exact source listings, and keeps un
   assert.deepEqual(filtered.map((offer) => offer.source), ['store-a', 'store-b']);
 });
 
+test('preserves upstream native prices, unit economics and safe identity evidence without forwarding raw scraped text', () => {
+  const offer = normalizeOffer({
+    source: 'taobao', title: 'Телефон 256 GB', currency: 'cny', price_native: 1299,
+    price_rub: null, price_kind: 'regular', price_with_subscription_rub: 1200,
+    customs_duty_rub: 0, landed_price_rub: 1299, customs_regime: 'rf_2027_vat22',
+    unit_price_rub: 10, unit_price_unit: 'pcs', package_quantity: 129.9,
+    identity: { brand: 'Xiaomi', model: 'X14', mpn: 'M123', gtin: '4006381333931', variant_attributes: { storage: '256 GB' }, native_product_id: 'sku-1', source: 'taobao' },
+    evidence: { source: 'taobao', route: 'search', observed_at: '2026-12-22T10:00:00Z', native_id: 'sku-1', identity: { brand: 'Xiaomi', model: 'X14', mpn: 'M123', gtin: '4006381333931', variant_attributes: {}, native_product_id: 'sku-1', source: 'taobao' }, condition: 'new', availability: 'available', currency: 'cny', untrusted_text: 'do not expose this field' },
+  });
+  assert.equal(offer?.priceRub, null);
+  assert.equal(offer?.priceNative, 1299);
+  assert.equal(offer?.currency, 'cny');
+  assert.equal(offer?.customsDutyRub, 0);
+  assert.equal(offer?.unitPriceUnit, 'pcs');
+  assert.equal(offer?.identity?.variantAttributes.storage, '256 GB');
+  assert.equal(offer?.evidence?.identity.model, 'X14');
+  assert.equal('untrustedText' in (offer?.evidence ?? {}), false);
+});
+
+test('keeps non-RUB and ambiguous or zero prices out of RUB ranking', () => {
+  const yuanOffer = normalizeOffer({ title: 'Товар в юанях', source: 'taobao', currency: 'cny', price_rub: 120 });
+  const ambiguousPrice = normalizeOffer({ title: 'Неоднозначная цена', source: 'shop', currency: 'rub', price_rub: '1.2K' });
+  const zeroPrice = normalizeOffer({ title: 'Нулевая цена', source: 'shop', currency: 'rub', price_rub: 0 });
+  const unknownCurrency = normalizeOffer({ title: 'Валюта не указана', source: 'shop', price_rub: 990 });
+  const conditionalPrice = normalizeOffer({ title: 'Цена только по карте', source: 'shop', currency: 'rub', price: 990, price_kind: 'wallet' });
+  const ordinaryWithWallet = normalizeOffer({ title: 'Обычная и карта', source: 'shop', currency: 'rub', price_rub: 1290, price_native: 990, price_kind: 'wallet' });
+  const validPrice = normalizeOffer({ title: 'Цена с разделителями', source: 'shop', currency: 'RUB', price_rub: '1 299,90 ₽' });
+  assert.equal(yuanOffer?.priceRub, null);
+  assert.equal(ambiguousPrice?.priceRub, null);
+  assert.equal(zeroPrice?.priceRub, null);
+  assert.equal(unknownCurrency?.priceRub, null);
+  assert.equal(conditionalPrice?.priceRub, null);
+  assert.equal(conditionalPrice?.priceKind, 'wallet');
+  assert.equal(ordinaryWithWallet?.priceRub, 1290);
+  assert.equal(validPrice?.priceRub, 1_299.9);
+});
+
 test('promotes only the upstream comparable winner and avoids duplicating its listing', () => {
   const offers = collectOffers({ offers: [
-    { title: 'Accessory bundle', source: 'store-a', price_rub: 1_000, url: 'https://shop.example/a' },
-    { title: 'Exact phone model 128 GB', source: 'store-b', price_rub: 35_000, url: 'https://shop.example/b' },
+    { title: 'Accessory bundle', source: 'store-a', currency: 'rub', price_rub: 1_000, url: 'https://shop.example/a' },
+    { title: 'Exact phone model 128 GB', source: 'store-b', currency: 'rub', price_rub: 35_000, url: 'https://shop.example/b' },
   ] });
   const candidate = offers[1] ?? null;
   const ranked = promoteComparableOffer(offers, candidate);

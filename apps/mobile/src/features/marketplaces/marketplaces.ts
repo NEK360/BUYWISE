@@ -14,7 +14,7 @@ export interface MarketplaceOption {
 }
 
 export const MARKETPLACE_OPTIONS: MarketplaceOption[] = [
-  { key: 'wb', title: 'Wildberries', sourceId: 'wb' },
+  { key: 'wb', title: 'Wildberries', sourceId: 'wildberries' },
   { key: 'ozon', title: 'Ozon', sourceId: 'ozon' },
   { key: 'yandex', title: 'Яндекс Маркет', sourceId: 'yandex_market' },
   { key: 'megamarket', title: 'Мегамаркет', sourceId: 'megamarket' },
@@ -31,7 +31,7 @@ export const MARKETPLACE_OPTIONS: MarketplaceOption[] = [
 ];
 
 export function sourcesForKeys(keys: string[]): string[] | undefined {
-  if (!keys.length || keys.length >= MARKETPLACE_OPTIONS.length) return undefined;
+  if (!keys.length) return undefined;
   const known = new Set(MARKETPLACE_OPTIONS.map((o) => o.key));
   const ids = keys
     .filter((k) => known.has(k))

@@ -44,18 +44,18 @@ export function groupOffers(offers: Offer[]): OfferGroups {
   const classified = offers.some((o) => o.matchKind != null);
   if (classified) {
     return {
-      exact: offers.filter((o) => o.matchKind === 'exact' || (o.matchKind == null && o.comparable)),
+      exact: offers.filter((o) => o.matchKind === 'exact'),
       similar: offers.filter((o) => o.matchKind === 'similar'),
       alternatives: offers.filter((o) => o.matchKind === 'alternative'),
-      others: offers.filter((o) => (o.matchKind == null || o.matchKind === 'unknown') && !o.comparable),
+      others: offers.filter((o) => o.matchKind == null || o.matchKind === 'unknown'),
       classified: true,
     };
   }
   return {
-    exact: offers.filter((o) => o.comparable),
+    exact: [],
     similar: [],
     alternatives: [],
-    others: offers.filter((o) => !o.comparable),
+    others: offers,
     classified: false,
   };
 }
@@ -65,7 +65,7 @@ export function applyFilters(offers: Offer[], filters: ResultFilters): Offer[] {
     if (filters.minPriceRub !== null && (o.priceRub === null || o.priceRub < filters.minPriceRub)) return false;
     if (filters.minRating !== null && (o.rating === null || o.rating === undefined || o.rating < filters.minRating)) return false;
     if (filters.matchCategory !== 'all') {
-      const effectiveKind = o.matchKind ?? (o.comparable ? 'exact' : 'unknown');
+      const effectiveKind = o.matchKind ?? 'unknown';
       if (effectiveKind !== filters.matchCategory) return false;
     }
     if (filters.maxPriceRub !== null) {

@@ -13,7 +13,7 @@ const filters = (values: Partial<ResultFilters> = {}): ResultFilters => ({
 
 test('shows similar and alternative groups only when the API labels them', () => {
   const results = groupResultOffers([
-    offer('exact', { comparable: true }),
+    offer('exact', { matchKind: 'exact', comparable: true }),
     offer('similar', { matchKind: 'similar' }),
     offer('alternative', { matchKind: 'alternative' }),
     offer('unknown'),
@@ -25,12 +25,12 @@ test('shows similar and alternative groups only when the API labels them', () =>
   assert.equal(results.classified, true);
 });
 
-test('keeps unclassified offers honest rather than assigning similarity', () => {
-  const results = groupResultOffers([offer('exact', { comparable: true }), offer('unknown')]);
-  assert.deepEqual(results.exact.map((item) => item.id), ['exact']);
+test('does not infer exact identity from upstream comparable ranking', () => {
+  const results = groupResultOffers([offer('comparable', { comparable: true }), offer('unknown')]);
+  assert.deepEqual(results.exact, []);
   assert.deepEqual(results.similar, []);
   assert.deepEqual(results.alternatives, []);
-  assert.deepEqual(results.others.map((item) => item.id), ['unknown']);
+  assert.deepEqual(results.others.map((item) => item.id), ['comparable', 'unknown']);
   assert.equal(results.classified, false);
 });
 

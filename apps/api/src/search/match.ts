@@ -3,12 +3,11 @@ import type { MatchConfidence, MatchKind } from './types.js';
 import { codeDigits } from './normalize.js';
 
 /**
- * Evidence-based match classification. The only "exact" verdicts we ever emit:
- *  - the upstream comparer marked the offer comparable (`comparable === true`,
- *    i.e. cheapest_comparable semantics from compare-connector), or
- *  - a normalized product code matches a code-bearing offer field
- *    (productId / variantId / article / title).
- * Everything else stays `unknown`. We never invent similarity scores,
+ * Evidence-based match classification. Exact is emitted only when a normalized
+ * product code matches a code-bearing offer field (productId / variantId /
+ * article / title). Upstream `cheapest_comparable` is a ranking and variant-
+ * exclusion signal, not manufacturer-identity proof, so it never upgrades an
+ * offer to `exact`. Everything else stays `unknown`. We never invent similarity scores,
  * popularity, or confidence numbers — `similar`/`alternative` are reserved
  * for classifications a future upstream capability can actually justify.
  */
@@ -16,15 +15,18 @@ export interface MatchContext {
   code?: string | null;
 }
 
-const CODE_FIELDS: Array<keyof NormalizedOffer> = ['productId', 'variantId', 'article'];
-
 function codeMatchesOffer(code: string, offer: NormalizedOffer): boolean {
   const wanted = code.toLowerCase();
   const wantedDigits = codeDigits(code);
   const candidates = [
-    ...CODE_FIELDS.map((f) => offer[f]),
-    offer.title,
-  ].filter((v): v is string => typeof v === 'string' && v.length > 0);
+    offer.productId,
+    offer.variantId,
+    offer.article,
+    offer.identity?.mpn,
+    offer.identity?.gtin,
+    offer.identity?.model,
+    offer.identity?.nativeProductId,
+  ].filter((value): value is string => typeof value === 'string' && value.length > 0);
   for (const candidate of candidates) {
     if (candidate.toLowerCase() === wanted) return true;
     if (wantedDigits.length >= 8 && codeDigits(candidate) === wantedDigits) return true;
@@ -37,11 +39,7 @@ export function classifyOffer(offer: NormalizedOffer, ctx: MatchContext): Normal
   let matchConfidence: MatchConfidence = 'unknown';
   let matchReason: string | null = null;
 
-  if (offer.comparable) {
-    matchKind = 'exact';
-    matchConfidence = 'high';
-    matchReason = 'Сервис сравнения подтвердил, что это тот же товар';
-  } else if (ctx.code && codeMatchesOffer(ctx.code, offer)) {
+  if (ctx.code && codeMatchesOffer(ctx.code, offer)) {
     matchKind = 'exact';
     matchConfidence = 'high';
     matchReason = 'Артикул совпал с идентификатором в карточке предложения';
@@ -51,6 +49,11 @@ export function classifyOffer(offer: NormalizedOffer, ctx: MatchContext): Normal
     // case), claiming it is "not specified" would be false.
     matchConfidence = 'low';
     matchReason = 'Артикул из карточки не совпал с запрошенным — совпадение не подтверждено';
+  } else if (offer.comparable) {
+    // Upstream comparable is a ranking/variant-exclusion signal, not a full
+    // manufacturer-identity proof. Keep it for cheapestComparable, but never
+    // upgrade it to an exact same-product match.
+    matchReason = 'Сопоставимо для ценового ранжирования по правилам источника; точная модель и комплектность не подтверждены';
   }
 
   return { ...offer, matchKind, matchReason, matchConfidence };

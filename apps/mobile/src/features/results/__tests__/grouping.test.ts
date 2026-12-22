@@ -26,14 +26,14 @@ function offer(partial: Partial<Offer>): Offer {
 }
 
 describe('groupOffers', () => {
-  it('falls back to comparable flag when backend gives no matchKind', () => {
+  it('does not infer exact product identity from upstream comparable ranking', () => {
     const groups = groupOffers([
       offer({ stableKey: 'a', comparable: true }),
       offer({ stableKey: 'b', comparable: false }),
     ]);
     expect(groups.classified).toBe(false);
-    expect(groups.exact.map((o) => o.stableKey)).toEqual(['a']);
-    expect(groups.others.map((o) => o.stableKey)).toEqual(['b']);
+    expect(groups.exact).toEqual([]);
+    expect(groups.others.map((o) => o.stableKey)).toEqual(['a', 'b']);
     expect(groups.similar).toEqual([]);
     expect(groups.alternatives).toEqual([]);
   });
@@ -47,10 +47,10 @@ describe('groupOffers', () => {
       offer({ stableKey: 'e', matchKind: null, comparable: false }),
     ]);
     expect(groups.classified).toBe(true);
-    expect(groups.exact.map((o) => o.stableKey)).toEqual(['a', 'd']);
+    expect(groups.exact.map((o) => o.stableKey)).toEqual(['a']);
     expect(groups.similar.map((o) => o.stableKey)).toEqual(['b']);
     expect(groups.alternatives.map((o) => o.stableKey)).toEqual(['c']);
-    expect(groups.others.map((o) => o.stableKey)).toEqual(['e']);
+    expect(groups.others.map((o) => o.stableKey)).toEqual(['d', 'e']);
   });
 });
 
