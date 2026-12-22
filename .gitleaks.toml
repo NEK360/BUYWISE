@@ -1,0 +1,25 @@
+# BUYWISE Gitleaks configuration.
+#
+# Default Gitleaks rules apply to every scan (current tree, PR/push changes and
+# scheduled full-history scans). No path or regex allowlist is granted here, so a
+# newly added secret in any new commit fails CI.
+#
+# The single exception below is audit-dispositioned, not a clean-history claim:
+# a real MCP token was committed once in public history in commit
+# d3615e41d67c3ce746e4f938188fd63520ffe112 (.env, line 2). Per the project owner
+# that token was never used by a running server; it is nevertheless treated as
+# compromised and must never be reused. History is NOT rewritten in Stage 0.
+#
+# The allowlist names that exact immutable commit SHA only. It cannot mask a
+# leak in any other (new) commit: different SHA => scanned normally.
+# Removing --env or this entry would make full-history scans report the
+# historical finding again; that finding is known, see docs/architecture/DEVELOPMENT_PLAN.md.
+
+title = "BUYWISE gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known historical compromised MCP token in d3615e41d67c3ce746e4f938188fd63520ffe112:.env:2 (never used by a running server per owner; treat as compromised, never reuse). Exact-commit allowlist only; new commits are scanned normally."
+commits = ["d3615e41d67c3ce746e4f938188fd63520ffe112"]
