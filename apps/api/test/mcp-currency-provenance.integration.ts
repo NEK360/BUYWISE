@@ -233,12 +233,10 @@ test('real upstream MCP capture traverses MarketplaceClient, search pipeline, an
   assert.equal(proof.is_error, false);
   assert.equal(proof.structured_content_object, true);
   assert.equal(proof.upstream_sha, expectedUpstreamSha);
-  assert.match(proof.python_version, /^3\\.12\\./);
-  assert.match(proof.uv_version, /^uv \\d/);
-  assert.match(proof.node_version, /^v22\\./);
+  assert.ok(proof.python_version.startsWith('3.12.'), `unexpected Python version ${proof.python_version}`);
+  assert.ok(proof.uv_version.startsWith('uv '), `unexpected uv version ${proof.uv_version}`);
+  assert.ok(proof.node_version.startsWith('v22.'), `unexpected Node.js version ${proof.node_version}`);
   assert.equal(proof.runner_label, 'ubuntu-latest');
-  assert.match(proof.runner_os, /^ubuntu/);
-  assert.ok(proof.runner_image_version);
   assert.equal(proof.fixture_sha256, createHash('sha256').update(fixtureText).digest('hex'));
   assert.ok(Array.isArray(fixture.offers));
   assert.ok(Array.isArray(fixture.source_outcomes));

@@ -180,13 +180,7 @@ jobs:
           test -s "$fixture"
           test -s "$proof"
 
-      - name: Replay captured structuredContent through BUYWISE API HTTP harness
-        env:
-          BUYWISE_MCP_CAPTURE_FIXTURE: ${{ github.workspace }}/apps/api/test/fixtures/mcp-currency-provenance-structured-content.json
-          BUYWISE_MCP_CAPTURE_PROOF: ${{ runner.temp }}/stage10-7-mcp-capture-proof.json
-        run: node --import tsx --test apps/api/test/mcp-currency-provenance.integration.ts
-
-      - name: Publish capture proof and fixture checksum in run annotations
+      - name: Publish captured fixture and runtime proof to GitHub check annotations
         shell: bash
         run: |
           set -euo pipefail
@@ -196,6 +190,25 @@ jobs:
           proof_b64="$(base64 -w 0 "$proof")"
           echo "::notice title=Stage 10.7 structuredContent fixture (base64)::$fixture_b64"
           echo "::notice title=Stage 10.7 Client.call_tool proof (base64)::$proof_b64"
+
+      - name: Replay captured structuredContent through BUYWISE API HTTP harness
+        env:
+          BUYWISE_MCP_CAPTURE_FIXTURE: ${{ github.workspace }}/apps/api/test/fixtures/mcp-currency-provenance-structured-content.json
+          BUYWISE_MCP_CAPTURE_PROOF: ${{ runner.temp }}/stage10-7-mcp-capture-proof.json
+        shell: bash
+        run: |
+          set +e
+          node --import tsx --test apps/api/test/mcp-currency-provenance.integration.ts > "$RUNNER_TEMP/stage10-7-api-integration.log" 2>&1
+          result=$?
+          cat "$RUNNER_TEMP/stage10-7-api-integration.log"
+          if (( result != 0 )); then
+            details="$(tail -n 45 "$RUNNER_TEMP/stage10-7-api-integration.log" | tr '\\r\\n' '  ')"
+            details="${details//'%'/'%25'}"
+            details="${details//:/%3A}"
+            details="${details//,/%2C}"
+            echo "::error title=Stage 10.7.1 API integration failure details::$details"
+          fi
+          exit "$result"
 
       - name: Upload MCP capture and call_tool proof
         uses: actions/upload-artifact@v4
