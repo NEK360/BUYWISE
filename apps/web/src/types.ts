@@ -24,6 +24,8 @@ export interface Offer {
   deliveryText?: string | null;
   priceKind?: string | null;
   currency?: string | null;
+  /** Null when the API payload is legacy or provenance is malformed/unknown. */
+  currencyExplicit: boolean | null;
   priceNative?: number | null;
   priceWithSubscriptionRub?: number | null;
   customsDutyRub?: number | null;

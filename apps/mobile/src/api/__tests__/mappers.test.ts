@@ -51,6 +51,16 @@ describe('mapOffer', () => {
     expect(offer).toMatchObject({ priceRub: null, priceNative: 1299, currency: 'cny', priceWithSubscriptionRub: 1200, customsDutyRub: 0, unitPriceUnit: 'pcs', productId: 'native-1', identity: { model: 'X14', variantAttributes: { storage: '256 GB' } }, evidence: { nativeId: 'native-1' } });
   });
 
+  it('maps currency provenance only from actual booleans and keeps legacy/malformed values unknown', () => {
+    const inputs: Array<[unknown, boolean | null]> = [
+      [true, true], [false, false], [null, null], [undefined, null], ['true', null], [0, null], [{ value: true }, null],
+    ];
+    for (const [currencyExplicit, expected] of inputs) {
+      expect(mapOffer({ source: 'shop', title: 'Offer', currency: 'rub', currency_explicit: currencyExplicit })?.currencyExplicit).toBe(expected);
+    }
+    expect(mapOffer({ source: 'shop', title: 'Legacy', currency: 'rub' })?.currencyExplicit).toBeNull();
+  });
+
   it('rejects zero, ambiguous and foreign-currency values as RUB prices', () => {
     expect(mapOffer({ source: 'wb', title: 'Ноль', priceRub: 0 })?.priceRub).toBeNull();
     expect(mapOffer({ source: 'wb', title: 'Сокращение', currency: 'rub', priceRub: '1.2K' })?.priceRub).toBeNull();
@@ -73,11 +83,11 @@ describe('mapSearchResponse', () => {
     const r = mapSearchResponse({
       query: 'наушники',
       offers: [
-        { source: 'wb', title: 'A', priceRub: 100 },
-        { source: 'ozon' },
+        { source: 'wb', title: 'A', priceRub: 100, currencyExplicit: true },
+        { source: 'ozon', currencyExplicit: false },
       ],
-      cheapest: { source: 'wb', title: 'A', priceRub: 100 },
-      cheapestComparable: { source: 'wb', title: 'A', priceRub: 100 },
+      cheapest: { source: 'wb', title: 'A', priceRub: 100, currencyExplicit: true },
+      cheapestComparable: { source: 'wb', title: 'A', priceRub: 100, currencyExplicit: false },
       priceSpreadRub: 0,
       sourcesQueried: ['wildberries'],
       sourcesOk: ['wildberries'],
@@ -88,6 +98,9 @@ describe('mapSearchResponse', () => {
     });
     expect(r.offers).toHaveLength(1);
     expect(r.cheapestComparable?.comparable).toBe(true);
+    expect(r.offers.map((offer) => offer.currencyExplicit)).toEqual([true]);
+    expect(r.cheapest?.currencyExplicit).toBe(true);
+    expect(r.cheapestComparable?.currencyExplicit).toBe(false);
     expect(r.cheapest?.source).toBe('wb');
     expect(r.priceSpreadRub).toBe(0);
     expect(r.sourcesQueried).toEqual(['wildberries']);

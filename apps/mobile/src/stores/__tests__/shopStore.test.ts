@@ -12,7 +12,7 @@ const offer: Offer = {
   seller: null,
   inStock: true,
   observedAt: null,
-  comparable: true,
+  comparable: true, currencyExplicit: null,
 };
 
 async function flush() {

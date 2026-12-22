@@ -52,6 +52,13 @@ test('preserves upstream native prices, unit economics and safe identity evidenc
   assert.equal('untrustedText' in (offer?.evidence ?? {}), false);
 });
 
+test('maps currency_explicit strictly and preserves legacy provenance as unknown', () => {
+  const values: unknown[] = [true, false, null, undefined, 'true', 1, {}];
+  assert.deepEqual(values.map((currency_explicit) => normalizeOffer({ title: 'Offer', currency: 'rub', currency_explicit })?.currencyExplicit), [true, false, null, null, null, null, null]);
+  assert.equal(normalizeOffer({ title: 'Legacy RUB', currency: 'rub' })?.currencyExplicit, null);
+  assert.equal(normalizeOffer({ title: 'No currency', currency_explicit: true })?.currencyExplicit, true);
+});
+
 test('keeps non-RUB and ambiguous or zero prices out of RUB ranking', () => {
   const yuanOffer = normalizeOffer({ title: 'Товар в юанях', source: 'taobao', currency: 'cny', price_rub: 120 });
   const ambiguousPrice = normalizeOffer({ title: 'Неоднозначная цена', source: 'shop', currency: 'rub', price_rub: '1.2K' });

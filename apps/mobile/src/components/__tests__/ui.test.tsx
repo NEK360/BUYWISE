@@ -25,7 +25,7 @@ const offer: Offer = {
   seller: 'SellerCo',
   inStock: true,
   observedAt: null,
-  comparable: true,
+  comparable: true, currencyExplicit: null,
 };
 
 beforeEach(() => {

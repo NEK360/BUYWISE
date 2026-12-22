@@ -8,19 +8,19 @@ import type { Offer, SearchResult } from '../../../types/offer';
 
 const exactWb: Offer = {
   id: '1', stableKey: 'wb|https://example.com/1', source: 'Wildberries', title: 'Наушники WB',
-  priceRub: 1000, url: 'https://example.com/1', seller: null, inStock: true, observedAt: null, comparable: true, matchKind: 'exact',
+  priceRub: 1000, url: 'https://example.com/1', seller: null, inStock: true, observedAt: null, comparable: true, currencyExplicit: null, matchKind: 'exact',
 };
 const exactOzon: Offer = {
   id: '2', stableKey: 'ozon|https://example.com/2', source: 'Ozon', title: 'Наушники Ozon',
-  priceRub: 1200, url: 'https://example.com/2', seller: null, inStock: true, observedAt: null, comparable: true, matchKind: 'exact',
+  priceRub: 1200, url: 'https://example.com/2', seller: null, inStock: true, observedAt: null, comparable: true, currencyExplicit: null, matchKind: 'exact',
 };
 const otherDns: Offer = {
   id: '3', stableKey: 'dns|https://example.com/3', source: 'DNS', title: 'Другие наушники',
-  priceRub: 900, url: 'https://example.com/3', seller: null, inStock: false, observedAt: null, comparable: false,
+  priceRub: 900, url: 'https://example.com/3', seller: null, inStock: false, observedAt: null, comparable: false, currencyExplicit: null,
 };
 const unknownPrice: Offer = {
   id: '4', stableKey: 'wb|https://example.com/4', source: 'Wildberries', title: 'Товар без цены',
-  priceRub: null, url: 'https://example.com/4', seller: null, inStock: true, observedAt: null, comparable: false,
+  priceRub: null, url: 'https://example.com/4', seller: null, inStock: true, observedAt: null, comparable: false, currencyExplicit: null,
 };
 
 const result: SearchResult = {

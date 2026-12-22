@@ -11,7 +11,7 @@ import type { Offer } from '../../../types/offer';
 const offer: Offer = {
   id: '1', stableKey: 'wb|https://example.com/item/1', source: 'Wildberries', title: 'Наушники X200',
   priceRub: 4990, url: 'https://example.com/item/1', seller: 'SellerCo', inStock: true,
-  observedAt: '2026-12-22T10:00:00Z', comparable: true, matchKind: 'exact', article: 'SKU-9', rating: 4.8, ratingCount: 120,
+  observedAt: '2026-12-22T10:00:00Z', comparable: true, currencyExplicit: null, matchKind: 'exact', article: 'SKU-9', rating: 4.8, ratingCount: 120,
 };
 const sameExact: Offer = {
   ...offer, id: '2', stableKey: 'ozon|https://example.com/item/2', source: 'Ozon', title: 'Наушники X200 (Ozon)', priceRub: 4790,

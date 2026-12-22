@@ -43,6 +43,8 @@ export interface RawOffer {
   delivery?: unknown;
   brand?: unknown;
   currency?: unknown;
+  currency_explicit?: unknown;
+  currencyExplicit?: unknown;
   priceKind?: unknown;
   price_kind?: unknown;
   priceNative?: unknown;

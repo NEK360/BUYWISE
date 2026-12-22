@@ -148,6 +148,8 @@ export function mapOffer(raw: unknown, index = 0): Offer | null {
     deliveryText: asStr(item.deliveryText, item.delivery),
     priceKind,
     currency: asStr(item.currency),
+    currencyExplicit: typeof item.currency_explicit === 'boolean' ? item.currency_explicit
+      : typeof item.currencyExplicit === 'boolean' ? item.currencyExplicit : null,
     priceNative: positiveAmount(item.priceNative ?? item.price_native),
     priceWithSubscriptionRub: positiveAmount(item.priceWithSubscriptionRub ?? item.price_with_subscription_rub),
     customsDutyRub: nonNegativeAmount(item.customsDutyRub ?? item.customs_duty_rub),

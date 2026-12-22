@@ -30,6 +30,8 @@ export type NormalizedOffer = {
   variantId: string | null;
   article: string | null;
   currency: string | null;
+  /** Upstream provenance signal; null for legacy or malformed payloads. */
+  currencyExplicit: boolean | null;
   priceKind: string | null;
   priceNative: number | null;
   priceWithSubscriptionRub: number | null;
@@ -184,6 +186,7 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
     variantId,
     article: str(item.article, item.sku) ?? productId,
     currency,
+    currencyExplicit: typeof item.currency_explicit === 'boolean' ? item.currency_explicit : null,
     priceKind,
     priceNative: positiveAmount(item.price_native ?? item.priceNative),
     priceWithSubscriptionRub: positiveAmount(item.price_with_subscription_rub ?? item.priceWithSubscriptionRub),

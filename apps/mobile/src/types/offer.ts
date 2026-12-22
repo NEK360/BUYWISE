@@ -51,6 +51,8 @@ export interface Offer {
   /** Non-ordinary price condition as reported by the source; never treated as everyday RUB. */
   priceKind?: string | null;
   currency?: string | null;
+  /** Null for legacy payloads and unrecognized upstream values. */
+  currencyExplicit: boolean | null;
   priceNative?: number | null;
   priceWithSubscriptionRub?: number | null;
   customsDutyRub?: number | null;

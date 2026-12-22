@@ -32,8 +32,8 @@ describe('GlassTabBar', () => {
   it('navigates on tab press and shows the cart badge', async () => {
     useShopStore.setState({
       cart: [
-        { id: '1', stableKey: 'a', source: 'WB', title: 'A', priceRub: 1, url: null, seller: null, inStock: null, observedAt: null, comparable: false, qty: 2, addedAt: '' },
-        { id: '2', stableKey: 'b', source: 'WB', title: 'B', priceRub: 1, url: null, seller: null, inStock: null, observedAt: null, comparable: false, qty: 1, addedAt: '' },
+        { id: '1', stableKey: 'a', source: 'WB', title: 'A', priceRub: 1, url: null, seller: null, inStock: null, observedAt: null, comparable: false, currencyExplicit: null, qty: 2, addedAt: '' },
+        { id: '2', stableKey: 'b', source: 'WB', title: 'B', priceRub: 1, url: null, seller: null, inStock: null, observedAt: null, comparable: false, currencyExplicit: null, qty: 1, addedAt: '' },
       ],
     });
     const navigation = {

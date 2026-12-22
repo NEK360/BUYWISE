@@ -20,7 +20,7 @@ const fav: FavoriteItem = {
   seller: null,
   inStock: true,
   observedAt: null,
-  comparable: true,
+  comparable: true, currencyExplicit: null,
   savedAt: '2026-12-22T10:00:00.000Z',
 };
 

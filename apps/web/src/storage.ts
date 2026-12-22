@@ -40,6 +40,7 @@ export function loadCart(): CartItem[] {
       inStock: null,
       observedAt: null,
       comparable: false,
+      currencyExplicit: null,
     },
     quantity: 1,
     addedAt: new Date(0).toISOString(),

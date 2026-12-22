@@ -22,6 +22,7 @@ function offer(partial: Partial<Offer>): Offer {
     observedAt: null,
     comparable: false,
     ...partial,
+    currencyExplicit: partial.currencyExplicit ?? null,
   };
 }
 
@@ -72,9 +73,9 @@ describe('applyFilters / sortOffers', () => {
 
   it('filters by actual minimum price, rating and evidence-backed match category', () => {
     const classified = [
-      offer({ stableKey: 'exact', matchKind: 'exact', comparable: true, priceRub: 900, rating: 4.6 }),
-      offer({ stableKey: 'alternative', matchKind: 'alternative', comparable: false, priceRub: 1200, rating: 4.9 }),
-      offer({ stableKey: 'unknown', matchKind: 'unknown', comparable: false, priceRub: 1500, rating: null }),
+      offer({ stableKey: 'exact', matchKind: 'exact', comparable: true, currencyExplicit: null, priceRub: 900, rating: 4.6 }),
+      offer({ stableKey: 'alternative', matchKind: 'alternative', comparable: false, currencyExplicit: null, priceRub: 1200, rating: 4.9 }),
+      offer({ stableKey: 'unknown', matchKind: 'unknown', comparable: false, currencyExplicit: null, priceRub: 1500, rating: null }),
     ];
     expect(applyFilters(classified, { ...DEFAULT_FILTERS, minPriceRub: 1000 }).map((o) => o.stableKey)).toEqual(['alternative', 'unknown']);
     expect(applyFilters(classified, { ...DEFAULT_FILTERS, minRating: 4.8 }).map((o) => o.stableKey)).toEqual(['alternative']);

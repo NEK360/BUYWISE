@@ -251,6 +251,29 @@ test('photo pipeline fails fast without a vision provider and succeeds with one'
   assert.match(String(caller.calls.at(-1)?.args.query), /Apple/);
 });
 
+test('passes strict currency provenance from MCP structuredContent through every offer response slot', async () => {
+  // MCP CallToolResult.structuredContent-shaped payload with snake_case fields,
+  // as emitted by the upstream CompareResponse model.
+  const caller = fakeCaller(() => ({
+    query: 'sample', complete: true, warnings: [], source_outcomes: [],
+    offers: [
+      { source: 'store-a', title: 'Explicit', currency: 'rub', currency_explicit: true, price_rub: 100 },
+      { source: 'store-b', title: 'Defaulted', currency: 'rub', currency_explicit: false, price_rub: 200 },
+      { source: 'store-c', title: 'Legacy', currency: 'rub', price_rub: 300 },
+      { source: 'store-d', title: 'Malformed', currency: 'rub', currency_explicit: 'true', price_rub: 400 },
+    ],
+    cheapest: { source: 'store-a', title: 'Explicit', currency: 'rub', currency_explicit: true, price_rub: 100 },
+    cheapest_comparable: { source: 'store-b', title: 'Defaulted', currency: 'rub', currency_explicit: false, price_rub: 200 },
+  }));
+  const result = await new SearchPipeline(caller, null).executeText({ mode: 'text', query: 'sample' });
+  assert.deepEqual(Object.fromEntries(result.offers.map((offer) => [offer.title, offer.currencyExplicit])), { Explicit: true, Defaulted: false, Legacy: null, Malformed: null });
+  assert.equal(result.cheapest?.currencyExplicit, true);
+  assert.equal(result.cheapestComparable?.currencyExplicit, false);
+  const defaulted = result.offers.find((offer) => offer.title === 'Defaulted');
+  assert.equal(defaulted?.currency, 'rub');
+  assert.equal(defaulted?.priceRub, 200);
+});
+
 test('MCP client closes a failed session and reconnects on the next call', async () => {
   const names = ['MCP_URL', 'MCP_HTTP_AUTH_TOKEN', 'MCP_HTTP_TENANT_ID'] as const;
   const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
@@ -270,7 +293,7 @@ test('MCP client closes a failed session and reconnects on the next call', async
     } as never;
     return {
       connect: async () => undefined,
-      callTool: async () => ({ structuredContent: { offers: [], source_outcomes: [], complete: true, warnings: [] } }),
+      callTool: async () => ({ structuredContent: { offers: [{ source: 'store-a', title: 'Fixture', currency: 'rub', currency_explicit: true }], source_outcomes: [], complete: true, warnings: [] } }),
       close: async () => undefined,
       listTools: async () => ({ tools: [{ name: 'compare_prices' }] }),
     } as never;
@@ -283,7 +306,7 @@ test('MCP client closes a failed session and reconnects on the next call', async
     assert.equal(firstClosed, 1);
     assert.equal(firstTransportClosed, 1);
     const result = await client.callTool('compare_prices', {});
-    assert.deepEqual(result, { offers: [], source_outcomes: [], complete: true, warnings: [] });
+    assert.deepEqual(result, { offers: [{ source: 'store-a', title: 'Fixture', currency: 'rub', currency_explicit: true }], source_outcomes: [], complete: true, warnings: [] });
     assert.equal(created, 2);
     await client.close();
   } finally {
