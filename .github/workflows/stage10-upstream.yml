@@ -1,0 +1,100 @@
+name: Stage 10 upstream patch validation
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "patches/upstream-currency-provenance.patch"
+      - "patches/upstream-currency-provenance.base-sha"
+      - ".github/workflows/stage10-upstream.yml"
+  pull_request:
+    paths:
+      - "patches/upstream-currency-provenance.patch"
+      - "patches/upstream-currency-provenance.base-sha"
+      - ".github/workflows/stage10-upstream.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stage10-upstream-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Apply pinned patch and run upstream offline tests (Python 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout BUYWISE patch artifact
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read and validate pinned upstream revision
+        id: pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="$(tr -d '\r\n' < patches/upstream-currency-provenance.base-sha)"
+          if [[ ! "$expected" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Invalid upstream base SHA: $expected" >&2
+            exit 1
+          fi
+          required="ad73bdf87c3ba368a47b9b3ae78bde807cfb955e"
+          gitlink="$(git ls-tree HEAD -- vendor/ru-marketplace-mcp | awk '$1 == "160000" {print $3}')"
+          if [[ "$expected" != "$required" || "$gitlink" != "$required" ]]; then
+            echo "Pinned upstream revision mismatch (file=$expected gitlink=$gitlink required=$required)" >&2
+            exit 1
+          fi
+          echo "sha=$expected" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout exact upstream source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Vladimir-Human/ru-marketplace-mcp
+          ref: ${{ steps.pin.outputs.sha }}
+          path: upstream
+          persist-credentials: false
+
+      - name: Check and apply patch to isolated upstream working tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(git -C upstream rev-parse HEAD)"
+          expected="${{ steps.pin.outputs.sha }}"
+          test "$actual" = "$expected"
+          patch="$GITHUB_WORKSPACE/patches/upstream-currency-provenance.patch"
+          test -s "$patch"
+          git -C upstream apply --check "$patch"
+          git -C upstream apply "$patch"
+          changes="$(git -C upstream status --porcelain --untracked-files=all)"
+          if [[ -z "$changes" ]]; then
+            echo "Patch applied but produced no visible working-tree changes" >&2
+            exit 1
+          fi
+          printf '%s\n' "$changes"
+          echo "Applied patch to upstream $actual"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install Python 3.12 and sync frozen upstream workspace
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv python install 3.12
+          uv sync --all-packages --frozen
+
+      - name: Run focused Stage 10.4 provenance and MCP-wire regressions
+        working-directory: upstream
+        run: uv run pytest -q packages/compare-connector/tests/test_currency_provenance.py
+
+      - name: Run upstream offline runtime and operational tests on patched tree
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run pytest -q -m "not live and not cdp"
+          uv run pytest -q scripts

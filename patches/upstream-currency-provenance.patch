@@ -1,0 +1,260 @@
+diff --git a/packages/compare-connector/src/compare_connector/adapters.py b/packages/compare-connector/src/compare_connector/adapters.py
+index 1c8d1f60d5f966ded20ab912738ee7594a7810ae..37e0c9df15d905f1db191da6bd8c69fd2d57afe2 100644
+--- a/packages/compare-connector/src/compare_connector/adapters.py
++++ b/packages/compare-connector/src/compare_connector/adapters.py
+@@ -558,2 +558,3 @@ async def _search_mvideo(query: str, limit: int) -> list[MarketOffer]:
+                 source="mvideo",
++                currency="rub",
+                 product_id=str(item.product_id or ""),
+@@ -582,2 +583,3 @@ async def _search_eldorado(query: str, limit: int) -> list[MarketOffer]:
+                 source="eldorado",
++                currency="rub",
+                 product_id=str(item.product_id or ""),
+@@ -690,2 +692,3 @@ async def _search_nix(query: str, limit: int) -> list[MarketOffer]:
+                 source="nix",
++                currency="rub",
+                 product_id=item.good_id,
+diff --git a/packages/compare-connector/src/compare_connector/adapters_grocery.py b/packages/compare-connector/src/compare_connector/adapters_grocery.py
+index 7e0f9230ffbab9058b22dfe50b1d09455b181df0..af06499ada0fb743779a29bb33976ed7c11a8f68 100644
+--- a/packages/compare-connector/src/compare_connector/adapters_grocery.py
++++ b/packages/compare-connector/src/compare_connector/adapters_grocery.py
+@@ -51,2 +51,3 @@ async def _search_vkusvill(query: str, limit: int) -> list[MarketOffer]:
+                 source="vkusvill",
++                currency="rub",
+                 product_id=pid,
+@@ -83,2 +84,3 @@ async def _search_globus(query: str, limit: int) -> list[MarketOffer]:
+                 source="globus",
++                currency="rub",
+                 product_id=item.product_id,
+@@ -117,2 +119,3 @@ async def _search_magnit(query: str, limit: int) -> list[MarketOffer]:
+                 source="magnit",
++                currency="rub",
+                 product_id=item.product_id,
+diff --git a/packages/compare-connector/src/compare_connector/adapters_verticals.py b/packages/compare-connector/src/compare_connector/adapters_verticals.py
+index eb54040699668acf89a9c66ec28fbaa8c58196ca..82de55734abc237189563dba78f3e5a4b3728c19 100644
+--- a/packages/compare-connector/src/compare_connector/adapters_verticals.py
++++ b/packages/compare-connector/src/compare_connector/adapters_verticals.py
+@@ -58,2 +58,3 @@ async def _search_uteka(query: str, limit: int) -> list[MarketOffer]:
+                 source="uteka",
++                currency="rub",
+                 product_id=item.product_id,
+@@ -87,2 +88,3 @@ async def _search_zdravcity(query: str, limit: int) -> list[MarketOffer]:
+                 source="zdravcity",
++                currency="rub",
+                 product_id=item.alias,
+@@ -117,2 +119,3 @@ async def _search_eapteka(query: str, limit: int) -> list[MarketOffer]:
+                 source="eapteka",
++                currency="rub",
+                 product_id=item.goods_id,
+@@ -298,2 +301,3 @@ async def _search_domlenta(query: str, limit: int) -> list[MarketOffer]:
+                 source="domlenta",
++                currency="rub",
+                 product_id=pid,
+@@ -330,2 +334,3 @@ async def _search_baucenter(query: str, limit: int) -> list[MarketOffer]:
+                 source="baucenter",
++                currency="rub",
+                 product_id=pid,
+@@ -362,2 +367,3 @@ async def _search_maxidom(query: str, limit: int) -> list[MarketOffer]:
+                 source="maxidom",
++                currency="rub",
+                 product_id=pid,
+diff --git a/packages/compare-connector/src/compare_connector/models_output.py b/packages/compare-connector/src/compare_connector/models_output.py
+index e1eb50458e8839029887b09ffdde303b7b73a70f..1fef9b8a6ccb3df050cda806f8967605c8c33ed3 100644
+--- a/packages/compare-connector/src/compare_connector/models_output.py
++++ b/packages/compare-connector/src/compare_connector/models_output.py
+@@ -29,3 +29,3 @@ from urllib.parse import parse_qsl, urlsplit
+ from mcp_core.sources import COMPARE_SOURCE_NAMES
+-from pydantic import BaseModel, Field, field_validator, model_validator
++from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
+ 
+@@ -62,2 +62,11 @@ class MarketOffer(BaseModel):
+     )
++
++    @computed_field(
++        return_type=bool, description="True when the adapter passed currency to this model; not raw-store proof."
++    )
++    @property
++    def currency_explicit(self) -> bool:
++        """Whether currency was explicitly supplied to this model constructor."""
++        return "currency" in self.model_fields_set
++
+     price_native: float | None = Field(
+diff --git a/packages/compare-connector/tests/test_currency_provenance.py b/packages/compare-connector/tests/test_currency_provenance.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..794540602346ce2ef0159750d23081ceda544657
+--- /dev/null
++++ b/packages/compare-connector/tests/test_currency_provenance.py
+@@ -0,0 +1,173 @@
++"""Offline regressions for currency argument provenance and MCP serialization."""
++
++from __future__ import annotations
++
++from types import SimpleNamespace
++
++import pytest
++from compare_connector import adapters, adapters_digital, adapters_grocery, adapters_verticals, server
++from compare_connector.models_output import CompareResponse, MarketOffer, SourceOutcome
++from fastmcp import Client
++
++
++@pytest.mark.parametrize(
++    ("values", "expected"),
++    [
++        ({"source": "legacy", "price_rub": 42}, False),
++        ({"source": "explicit-rub", "price_rub": 42, "currency": "rub"}, True),
++        ({"source": "explicit-foreign", "price_native": 7, "currency": "cny"}, True),
++    ],
++)
++def test_currency_explicit_tracks_field_presence_not_value(values: dict, expected: bool) -> None:
++    offer = MarketOffer(**values)
++    assert offer.currency_explicit is expected
++    assert offer.model_dump(mode="json")["currency_explicit"] is expected
++
++
++def test_nested_compare_response_and_legacy_payload_keep_the_field() -> None:
++    explicit = MarketOffer(source="fixture", currency="rub", price_rub=10)
++    dumped = CompareResponse(offers=[explicit], cheapest=explicit).model_dump(mode="json")
++    assert dumped["offers"][0]["currency_explicit"] is True
++    assert dumped["cheapest"]["currency_explicit"] is True
++
++    # Old serialized payloads that contain currency are interpreted by the
++    # approved model_fields_set contract as explicitly supplied on validation.
++    legacy_without_currency = MarketOffer.model_validate({"source": "legacy"})
++    legacy_with_currency = MarketOffer.model_validate({"source": "legacy", "currency": "rub"})
++    assert legacy_without_currency.currency_explicit is False
++    assert legacy_with_currency.currency_explicit is True
++
++
++def test_model_construct_uses_its_fields_set() -> None:
++    implicit = MarketOffer.model_construct(source="legacy", price_rub=100)
++    explicit = MarketOffer.model_construct(source="legacy", currency="rub", price_rub=100)
++    assert "currency" not in implicit.model_fields_set
++    assert implicit.currency_explicit is False
++    assert "currency" in explicit.model_fields_set
++    assert explicit.currency_explicit is True
++
++
++NATIVE_ITEM = {
++    "product_id": "1",
++    "good_id": "1",
++    "slug": "1",
++    "alias": "1",
++    "goods_id": "1",
++    "item_id": "stage10.4-currency-test",
++    "offer_id": "1",
++    "title": "sample",
++    "brand": "",
++    "manufacturer": "",
++    "seller": "",
++    "seller_name": "",
++    "game": "",
++    "price_rub": 100,
++    "min_price_rub": 100,
++    "price_native": 100,
++    "price_cny": 42,
++    "currency": "RUB",
++    "card_price_rub": None,
++    "wholesale_price_rub": None,
++    "superprice_rub": None,
++    "booking_price_rub": None,
++    "club_price_rub": None,
++    "rating": None,
++    "rating_count": 0,
++    "review_count": 0,
++    "seller_rating": None,
++    "seller_review_count": 0,
++    "is_available": True,
++    "is_weighted": False,
++    "in_stock": True,
++    "price_unit": "шт",
++    "weight_text": "",
++    "unit": "",
++    "unit_label": "",
++    "package_type": "",
++    "dosage": "",
++    "pack_count": None,
++    "delivery_type": "",
++    "url": "https://example.invalid/item/1",
++    "image": "",
++    "image_url": "",
++}
++
++
++async def _call_adapter(monkeypatch: pytest.MonkeyPatch, adapter, source: str, tool_name: str, **overrides):
++    async def fake_search(**_kwargs):
++        return SimpleNamespace(items=[SimpleNamespace(**(NATIVE_ITEM | overrides))])
++
++    monkeypatch.setattr(server, "SOURCES", {source: SimpleNamespace(**{tool_name: fake_search})})
++    return await adapter("test item", 1)
++
++
++RUB_ADAPTERS = [
++    pytest.param(adapters._search_mvideo, "mvideo", "mvideo_search", id="mvideo"),
++    pytest.param(adapters._search_eldorado, "eldorado", "eldorado_search", id="eldorado"),
++    pytest.param(adapters._search_nix, "nix", "nix_search", id="nix"),
++    pytest.param(adapters_grocery._search_vkusvill, "vkusvill", "vkusvill_search", id="vkusvill"),
++    pytest.param(adapters_grocery._search_globus, "globus", "globus_search", id="globus"),
++    pytest.param(adapters_grocery._search_magnit, "magnit", "magnit_search", id="magnit"),
++    pytest.param(adapters_verticals._search_uteka, "uteka", "uteka_search", id="uteka"),
++    pytest.param(adapters_verticals._search_zdravcity, "zdravcity", "zdravcity_search", id="zdravcity"),
++    pytest.param(adapters_verticals._search_eapteka, "eapteka", "eapteka_search", id="eapteka"),
++    pytest.param(adapters_verticals._search_domlenta, "domlenta", "domlenta_search", id="domlenta"),
++    pytest.param(adapters_verticals._search_baucenter, "baucenter", "baucenter_search", id="baucenter"),
++    pytest.param(adapters_verticals._search_maxidom, "maxidom", "maxidom_search", id="maxidom"),
++]
++
++
++@pytest.mark.parametrize(("adapter", "source", "tool_name"), RUB_ADAPTERS)
++async def test_agreed_rub_adapters_mark_currency_explicit(
++    monkeypatch: pytest.MonkeyPatch, adapter, source: str, tool_name: str
++) -> None:
++    offers = await _call_adapter(monkeypatch, adapter, source, tool_name)
++    assert len(offers) == 1
++    offer = offers[0]
++    assert offer.source == source
++    assert offer.currency == "rub"
++    assert offer.currency_explicit is True
++    assert offer.model_dump(mode="json")["currency_explicit"] is True
++
++
++EXPLICIT_CURRENCY_ADAPTERS = [
++    pytest.param(adapters._search_taobao, "taobao", "taobao_search", "cny", id="taobao-cny"),
++    pytest.param(adapters_digital._search_plati, "plati", "plati_search", "rub", id="plati"),
++    pytest.param(adapters_digital._search_ggsel, "ggsel", "ggsel_search", "rub", id="ggsel"),
++    pytest.param(adapters_digital._search_wmcentre, "wmcentre", "wmcentre_search", "rub", id="wmcentre"),
++    pytest.param(adapters_digital._search_funpay, "funpay", "funpay_search", "rub", id="funpay"),
++    pytest.param(adapters_digital._search_playerok, "playerok", "playerok_search", "rub", id="playerok"),
++]
++
++
++@pytest.mark.parametrize(("adapter", "source", "tool_name", "expected_currency"), EXPLICIT_CURRENCY_ADAPTERS)
++async def test_existing_explicit_currency_adapters_remain_explicit(
++    monkeypatch: pytest.MonkeyPatch, adapter, source: str, tool_name: str, expected_currency: str
++) -> None:
++    overrides = {"url": "https://item.taobao.com/item.htm?id=1"} if source == "taobao" else {}
++    offers = await _call_adapter(monkeypatch, adapter, source, tool_name, **overrides)
++    assert len(offers) == 1
++    assert offers[0].currency == expected_currency
++    assert offers[0].currency_explicit is True
++
++
++async def test_mcp_compare_tool_serializes_currency_explicit_after_real_tool_pipeline(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    # Only source I/O is stubbed. The registered MCP tool, response construction,
++    # and FastMCP serialization are exercised end-to-end.
++    async def gather_one(source: str, _query: str, _limit: int):
++        offer = MarketOffer(source=source, product_id="1", title="test", price_rub=100, currency="rub")
++        return SourceOutcome(source=source, status="ok", offers_returned=1), [offer]
++
++    monkeypatch.delenv("MARKETPLACE_SOURCES", raising=False)
++    monkeypatch.setattr(server, "SOURCES", {"mvideo": SimpleNamespace()})
++    monkeypatch.setattr(server, "_run_source", gather_one)
++
++    async with Client(server.mcp) as client:
++        result = await client.call_tool("compare_prices", {"query": "test item", "sources": ["mvideo"]})
++
++    assert not result.is_error
++    payload = result.structured_content
++    assert payload["offers"][0]["currency_explicit"] is True
++    assert payload["cheapest"]["currency_explicit"] is True
