@@ -43,7 +43,7 @@
 | EAS authenticated config / build | **BLOCKED** — `eas whoami` вернул `Not logged in`; EAS config также требует Expo user account. Облачный build не запускался. |
 | Android SDK / Java / emulator / adb | **NOT AVAILABLE** — локальная native build/install и device QA невозможны в этой среде. |
 | Production API live checks | **NOT RUN** — sandbox egress не позволяет подтвердить текущие POST-поиски/источники. |
-| GitHub CI / Gitleaks | Ранее на исходном Stage 7 HEAD оба PR check прошли. После Stage 8 изменений результаты ожидаются по обновлённому HEAD после push; они не считаются пройденными заранее. |
+| GitHub CI / Gitleaks | **PASS** на Stage 8 HEAD `d78e976` после push в PR #3: CI run `51130124643` и Gitleaks run `51130124023` завершились успешно. |
 
 Expo export нельзя использовать как доказательство наличия APK. На данный момент APK отсутствует и download URL не получен. Установка приложения на Android не проверена.
 
