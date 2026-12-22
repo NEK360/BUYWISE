@@ -168,7 +168,7 @@ app.get('/api/marketplaces', {
     return reply.send({ ...normalizeCompareSources(raw), checkedAt: new Date().toISOString(), liveHealthChecked: false });
   } catch (error) {
     if (error instanceof McpBusyError) return reply.code(503).send({ error: 'Сервис сравнения занят. Повторите позже.', code: 'search_busy' });
-    request.log.warn({ err: error }, 'Marketplace inventory lookup failed');
+    request.log.warn({ errorType: error instanceof Error ? error.name : 'unknown' }, 'Marketplace inventory lookup failed');
     return reply.code(502).send({ error: 'Не удалось получить список возможностей источников.', code: 'marketplace_unavailable' });
   }
 });
@@ -191,7 +191,7 @@ app.post<{ Body: unknown }>('/api/offers/verify', {
   } catch (error) {
     if (error instanceof McpBusyError) return reply.code(503).send({ error: 'Сервис сравнения занят. Повторите позже.', code: 'search_busy' });
     if (error instanceof SearchPipelineError) return sendError(reply, error);
-    request.log.warn({ err: error }, 'Marketplace offer verification failed');
+    request.log.warn({ errorType: error instanceof Error ? error.name : 'unknown' }, 'Marketplace offer verification failed');
     return reply.code(502).send({ error: 'Не удалось перепроверить предложение у магазина.', code: 'marketplace_unavailable' });
   }
 });

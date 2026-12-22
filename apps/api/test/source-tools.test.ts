@@ -53,6 +53,32 @@ test('bounds verification payload and removes session credentials and upstream f
   assert.throws(() => normalizeOfferVerification('not an object'), SearchPipelineError);
 });
 
+test('caps total verification response size and marks a truncated card', () => {
+  const normalized = normalizeOfferVerification({ card: Array.from({ length: 10_000 }, () => 'x'.repeat(4_000)) });
+  assert.equal(normalized.responseTruncated, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(normalized), 'utf8') < 128 * 1024);
+});
+
+test('rejects loopback, private, link-local, IPv6-local and lookalike marketplace hosts before MCP', () => {
+  const urls = [
+    'https://127.0.0.1/catalog/123',
+    'https://localhost/catalog/123',
+    'https://10.0.0.8/catalog/123',
+    'https://172.16.0.10/catalog/123',
+    'https://192.168.1.20/catalog/123',
+    'https://169.254.169.254/latest/meta-data',
+    'https://[::1]/catalog/123',
+    'https://[fe80::1]/catalog/123',
+    'https://[fc00::1]/catalog/123',
+    'https://wildberries.ru.attacker.example/catalog/123',
+    'https://attackerwildberries.ru/catalog/123',
+    'https://user@www.wildberries.ru/catalog/123',
+  ];
+  for (const productIdOrUrl of urls) {
+    assert.throws(() => parseVerifyOfferInput({ source: 'wildberries', productIdOrUrl }, inventory), SearchPipelineError, productIdOrUrl);
+  }
+});
+
 test('bounds and whitelists expected identity evidence before forwarding to upstream', () => {
   const parsed = parseVerifyOfferInput({
     source: 'wildberries', productIdOrUrl: '123', expectedIdentity: {

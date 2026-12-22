@@ -1,5 +1,7 @@
 # Матрица возможностей upstream marketplace sources
 
+> Актуализация Stage 9.1 (2026-12-22): GitHub/PR и CI snapshot, а также безопасная схема ограниченного owner smoke описаны в [`STAGE_9_1_FINAL_VALIDATION.md`](STAGE_9_1_FINAL_VALIDATION.md). Эта матрица остаётся инвентарём pinned `SourceSpec`, не live health; в текущем Arena run все 51 источника непроверены.
+
 **Источник истины:** закреплённый submodule `vendor/ru-marketplace-mcp` @ `ad73bdf87c3ba368a47b9b3ae78bde807cfb955e` (`v3.1.1`), `SourceSpec` модули `packages/mcp-core/src/mcp_core/sources_{core,grocery,verticals,digital}.py`. Таблица автоматически сверена по AST с фактическим реестром; capabilities — кодовые декларации, не live health.
 
 **Статус Stage 9 из Arena:** egress к магазинам/Render недоступен. Текущие метрики live-run: `N_selected=0`, `N_queried=0`, `N_answered=0`, `N_with_offers=0`, `N_valid_offers=0`, `N_unverified=51`. Исторические owner observations ниже не считались текущей пробой. У upstream fixture/CI coverage нет влияния на эти live-счётчики.

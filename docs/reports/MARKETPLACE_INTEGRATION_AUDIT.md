@@ -1,5 +1,7 @@
 # Аудит интеграции `ru-marketplace-mcp` в BUYWISE
 
+> Исторический аудит кода до Stage 9.1. Отражённые здесь test counts и run statements принадлежат тому проходу; актуальные GitHub CI, локальные проверки и security caveats — в [`STAGE_9_1_FINAL_VALIDATION.md`](STAGE_9_1_FINAL_VALIDATION.md).
+
 **Дата:** 2026-12-22 (UTC)  
 **Ветка:** `arena/463b9ee0-buywise`, PR #3 открыт, не слит.  
 **Закреплённый upstream:** `vendor/ru-marketplace-mcp` @ `ad73bdf87c3ba368a47b9b3ae78bde807cfb955e` (`v3.1.1`).  

@@ -45,25 +45,80 @@ const PRIVATE_OR_UNTRUSTED_KEYS = new Set([
   'untrusted_text', 'handoff_id', 'session_id', 'cookie', 'cookies', 'authorization', 'access_token', 'refresh_token', 'password', 'secret',
 ]);
 
-function boundedJson(value: unknown, depth = 0): unknown {
+interface JsonBudget {
+  nodes: number;
+  textCodeUnits: number;
+  truncated: boolean;
+}
+
+const MAX_RESPONSE_NODES = 2_000;
+const MAX_RESPONSE_TEXT_CODE_UNITS = 32 * 1024;
+
+function boundedJson(value: unknown, budget: JsonBudget, depth = 0): unknown {
+  if (budget.nodes >= MAX_RESPONSE_NODES) {
+    budget.truncated = true;
+    return null;
+  }
+  budget.nodes += 1;
   if (value === null || typeof value === 'boolean' || typeof value === 'number') return value;
-  if (typeof value === 'string') return value.slice(0, 4000);
-  if (Array.isArray(value)) return depth >= 8 ? [] : value.slice(0, 100).map((item) => boundedJson(item, depth + 1));
+  if (typeof value === 'string') {
+    const remaining = MAX_RESPONSE_TEXT_CODE_UNITS - budget.textCodeUnits;
+    const text = value.slice(0, Math.min(4000, Math.max(0, remaining)));
+    budget.textCodeUnits += text.length;
+    if (text.length !== value.length) budget.truncated = true;
+    return text;
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 8) {
+      if (value.length) budget.truncated = true;
+      return [];
+    }
+    const output: unknown[] = [];
+    for (const item of value.slice(0, 100)) {
+      if (budget.nodes >= MAX_RESPONSE_NODES || budget.textCodeUnits >= MAX_RESPONSE_TEXT_CODE_UNITS) {
+        budget.truncated = true;
+        break;
+      }
+      output.push(boundedJson(item, budget, depth + 1));
+    }
+    if (output.length < value.length) budget.truncated = true;
+    return output;
+  }
   const input = object(value);
-  if (!input || depth >= 8) return null;
+  if (!input || depth >= 8) {
+    if (depth >= 8) budget.truncated = true;
+    return null;
+  }
   const output: JsonObject = {};
-  for (const [key, item] of Object.entries(input).slice(0, 100)) {
+  let entriesSeen = 0;
+  for (const key in input) {
+    if (!Object.prototype.hasOwnProperty.call(input, key)) continue;
+    if (entriesSeen >= 100) {
+      budget.truncated = true;
+      break;
+    }
+    entriesSeen += 1;
     if (PRIVATE_OR_UNTRUSTED_KEYS.has(key.toLowerCase())) continue;
-    output[key.slice(0, 100)] = boundedJson(item, depth + 1);
+    if (budget.nodes >= MAX_RESPONSE_NODES || budget.textCodeUnits >= MAX_RESPONSE_TEXT_CODE_UNITS) {
+      budget.truncated = true;
+      break;
+    }
+    const safeKey = key.slice(0, Math.min(100, MAX_RESPONSE_TEXT_CODE_UNITS - budget.textCodeUnits));
+    budget.textCodeUnits += safeKey.length;
+    if (safeKey.length !== key.length) budget.truncated = true;
+    output[safeKey] = boundedJson(input[key], budget, depth + 1);
   }
   return output;
 }
 
-/** Keep the typed verification result/card while removing session secrets and upstream free-form evidence. */
+/** Keep a bounded verification result/card while removing session secrets and upstream free-form evidence. */
 export function normalizeOfferVerification(value: unknown): JsonObject {
   const input = object(value);
   if (!input) throw new SearchPipelineError(502, 'invalid_mcp_response', 'Сервис проверки вернул ответ неподдерживаемого формата.');
-  return (boundedJson(input) as JsonObject);
+  const budget: JsonBudget = { nodes: 0, textCodeUnits: 0, truncated: false };
+  const result = boundedJson(input, budget) as JsonObject;
+  if (budget.truncated) result.responseTruncated = true;
+  return result;
 }
 
 export interface VerifyOfferInput {

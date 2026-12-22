@@ -1,6 +1,6 @@
 # Stage 9 — реальный поиск, восстановление источников и браузерная инфраструктура
 
-> **Обновление 2026-12-22:** после исходного Stage 9 отчёта выполнен отдельный аудит round-trip данных и исправлены API/mobile/web mappings, canonical source selection, identity semantics и malformed MCP response handling. Новые MCP capability routes и source matrix см. в [`BUYWISE_RU_MARKETPLACE_REPAIR.md`](BUYWISE_RU_MARKETPLACE_REPAIR.md) и [`UPSTREAM_SOURCE_MATRIX.md`](UPSTREAM_SOURCE_MATRIX.md). Эта работа не изменила ограничения live-проверки: из Arena источники всё ещё не запускались.
+> **Обновление Stage 9.1 (2026-12-22):** независимая сверка опубликованного кода, CI, документации и `compare_verify_offer` проведена в [`STAGE_9_1_FINAL_VALIDATION.md`](STAGE_9_1_FINAL_VALIDATION.md). Исторические состояния HEAD/CI и таблицы локальных проверок ниже относятся к исходному Stage 9 снимку и не являются текущими показателями. Обновлённая безопасная инструкция — в Stage 9.1; прежний batch-скрипт ниже не запускайте целиком. Текущие метрики live остаются отдельными: Arena live-запросы к источникам не выполняла.
 
 **Дата проверки:** 2026-12-22 UTC  
 **Ветка:** `arena/463b9ee0-buywise`, base `ae248a25abf2765d2215cabfc41585315467fb2d`.  

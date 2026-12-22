@@ -1,5 +1,7 @@
 # BUYWISE — отчёт о глубоком исправлении интеграции `ru-marketplace-mcp`
 
+> **Исторический срез аудита.** Данные Git/PR и CI ниже фиксируют момент первоначального аудита и superseded состоянием Stage 9.1; текущие HEAD/CI/тесты и границы безопасности указаны в [`STAGE_9_1_FINAL_VALIDATION.md`](STAGE_9_1_FINAL_VALIDATION.md). Результаты Stage 9.1 не превращают upstream fixtures или registry capabilities в live-доказательства.
+
 **Вердикт.** Исправлены подтверждённые потери данных и ошибки семантики на границе BUYWISE↔MCP, добавлен безопасный доступ к upstream `compare_sources` и `compare_verify_offer`, исправлена ошибка выбора всех 14 mobile sources. Ни один upstream connector не был переписан и второй поиск не создан. **Из 51 источника реально в Arena не проверено ни одного; валидных production offers — 0.** Причина — egress Arena к Render и магазинам недоступен; production POST и запросы к магазинам не выполнялись. Локальные тесты не считаются live-доказательством. PR #3 остаётся OPEN и не смержен.
 
 ## Состояние ветки и upstream version
@@ -105,7 +107,7 @@ Results of this run (unit tests/fixtures only; not store health):
 
 | Check | Result | Proof boundary |
 |---|---|---|
-| `npm test --workspace @buywise/api` | PASS, 45/45 after final API sanitization and reconnect regression | local API contract/unit tests |
+| `npm test --workspace @buywise/api` | PASS, 47/47 after Stage 9.1 verification hardening and reconnect regression | local API contract/unit tests |
 | `npm run build --workspace @buywise/api` | PASS after source tools routes/status | TypeScript compile, not Docker/Render |
 | `npm test --workspace @buywise/web` | 17 passed | web contract/result utilities, not browser visual QA |
 | `npm run build --workspace @buywise/web` | PASS Vite + static output validation | not real backend/shop search |
