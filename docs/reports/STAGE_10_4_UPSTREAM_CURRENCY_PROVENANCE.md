@@ -6,12 +6,14 @@
 - **Upstream:** `https://github.com/Vladimir-Human/ru-marketplace-mcp.git`
 - **Base SHA:** `ad73bdf87c3ba368a47b9b3ae78bde807cfb955e`
 - **Patch:** `patches/upstream-currency-provenance.patch`
+- **Успешный GitHub Actions run:** [51176914752](https://github.com/NEK360/BUYWISE/actions/runs/51176914752)
+- **SHA успешного run:** `77a16110bc2a79bc0ede21d2f1f84939ff3ad82d`
 
-## Статус
+## Итог
 
-Подготовлен настоящий unified diff из локального detached checkout upstream на Base SHA. В BUYWISE submodule не вносились изменения, upstream commit не создан, в `Vladimir-Human/ru-marketplace-mcp` ничего не отправлялось. Patch включает только upstream-модель, три adapter-модуля и новый upstream regression-test файл. BUYWISE API, DTO и smoke-классификация не менялись.
+Stage 10.4 прошёл критерий готовности: dedicated Stage 10 workflow завершился **success** на Python 3.12, с настоящим patch, применённым к отдельной upstream-копии на точном Base SHA. Все шаги job зелёные: проверка pin, checkout upstream, `git apply --check` и применение patch, установка Python/`uv`, frozen dependency sync, focused Stage 10.4 regressions, полный upstream offline test suite и operational tests.
 
-**Stage 10.4 пока не считается завершённым:** обязательные тесты на Python 3.12+ и GitHub Actions на изменённой копии ещё не имеют успешного результата. Patch не подменялся синтетическим. Локальная попытка установить Python 3.12 через `uv python install 3.12` остановилась на TLS-соединении с GitHub release asset host (`objects.githubusercontent.com`); локально установлен только Python 3.11.2. Синтетический Pydantic runtime probe на Python 3.11 ниже отдельно обозначен как дополнительная проверка, не как прохождение обязательных runtime gates.
+Исправление сделано локально в detached clone upstream. `vendor/ru-marketplace-mcp` в BUYWISE сохранил SHA `ad73bdf87c3ba368a47b9b3ae78bde807cfb955e`; upstream commit не создан и код в чужой upstream не публиковался. В BUYWISE API, DTO и smoke-классификацию изменения не вносились. PR #3 остаётся открытым и не сливался.
 
 ## Изменённые upstream-файлы
 
@@ -21,71 +23,68 @@
 4. `packages/compare-connector/src/compare_connector/adapters_verticals.py`
 5. `packages/compare-connector/tests/test_currency_provenance.py`
 
-В adapter-модулях добавлено `currency="rub"` только к 12 согласованным адаптерам: MVideo, Eldorado, NIX, VkusVill, Globus, Magnit, Uteka, Zdravcity, Eapteka, DomLenta, Baucenter и Maxidom. У остальных адаптеров код валюты не менялся. Существующие явные currency callsites (Taobao и Plati/GGsel/WMCentre/FunPay/PlayerOK) сохранены.
+Добавлен явный `currency="rub"` только к 12 согласованным адаптерам: MVideo, Eldorado, NIX, VkusVill, Globus, Magnit, Uteka, Zdravcity, Eapteka, DomLenta, Baucenter и Maxidom. Валюта и остальные адаптеры не менялись. Существующие явные currency callsites Taobao, Plati, GGSel, WMCentre, FunPay и PlayerOK сохранены.
 
-## Семантика
+## Семантика контракта
 
-`MarketOffer.currency_explicit` — Pydantic `computed_field` типа `bool`:
+`MarketOffer.currency_explicit` — Pydantic `computed_field`, тип `bool`, вычисляется строго как:
 
 ```python
 return "currency" in self.model_fields_set
 ```
 
-Следствия: default currency без аргумента даёт `false`; явно переданные `currency="rub"` и любая явно переданная иная валюта дают `true`. Значение строки, включая `"rub"`, само по себе не определяет provenance. Поле описывает, что adapter/model constructor передал currency, а не доказывает буквальное наличие ISO-кода в сыром ответе магазина.
+Без аргумента `currency` применяется model default и computed field равен `false`. Явно переданные `currency="rub"` и любая иная явно переданная валюта дают `true`. Значение, включая `"rub"`, само по себе provenance не устанавливает. Поле означает, что adapter/model constructor передал валюту; оно не доказывает, что marketplace дословно вернул ISO currency в сыром ответе.
 
-При валидации старого JSON наличие ключа `currency` включит его в `model_fields_set` и даст `true`; если старый payload ключ не содержит — будет `false`. JSON не хранит историю, было ли ранее сериализованное `"rub"` значением по умолчанию. Это ограничение field-presence контракта зафиксировано в тестах, а не скрыто.
+При валидации legacy JSON присутствующий ключ `currency` попадёт в `model_fields_set` и даст `true`; при отсутствующем ключе будет `false`. Если старый сериализованный JSON содержит `"currency": "rub"`, невозможно по одному JSON восстановить, было ли это значение ранее получено из default. Это ограничение field-presence контракта покрыто regression test.
 
 ## Patch и применимость
 
-Patch сформирован как diff дерева на точном Base SHA; включает upstream implementation и tests. Размер текущей версии — 12,759 байт. Проверен на отдельном чистом checkout с тем же Base SHA:
+`patches/upstream-currency-provenance.patch` — настоящий binary-capable unified diff относительно Base SHA; текущий размер — 12,759 байт. Его полученные пути: только четыре исходных upstream файла выше и новый test file. `git apply --check` и применение успешно проверены как локально на свежей чистой копии Base SHA, так и в GitHub Actions. После применения реально изменены четыре существующих файла и добавлен новый тестовый файл. В patch нет BUYWISE API/DTO/smoke изменений, секретов, локальных данных или посторонних upstream путей.
 
-```text
-git -C /tmp/buywise-stage10-4-verify rev-parse HEAD
-ad73bdf87c3ba368a47b9b3ae78bde807cfb955e
+## Обязательные runtime-проверки
 
-git -C /tmp/buywise-stage10-4-verify apply --check /home/user/BUYWISE/patches/upstream-currency-provenance.patch
-# exit 0
+Focused тестовый файл содержит 24 тестовых случая и завершился успешно в run `51176914752` на Python 3.12:
 
-git -C /tmp/buywise-stage10-4-verify apply /home/user/BUYWISE/patches/upstream-currency-provenance.patch
-# exit 0
-```
-
-После применения изменились ровно пять файлов из списка выше: четыре `M` и новый untracked test до его добавления в индекс. В workflow предусмотрены те же проверки `git apply --check`, применение патча и проверка непустого upstream working tree. Содержимое diff просмотрено по именам файлов; BUYWISE API/smoke, секретов, локальных данных и посторонних upstream-файлов в нём нет.
-
-## Проверки
-
-| Требование | Тест/проверка в patch | Фактический результат на момент отчёта |
+| Требование | Проверка | Результат в успешном run |
 |---|---|---|
-| `MarketOffer` без currency → `false` | `test_currency_explicit_tracks_field_presence_not_value` | Дополнительный Python 3.11.2 + Pydantic 2.14.4 probe прошёл; обязательный Python 3.12 locked run ожидает CI |
-| Явный RUB → `true` | тот же параметризованный тест | Дополнительный probe прошёл; обязательный Python 3.12 run ожидает CI |
-| Явная иностранная валюта → `true` | тот же тест (`cny`) | Дополнительный probe прошёл; обязательный Python 3.12 run ожидает CI |
-| `model_dump(mode="json")` | тот же тест | Дополнительный probe прошёл; обязательный Python 3.12 run ожидает CI |
-| Вложенный `CompareResponse` | `test_nested_compare_response_and_legacy_payload_keep_the_field` | Дополнительный probe прошёл; обязательный Python 3.12 run ожидает CI |
-| Реальный MCP tool result / FastMCP wire serialization | `test_mcp_compare_tool_serializes_currency_explicit_after_real_tool_pipeline` плюс отдельный workflow step | Тест добавлен, но ещё не выполнен; результат не заявляется |
-| Все 12 согласованных адаптеров | `test_agreed_rub_adapters_mark_currency_explicit` (12 параметров, вызывает реальные adapter-функции с offline stub source) | Тесты добавлены, но ещё не выполнены на Python 3.12 |
-| Ранее явные валютные адаптеры | `test_existing_explicit_currency_adapters_remain_explicit` (6 параметров: Taobao и пять digital adapters) | Тесты добавлены, но ещё не выполнены на Python 3.12 |
-| `model_construct`, legacy payloads | проверки в model/legacy-тестах | Дополнительный probe прошёл для model_construct и field-presence; обязательный Python 3.12 run ожидает CI |
-| Условные цены и существующие upstream тесты | штатный `uv run pytest -q -m "not live and not cdp"` | Ещё не выполнены; результаты отсутствуют |
-| Operational tests | штатный `uv run pytest -q scripts` | Ещё не выполнены; результаты отсутствуют |
+| `MarketOffer` без `currency` | параметр `implicit/default` | passed |
+| Явный RUB | параметр `currency="rub"` | passed |
+| Явная иностранная валюта | параметр `currency="cny"` | passed |
+| `model_dump(mode="json")` сохраняет поле | assertions в model test | passed |
+| Поле сериализуется во вложенном `CompareResponse` | `offers` и `cheapest` nested assertions | passed |
+| Реальный MCP `compare_prices` результат | `Client.call_tool`, проверка `structured_content` для offer и cheapest | passed |
+| Все 12 согласованных adapters | реальные adapter-функции с offline source stubs | passed, 12/12 |
+| Ранее явные currency adapters | Taobao + пять digital adapters | passed, 6/6 |
+| `model_construct` и legacy payloads | assertions на field set / JSON validation | passed |
+| Условные цены и остальные обязательные offline runtime tests | `uv run pytest -q -m "not live and not cdp"` | passed |
+| Operational tests | `uv run pytest -q scripts` | passed |
 
-Дополнительно до CI успешно прошли синтаксическая компиляция изменённых Python-файлов Python 3.11, `ruff check` и `ruff format --check` на изменённой чистой копии. Эти проверки не заменяют Python 3.12 runtime tests.
-
-## GitHub Actions
-
-В `.github/workflows/stage10-upstream.yml` добавлен focused шаг:
+Точный workflow setup/sync и команды тестов, выполнявшиеся на изменённой копии:
 
 ```bash
-uv run pytest -q packages/compare-connector/tests/test_currency_provenance.py
+uv python install 3.12
+uv sync --all-packages --frozen
+uv run pytest -vv --tb=short packages/compare-connector/tests/test_currency_provenance.py
+uv run pytest -q -m "not live and not cdp"
+uv run pytest -q scripts
 ```
 
-Затем workflow устанавливает Python 3.12, выполняет `uv sync --all-packages --frozen` и запускает обе обязательные upstream test-команды на каталоге `upstream/`, уже изменённом настоящим patch. Workflow использует read-only `contents` permission, `persist-credentials: false`, не использует `pull_request_target` и не имеет секретов или upstream write step.
+Первые две команды также завершились успешно в отдельном workflow step. Focused тест прошёл до запуска полных offline/operational suites; workflow не запускал эти тесты на baseline вместо patched tree.
 
-**GitHub Actions run URL/SHA:** отсутствуют — успешный run пока не получен. Stage 10.4 будет считаться готовым только после зелёного run именно этого workflow на BUYWISE commit с настоящим patch. Если изменения будут оставаться только локальными, для запуска нужен push текущей ветки `arena/463b9ee0-buywise` в BUYWISE remote; push/публикация к upstream не требуются. После запуска нужно проверить focused regression step, оба штатных test шага и что checkout SHA в job равен Base SHA.
+### Исправление после первого runtime запуска
 
-## Ограничения и оставшиеся gates
+Первый запуск focused tests обнаружил только недостающий `shop_name` в тестовом fake item для Taobao: 23 passed, 1 failed. Это была ошибка нового test fixture, не upstream adapter logic. Fixture дополнен, patch пересоздан от того же Base SHA, затем workflow повторён. В успешном run все 24 focused tests прошли; после них успешно выполнились обе обязательные upstream test-команды. Неуспешная попытка: [51176748643](https://github.com/NEK360/BUYWISE/actions/runs/51176748643). Финальное подтверждение — только successful run [51176914752](https://github.com/NEK360/BUYWISE/actions/runs/51176914752).
 
-- Успешный `git apply --check`, линтер и Python 3.11 probe не подтверждают обязательное поведение на Python 3.12.
-- Не подтверждена сериализация реального MCP result до успешного выполнения выделенного FastMCP regression test.
-- Не подтверждены все 12 adapter runtime tests и полный offline/operational suite.
-- Нет GitHub Actions run URL/SHA; до успешного run критерий готовности не выполнен.
-- Никаких live marketplace запросов, production действий, Render/DNS/secrets/proxy/browser изменений или действий в upstream не выполнялось. PR #3 не сливался.
+Дополнительные локальные проверки изменённой копии: Python 3.11 syntax compilation, `ruff check`, `ruff format --check` и `git diff --check` на фактических upstream source changes прошли. Отдельный Python 3.11/Pydantic 2.14 model probe тоже прошёл, но не использовался вместо обязательного 3.12 run.
+
+## GitHub Actions, разрешения и границы
+
+Workflow `.github/workflows/stage10-upstream.yml` прошёл на BUYWISE commit `77a16110bc2a79bc0ede21d2f1f84939ff3ad82d`; URL: https://github.com/NEK360/BUYWISE/actions/runs/51176914752. В job checkout upstream был проверен по Base SHA, patch применён в `upstream/`, далее те же рабочая директория и modified tree использовались для установки и тестирования.
+
+Workflow имеет только `contents: read`, оба checkout выполняются с `persist-credentials: false`; нет `pull_request_target`, secrets, upstream write/publish, deploy или production calls. Не выполнялись live marketplace запросы, изменения Render/DNS, proxy/browser infrastructure или secrets. Тесты используют offline stubs и штатные исключения live/CDP.
+
+Изменения Stage 10.4 и patch опубликованы только в текущей BUYWISE ветке `arena/463b9ee0-buywise`, которая обновила PR #3; никаких merge действий не выполнялось. Upstream остался read-only, submodule gitlink не менялся. Ранее существовавшие незакоммиченные Stage 9–10 документы и `scripts/`/`tests/` сохранены отдельно и не включались в commits этого этапа.
+
+## Остаточные ограничения
+
+Зелёный run подтверждает контракт и сериализацию в upstream runtime на указанном pinned commit и lockfile. Он не доказывает буквальную валютную provenance магазина, не разрешает конвертацию валюты и не заменяет ручную проверку реальных предложений. Реальная marketplace/production проверка намеренно не проводилась; production readiness не заявляется.
