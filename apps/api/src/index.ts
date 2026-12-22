@@ -23,13 +23,28 @@ import {
   type TextSearchRequest,
 } from './search/types.js';
 
+// TRUST_PROXY accepts:
+// - unset        -> false (direct connections only)
+// - "true"       -> trust the whole proxy chain (Render/Cloud Run load
+//                   balancers). Safe there because the container is only
+//                   reachable through the platform proxy, so X-Forwarded-For
+//                   cannot be spoofed by clients; without it every user
+//                   shares the proxy's single rate-limit bucket.
+// - "ip,cidr..." -> trust only those hops (preferred when ranges are known)
+const trustProxyEnv = process.env.TRUST_PROXY?.trim();
+const trustProxy = !trustProxyEnv
+  ? false
+  : trustProxyEnv === 'true'
+    ? true
+    : trustProxyEnv.split(',').map((entry) => entry.trim()).filter(Boolean);
+
 const app = Fastify({
   logger: {
     level: process.env.LOG_LEVEL ?? 'info',
     redact: ['req.headers.authorization', 'req.headers.cookie'],
   },
   bodyLimit: 32 * 1024,
-  trustProxy: process.env.TRUST_PROXY?.split(',').map((entry) => entry.trim()).filter(Boolean) ?? false,
+  trustProxy,
 });
 
 // Empty JSON bodies are valid for body-less requests (e.g. the mobile client's
