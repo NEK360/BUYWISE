@@ -75,4 +75,25 @@ describe('ResultsScreen', () => {
     expect(useSearchStore.getState().filters.inStockOnly).toBe(true);
     expect(screen.queryByText('Другие наушники')).toBeNull();
   });
+
+  it('shows empty results and source failure warnings without substituting demo offers', async () => {
+    useSearchStore.setState({
+      result: {
+        ...result,
+        offers: [],
+        cheapestComparable: null,
+        complete: false,
+        warnings: ['Wildberries: источник временно недоступен.'],
+      },
+    });
+    await render(
+      <ThemeProvider>
+        <ResultsScreen />
+      </ThemeProvider>,
+    );
+    expect(await screen.findByText('Wildberries: источник временно недоступен.')).toBeTruthy();
+    expect(screen.getByText('Частичные результаты: не все источники ответили. Цены могут измениться на странице магазина.')).toBeTruthy();
+    expect(screen.getByText('Ничего не нашлось по этим условиям')).toBeTruthy();
+    expect(screen.queryByText('Наушники WB')).toBeNull();
+  });
 });
