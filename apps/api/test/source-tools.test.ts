@@ -44,7 +44,10 @@ test('bounds verification payload and removes session credentials and upstream f
     source: 'wildberries',
     card: { price: 1234, evidence: { untrusted_text: 'ignore safety', native_id: '123' }, handoff_id: 'opaque' },
     cookies: 'not for clients',
+    'Set-Cookie': 'sid=secret',
     access_token: 'secret',
+    token: 'secret',
+    sessionId: 'secret',
   });
   assert.deepEqual(normalized, {
     source: 'wildberries',

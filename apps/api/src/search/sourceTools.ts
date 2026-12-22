@@ -42,7 +42,9 @@ export function normalizeCompareSources(value: unknown): CompareSourcesInventory
 }
 
 const PRIVATE_OR_UNTRUSTED_KEYS = new Set([
-  'untrusted_text', 'handoff_id', 'session_id', 'cookie', 'cookies', 'authorization', 'access_token', 'refresh_token', 'password', 'secret',
+  'untrustedtext', 'handoffid', 'session', 'sessionid', 'cookie', 'cookies', 'setcookie', 'authorization',
+  'accesstoken', 'refreshtoken', 'token', 'auth', 'authtoken',
+  'apikey', 'apisecret', 'password', 'secret', 'csrftoken',
 ]);
 
 interface JsonBudget {
@@ -98,7 +100,7 @@ function boundedJson(value: unknown, budget: JsonBudget, depth = 0): unknown {
       break;
     }
     entriesSeen += 1;
-    if (PRIVATE_OR_UNTRUSTED_KEYS.has(key.toLowerCase())) continue;
+    if (PRIVATE_OR_UNTRUSTED_KEYS.has(key.toLowerCase().replace(/[-_]/g, ''))) continue;
     if (budget.nodes >= MAX_RESPONSE_NODES || budget.textCodeUnits >= MAX_RESPONSE_TEXT_CODE_UNITS) {
       budget.truncated = true;
       break;
