@@ -135,6 +135,11 @@ jest.mock('expo-image-picker', () => ({
   launchImageLibraryAsync: jest.fn(async () => ({ canceled: true, assets: [] })),
 }));
 
+jest.mock('expo-image-manipulator', () => ({
+  manipulateAsync: jest.fn(async (uri) => ({ uri, base64: 'ZmFrZS1waG90bw==', width: 1280, height: 960 })),
+  SaveFormat: { JPEG: 'jpeg', PNG: 'png' },
+}));
+
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 
 // Router stub: tests read calls via useRouter() and set params via globalThis.__BUYWISE_PARAMS__.

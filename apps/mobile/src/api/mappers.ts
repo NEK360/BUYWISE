@@ -1,4 +1,4 @@
-import { stableOfferKey, type Offer, type SearchResult, type SourceOutcome } from '../types/offer';
+import { stableOfferKey, type Offer, type RecognizedProduct, type SearchMode, type SearchResult, type SourceCardInfo, type SourceOutcome } from '../types/offer';
 import type { RawOffer, RawSearchResponse, RawSourceOutcome } from './types';
 
 type Rec = Record<string, unknown>;
@@ -58,8 +58,13 @@ export function mapOffer(raw: unknown, index = 0): Offer | null {
   const images = imageUrl ? [imageUrl, ...imagesArr.filter((i) => i !== imageUrl)] : imagesArr;
   const matchKindRaw = asStr(item.matchKind, item.match_kind);
   const matchKind =
-    matchKindRaw === 'exact' || matchKindRaw === 'similar' || matchKindRaw === 'alternative'
+    matchKindRaw === 'exact' || matchKindRaw === 'similar' || matchKindRaw === 'alternative' || matchKindRaw === 'unknown'
       ? (matchKindRaw as Offer['matchKind'])
+      : null;
+  const matchConfidenceRaw = asStr(item.matchConfidence, item.match_confidence);
+  const matchConfidence =
+    matchConfidenceRaw === 'high' || matchConfidenceRaw === 'medium' || matchConfidenceRaw === 'low' || matchConfidenceRaw === 'unknown'
+      ? (matchConfidenceRaw as Offer['matchConfidence'])
       : null;
   const offer: Offer = {
     id: asStr(item.id) ?? `${source}|${url ?? title}|${index}`,
@@ -78,6 +83,7 @@ export function mapOffer(raw: unknown, index = 0): Offer | null {
     ratingCount: asNum(item.ratingCount, item.rating_count, item.reviews),
     article: asStr(item.article, item.sku),
     matchKind,
+    matchConfidence,
     matchReason: asStr(item.matchReason, item.match_reason),
     deliveryText: asStr(item.deliveryText, item.delivery),
   };
@@ -115,7 +121,13 @@ export function mapSearchResponse(raw: unknown): SearchResult {
     ? body.warnings.filter((w): w is string => typeof w === 'string')
     : [];
   const brandsRaw = body.intent?.preferredBrands;
+  const modeRaw = asStr(body.mode);
+  const mode: SearchMode | null =
+    modeRaw === 'text' || modeRaw === 'photo' || modeRaw === 'link' || modeRaw === 'sku' ? modeRaw : null;
   return {
+    mode,
+    recognizedProduct: mapRecognizedProduct(body.recognizedProduct),
+    sourceCard: mapSourceCard(body.sourceCard),
     query: asStr(body.query) ?? '',
     offers,
     cheapestComparable: cheapest,
@@ -127,5 +139,37 @@ export function mapSearchResponse(raw: unknown): SearchResult {
     preferredBrands: Array.isArray(brandsRaw)
       ? brandsRaw.filter((b): b is string => typeof b === 'string')
       : [],
+  };
+}
+
+export function mapRecognizedProduct(raw: unknown): RecognizedProduct | null {
+  const item = asRec(raw);
+  if (!item) return null;
+  const title = asStr(item.title);
+  if (!title) return null;
+  const confidenceRaw = asStr(item.confidence);
+  return {
+    title,
+    brand: asStr(item.brand),
+    model: asStr(item.model),
+    category: asStr(item.category),
+    visibleText: asStr(item.visibleText),
+    confidence: confidenceRaw === 'high' || confidenceRaw === 'medium' || confidenceRaw === 'low' ? confidenceRaw : null,
+  };
+}
+
+export function mapSourceCard(raw: unknown): SourceCardInfo | null {
+  const item = asRec(raw);
+  if (!item) return null;
+  const source = asStr(item.source) ?? '';
+  const title = asStr(item.title) ?? '';
+  if (!source && !title) return null;
+  const priceRubRaw = asNum(item.priceRub);
+  return {
+    source,
+    title,
+    priceRub: priceRubRaw !== null && priceRubRaw >= 0 ? priceRubRaw : null,
+    url: httpsUrlOrNull(item.url),
+    inStock: asBool(item.inStock),
   };
 }

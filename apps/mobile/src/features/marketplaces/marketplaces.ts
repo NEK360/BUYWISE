@@ -1,9 +1,9 @@
 /**
  * Marketplace preference options.
  * `key` is the locally stored preference id; `sourceId` is sent to the backend
- * `sources` parameter only when the user picks a subset. Source ids follow
- * upstream connector naming and MUST be verified against a live compare-mcp
- * registry at the source-verification stage (docs/architecture/DEVELOPMENT_PLAN.md).
+ * `sources` parameter only when the user picks a subset. Source ids are the
+ * canonical upstream registry names (verified against ru-marketplace-mcp
+ * sources_core.py at Stage 3; see docs/architecture/MARKETPLACE_STATUS.md).
  * Default (empty selection) sends no `sources` — the server queries all
  * sources it actually has available.
  */
@@ -16,7 +16,7 @@ export interface MarketplaceOption {
 export const MARKETPLACE_OPTIONS: MarketplaceOption[] = [
   { key: 'wb', title: 'Wildberries', sourceId: 'wb' },
   { key: 'ozon', title: 'Ozon', sourceId: 'ozon' },
-  { key: 'yandex', title: 'Яндекс Маркет', sourceId: 'yandex' },
+  { key: 'yandex', title: 'Яндекс Маркет', sourceId: 'yandex_market' },
   { key: 'megamarket', title: 'Мегамаркет', sourceId: 'megamarket' },
   { key: 'dns', title: 'DNS', sourceId: 'dns' },
   { key: 'citilink', title: 'Ситилинк', sourceId: 'citilink' },

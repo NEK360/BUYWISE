@@ -1,7 +1,11 @@
 /**
- * Local feature flags for UI-only surfaces that depend on a backend
- * capability that does not exist yet. All default to off; turning one on
- * must only happen together with the real backend integration.
+ * Local feature flags (Stage 3).
+ * photoSearch/linkSearch/skuSearch are ON: the backend endpoints exist
+ * (apps/api src/search/), and real availability is decided by server
+ * configuration — when the deployed API lacks MCP or a vision key it answers
+ * a typed error that the UI shows honestly. adsPhotoPause/premiumPayments
+ * stay OFF: there is no ad network and no payments integration yet; the
+ * server-side eligibility contract (/api/ads/eligibility) defaults to off.
  */
 export type FeatureFlag =
   | 'photoSearch'
@@ -11,9 +15,9 @@ export type FeatureFlag =
   | 'premiumPayments';
 
 const FLAGS: Record<FeatureFlag, boolean> = {
-  photoSearch: false,
-  linkSearch: false,
-  skuSearch: false,
+  photoSearch: true,
+  linkSearch: true,
+  skuSearch: true,
   adsPhotoPause: false,
   premiumPayments: false,
 };

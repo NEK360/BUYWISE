@@ -11,6 +11,8 @@ export interface SearchRequest {
   code?: string;
   storeHint?: string | null;
   photoUri?: string;
+  photoBase64?: string;
+  photoMimeType?: string;
   sources?: string[];
   inStockOnly?: boolean;
 }
@@ -64,15 +66,33 @@ export const useSearchStore = create<SearchState>((set, get) => ({
           );
           break;
         case 'photo':
-          result = await searchService.searchByPhoto(request.photoUri ?? '', { signal: controller.signal });
+          result = await searchService.searchByPhoto(
+            {
+              uri: request.photoUri,
+              base64: request.photoBase64,
+              mimeType: request.photoMimeType,
+              sources: request.sources,
+              inStockOnly: request.inStockOnly,
+            },
+            { signal: controller.signal },
+          );
           break;
         case 'link':
-          result = await searchService.searchByLink(request.url ?? '', { signal: controller.signal });
+          result = await searchService.searchByLink(
+            { url: request.url ?? '', sources: request.sources, inStockOnly: request.inStockOnly },
+            { signal: controller.signal },
+          );
           break;
         case 'sku':
-          result = await searchService.searchByCode(request.code ?? '', request.storeHint, {
-            signal: controller.signal,
-          });
+          result = await searchService.searchByCode(
+            {
+              code: request.code ?? '',
+              storeHint: request.storeHint,
+              sources: request.sources,
+              inStockOnly: request.inStockOnly,
+            },
+            { signal: controller.signal },
+          );
           break;
       }
       if (controller.signal.aborted) return;

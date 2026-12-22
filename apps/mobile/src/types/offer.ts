@@ -22,8 +22,9 @@ export interface Offer {
   rating?: number | null;
   ratingCount?: number | null;
   article?: string | null;
-  /** Future backend classification; absent in the current contract. */
-  matchKind?: 'exact' | 'similar' | 'alternative' | null;
+  /** Backend evidence-based classification; absent/`unknown` = not confirmed by the server. */
+  matchKind?: 'exact' | 'similar' | 'alternative' | 'unknown' | null;
+  matchConfidence?: 'high' | 'medium' | 'low' | 'unknown' | null;
   matchReason?: string | null;
   /** Human-readable delivery info only when a source actually provides it. */
   deliveryText?: string | null;
@@ -49,7 +50,30 @@ export interface SourceOutcome {
   retryAfterS: number | null;
 }
 
+/** What the server-side vision step believes is in the user's photo. */
+export interface RecognizedProduct {
+  title: string;
+  brand: string | null;
+  model: string | null;
+  category: string | null;
+  visibleText: string | null;
+  confidence: 'high' | 'medium' | 'low' | null;
+}
+
+/** The product card behind a user-supplied link, as read by the server. */
+export interface SourceCardInfo {
+  source: string;
+  title: string;
+  priceRub: number | null;
+  url: string | null;
+  inStock: boolean | null;
+}
+
 export interface SearchResult {
+  /** Search mode that produced this result; null for legacy payloads. */
+  mode?: SearchMode | null;
+  recognizedProduct?: RecognizedProduct | null;
+  sourceCard?: SourceCardInfo | null;
   query: string;
   offers: Offer[];
   cheapestComparable: Offer | null;

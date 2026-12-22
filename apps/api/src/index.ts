@@ -8,8 +8,20 @@ import { createClient } from 'redis';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { MarketplaceClient } from './mcp.js';
-import { collectOffers, filterOffers, findField, normalizeOffer, promoteComparableOffer, type JsonObject } from './offers.js';
-import { parseIntent } from './intent.js';
+import { SearchPipeline } from './search/pipeline.js';
+import { JobStore, runSearchJob } from './search/jobs.js';
+import { evaluateAdsEligibility } from './search/ads.js';
+import { resolveMarketplaceUrl, unsupportedUrlError } from './search/link.js';
+import { normalizeProductCode, parseCommonOptions, SearchValidationError } from './search/normalize.js';
+import { createVisionProviderFromEnv, validateVisionImage, VisionValidationError } from './search/vision.js';
+import {
+  SearchPipelineError,
+  type CodeSearchRequest,
+  type LinkSearchRequest,
+  type PhotoSearchRequest,
+  type SearchRequest,
+  type TextSearchRequest,
+} from './search/types.js';
 
 const app = Fastify({
   logger: {
@@ -20,6 +32,9 @@ const app = Fastify({
   trustProxy: process.env.TRUST_PROXY?.split(',').map((entry) => entry.trim()).filter(Boolean) ?? false,
 });
 const marketplace = new MarketplaceClient();
+const vision = createVisionProviderFromEnv();
+const pipeline = new SearchPipeline(marketplace, vision);
+const jobStore = new JobStore();
 const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, max: 5, connectionTimeoutMillis: 3_000 }) : null;
 const redis = process.env.REDIS_URL ? createClient({ url: process.env.REDIS_URL, socket: { connectTimeout: 3_000, reconnectStrategy: false } }) : null;
 const webDist = resolve(process.cwd(), 'apps/web/dist');
@@ -39,10 +54,27 @@ await app.register(helmet, {
     },
   },
 });
-await app.register(cors, { origin: origins.length ? origins : false, credentials: false, methods: ['GET', 'POST', 'OPTIONS'] });
+await app.register(cors, { origin: origins.length ? origins : false, credentials: false, methods: ['GET', 'POST', 'OPTIONS', 'DELETE'] });
 await app.register(rateLimit, { global: false });
 if (existsSync(webDist)) {
   await app.register(fastifyStatic, { root: webDist, prefix: '/', wildcard: false, decorateReply: true });
+}
+
+/** Map domain errors to the API's established {error, code} wire shape. */
+function sendError(reply: import('fastify').FastifyReply, error: unknown): void {
+  if (error instanceof SearchPipelineError) {
+    reply.code(error.status).send({ error: error.message, code: error.code });
+    return;
+  }
+  if (error instanceof VisionValidationError) {
+    reply.code(400).send({ error: error.message, code: error.code });
+    return;
+  }
+  if (error instanceof SearchValidationError) {
+    reply.code(400).send({ error: error.message, code: error.code });
+    return;
+  }
+  reply.code(502).send({ error: 'Не удалось выполнить поиск. Попробуйте ещё раз позже.', code: 'search_failed' });
 }
 
 app.get('/healthz', async () => ({ status: 'ok', service: 'buywise-api' }));
@@ -85,48 +117,170 @@ app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }
   if (typeof query !== 'string' || query.trim().length < 2 || query.length > 300) {
     return reply.code(400).send({ error: 'Введите запрос длиной от 2 до 300 символов.' });
   }
-  if (sources !== undefined && (!Array.isArray(sources) || sources.some((source) => typeof source !== 'string' || source.length > 80))) {
-    return reply.code(400).send({ error: 'Некорректный список магазинов.' });
-  }
-  if (inStockOnly !== undefined && typeof inStockOnly !== 'boolean') return reply.code(400).send({ error: 'Некорректный фильтр наличия.' });
-  const intent = parseIntent(query);
   try {
-    const payload = await marketplace.callTool('compare_prices', {
-      query: intent.searchQuery,
-      per_source_limit: 5,
-      ...(sources?.length ? { sources } : {}),
-      in_stock_only: inStockOnly === true,
-      sort_by: 'price',
-    }, 100_000);
-    const offers = filterOffers(collectOffers(payload), intent.maxPriceRub, intent.preferredBrands);
-    const response = payload as JsonObject;
-    const rawCheapestComparable = normalizeOffer(findField(payload, 'cheapest_comparable'));
-    const candidate = rawCheapestComparable
-      ? filterOffers([rawCheapestComparable], intent.maxPriceRub, intent.preferredBrands)[0] ?? null
-      : null;
-    const cheapestComparable = candidate ? { ...candidate, comparable: true } : null;
-    const rankedOffers = promoteComparableOffer(offers, candidate);
-    const sourceOutcomes = findField(payload, 'source_outcomes') ?? [];
-    return reply.send({
-      query: intent.query,
-      intent: { maxPriceRub: intent.maxPriceRub, preferredBrands: intent.preferredBrands },
-      offers: rankedOffers,
-      sourceOutcomes,
-      cheapestComparable,
-      complete: findField(payload, 'complete') === true,
-      totalOffers: rankedOffers.length,
-      warnings: Array.isArray(response.warnings) ? response.warnings : [],
-      checkedAt: new Date().toISOString(),
+    parseCommonOptions(request.body as Record<string, unknown>);
+  } catch (error) {
+    return sendError(reply, error);
+  }
+  try {
+    const result = await pipeline.executeText({
+      mode: 'text',
+      query,
+      ...(Array.isArray(sources) && sources.length ? { sources: sources as string[] } : {}),
+      ...(inStockOnly === true ? { inStockOnly: true } : {}),
     });
+    return reply.send(result);
   } catch (error) {
     request.log.warn({ err: error }, 'Marketplace search failed');
-    const configured = marketplace.configured;
-    return reply.code(configured ? 502 : 503).send({
-      error: configured ? 'Не удалось получить ответ от сервиса сравнения. Попробуйте ещё раз позже.' : 'MCP-поиск не настроен. Добавьте конфигурацию ru-marketplace-mcp для получения реальных цен.',
-      code: configured ? 'marketplace_unavailable' : 'mcp_not_configured',
-    });
+    return sendError(reply, error);
   }
 });
+
+const parseLinkUrl = (url: unknown): string => {
+  if (typeof url !== 'string' || !url.trim()) {
+    throw new SearchValidationError('invalid_url', 'Укажите ссылку на товар (https://…).');
+  }
+  const resolved = resolveMarketplaceUrl(url);
+  if (!resolved) throw unsupportedUrlError();
+  return resolved.url;
+};
+
+app.post<{ Body: { url?: unknown; sources?: unknown; inStockOnly?: unknown } }>('/api/search/link', {
+  config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+}, async (request, reply) => {
+  try {
+    const url = parseLinkUrl(request.body?.url);
+    const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
+    const result = await pipeline.executeLink({ mode: 'link', url, ...options });
+    return reply.send(result);
+  } catch (error) {
+    request.log.warn({ err: error }, 'Link search failed');
+    return sendError(reply, error);
+  }
+});
+
+const parseStoreHint = (value: unknown): string | null => {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' || !value.trim() || value.length > 80) {
+    throw new SearchValidationError('invalid_store_hint', 'Некорректный магазин.');
+  }
+  return value.trim();
+};
+
+app.post<{ Body: { code?: unknown; storeHint?: unknown; sources?: unknown; inStockOnly?: unknown } }>('/api/search/code', {
+  config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
+}, async (request, reply) => {
+  try {
+    const code = normalizeProductCode(request.body?.code);
+    if (!code) {
+      throw new SearchValidationError('invalid_code', 'Укажите артикул товара (от 3 до 64 символов: буквы, цифры и дефис).');
+    }
+    const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
+    const storeHint = parseStoreHint(request.body?.storeHint);
+    const result = await pipeline.executeCode({ mode: 'sku', code, storeHint, ...options });
+    return reply.send(result);
+  } catch (error) {
+    request.log.warn({ err: error }, 'Code search failed');
+    return sendError(reply, error);
+  }
+});
+
+// Photo payloads (base64 image) need a larger body cap than the JSON default.
+// The decoded image itself is hard-capped at MAX_IMAGE_BYTES in vision.ts.
+const PHOTO_BODY_LIMIT = 2_500_000;
+
+app.post<{ Body: { imageBase64?: unknown; imageMimeType?: unknown; sources?: unknown; inStockOnly?: unknown } }>('/api/search/photo', {
+  bodyLimit: PHOTO_BODY_LIMIT,
+  config: { rateLimit: { max: 6, timeWindow: '1 minute' } },
+}, async (request, reply) => {
+  try {
+    const image = validateVisionImage(request.body?.imageBase64, request.body?.imageMimeType);
+    const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
+    const result = await pipeline.executePhoto({ mode: 'photo', imageBase64: image.base64, imageMimeType: image.mimeType, ...options });
+    return reply.send(result);
+  } catch (error) {
+    request.log.warn({ err: error }, 'Photo search failed');
+    return sendError(reply, error);
+  }
+});
+
+function parseJobRequest(body: Record<string, unknown>): SearchRequest {
+  const mode = body.mode;
+  if (mode !== 'text' && mode !== 'photo' && mode !== 'link' && mode !== 'sku') {
+    throw new SearchValidationError('invalid_mode', 'Некорректный режим поиска.');
+  }
+  const options = parseCommonOptions(body);
+  switch (mode) {
+    case 'text': {
+      const query = body.query;
+      if (typeof query !== 'string' || query.trim().length < 2 || query.length > 300) {
+        throw new SearchValidationError('invalid_query', 'Введите запрос длиной от 2 до 300 символов.');
+      }
+      const request: TextSearchRequest = { mode, query, ...options };
+      return request;
+    }
+    case 'link': {
+      const request: LinkSearchRequest = { mode, url: parseLinkUrl(body.url), ...options };
+      return request;
+    }
+    case 'sku': {
+      const code = normalizeProductCode(body.code);
+      if (!code) {
+        throw new SearchValidationError('invalid_code', 'Укажите артикул товара (от 3 до 64 символов: буквы, цифры и дефис).');
+      }
+      const request: CodeSearchRequest = { mode, code, storeHint: parseStoreHint(body.storeHint), ...options };
+      return request;
+    }
+    case 'photo': {
+      const image = validateVisionImage(body.imageBase64, body.imageMimeType);
+      const request: PhotoSearchRequest = { mode, imageBase64: image.base64, imageMimeType: image.mimeType, ...options };
+      return request;
+    }
+  }
+}
+
+app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
+  bodyLimit: PHOTO_BODY_LIMIT,
+  config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+}, async (request, reply) => {
+  try {
+    const searchRequest = parseJobRequest(request.body ?? {});
+    pipeline.assertRunnable(searchRequest.mode);
+    const job = jobStore.create(searchRequest.mode);
+    runSearchJob(jobStore, job.id, (signal, setStage) => pipeline.execute(searchRequest, signal, setStage));
+    return reply.code(202).send({
+      jobId: job.id,
+      mode: job.mode,
+      status: job.status,
+      createdAt: job.createdAt,
+      pollPath: `/api/search/jobs/${job.id}`,
+    });
+  } catch (error) {
+    request.log.warn({ err: error }, 'Search job creation failed');
+    return sendError(reply, error);
+  }
+});
+
+app.get<{ Params: { id: string } }>('/api/search/jobs/:id', {
+  config: { rateLimit: { max: 120, timeWindow: '1 minute' } },
+}, async (request, reply) => {
+  const job = jobStore.get(request.params.id);
+  if (!job) return reply.code(404).send({ error: 'Задача поиска не найдена или устарела.', code: 'job_not_found' });
+  return reply.send(job);
+});
+
+app.delete<{ Params: { id: string } }>('/api/search/jobs/:id', {
+  config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+}, async (request, reply) => {
+  const job = jobStore.get(request.params.id);
+  if (!job) return reply.code(404).send({ error: 'Задача поиска не найдена или устарела.', code: 'job_not_found' });
+  jobStore.cancel(job.id);
+  return reply.code(202).send(jobStore.get(job.id));
+});
+
+app.get('/api/ads/eligibility', {
+  config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+}, async (request, reply) => reply.send(evaluateAdsEligibility(request.headers)));
 
 app.post<{ Body: { items?: unknown; sources?: unknown; inStockOnly?: unknown } }>('/api/basket/compare', {
   config: { rateLimit: { max: 6, timeWindow: '1 minute' } },

@@ -21,12 +21,11 @@ jobs:
       - run: npm run build
       - run: VITE_API_BASE_URL=https://api.example.com npm run build --workspace @buywise/web
       - run: VITE_API_BASE_URL=https://example.com/api npm run build --workspace @buywise/web
-      # Audit gate scoped to the served api+web subtrees (their previous scope).
-      # The full tree also contains mobile Expo/Jest build-time transitive
-      # advisories (e.g. xcode/css-what chains) with no upstream fix yet;
-      # those are tracked in docs/architecture/MOBILE_ARCHITECTURE.md and do
-      # not ship in the mobile bundle. Revisit when upstream fixes land.
-      - run: npm audit --workspace=@buywise/api --workspace=@buywise/web --audit-level=moderate
+      # Full-tree audit gate. Root package.json overrides pin the patched
+      # transitive versions (glob/minimatch/plist/parse5/css-what/css-select);
+      # see docs/architecture/MOBILE_ARCHITECTURE.md section 10. Keep this
+      # unscoped so new advisories fail loudly.
+      - run: npm audit --audit-level=moderate
       - name: Build Hostiman static package for the proposed API origin
         run: |
           VITE_API_BASE_URL=https://api.buywise.ru npm run build --workspace @buywise/web

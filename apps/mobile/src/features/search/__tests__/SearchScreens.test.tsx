@@ -89,7 +89,7 @@ describe('PhotoSearchScreen', () => {
     expect(screen.getByText('Сделать фото')).toBeTruthy();
     expect(screen.getByText('Выбрать из галереи')).toBeTruthy();
     expect(screen.getByText(/Как проходит поиск по фото/)).toBeTruthy();
-    expect(screen.getByText(/появится, когда будет подключён/)).toBeTruthy();
+    expect(screen.getByText(/Сервер определит товар на снимке/)).toBeTruthy();
     // Picker mock cancels: no preview, no crash, no fake search start.
     await fireEvent.press(screen.getByLabelText('Выбрать фото из галереи'));
     expect(useSearchStore.getState().request).toBeNull();

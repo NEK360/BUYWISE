@@ -28,6 +28,7 @@ import {
   type SortKey,
 } from './grouping';
 import { featureEnabled } from '../../services/featureFlags';
+import { useAdsEligibility } from '../../services/ads';
 
 const SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: 'relevance', label: 'Релевантность' },
@@ -137,6 +138,22 @@ function ResultsHeader({ result }: { result: NonNullable<ReturnType<typeof useSe
           <Text style={theme.typography.bodySm}>Подтверждённых совпадений с ценой пока нет.</Text>
         )}
       </View>
+      {result.recognizedProduct ? (
+        <Text style={[theme.typography.bodySm, { marginTop: spacingTop(theme) }]}>
+          На фото: {result.recognizedProduct.title}
+          {result.recognizedProduct.confidence === 'low' ? ' · распознано приблизительно, сверьте результаты' : ''}
+        </Text>
+      ) : null}
+      {result.sourceCard?.title ? (
+        <Text style={[theme.typography.bodySm, { marginTop: spacingTop(theme) }]}>
+          Товар по ссылке: {result.sourceCard.title} · {result.sourceCard.source}
+          {result.sourceCard.priceRub !== null ? (
+            <>
+              {' · '}<PriceLabel value={result.sourceCard.priceRub} size="md" />
+            </>
+          ) : null}
+        </Text>
+      ) : null}
       {spread && cheapest ? (
         <Text style={[theme.typography.caption, { marginTop: theme.spacing.xs }]}>
           Разница цен между самым доступным и самым дорогим из подтверждённых: {formatRub(spread.spreadRub)}
@@ -356,7 +373,7 @@ export function PhotoResultsScreen() {
   const status = useSearchStore((s) => s.status);
   const { colors, typography, spacing } = theme;
 
-  // Photo search is not connected yet (phase 2): the store will hold not_connected.
+  // Photo search runs as an async server job; errors land in the store and render below.
   if (!result && status !== 'running') {
     return (
       <View style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top }}>
@@ -400,7 +417,11 @@ export function PhotoProcessingScreen() {
   const execute = useSearchStore((s) => s.execute);
   const request = useSearchStore((s) => s.request);
   const { colors, typography, spacing } = theme;
-  const adsEnabled = featureEnabled('adsPhotoPause');
+  // Ad pause slot may render only while THIS search is still running, only
+  // with the local flag on, and only when the server eligibility allows it.
+  // Navigation to results happens immediately on success regardless.
+  const eligibility = useAdsEligibility();
+  const adsEnabled = featureEnabled('adsPhotoPause') && eligibility?.adsEnabled === true;
 
   useEffect(() => {
     if (request && status === 'idle') void execute();

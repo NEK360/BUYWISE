@@ -39,7 +39,7 @@ export function groupOffers(offers: Offer[]): OfferGroups {
       exact: offers.filter((o) => o.matchKind === 'exact' || (o.matchKind == null && o.comparable)),
       similar: offers.filter((o) => o.matchKind === 'similar'),
       alternatives: offers.filter((o) => o.matchKind === 'alternative'),
-      others: offers.filter((o) => o.matchKind == null && !o.comparable),
+      others: offers.filter((o) => (o.matchKind == null || o.matchKind === 'unknown') && !o.comparable),
       classified: true,
     };
   }

@@ -10,6 +10,21 @@ export type NormalizedOffer = {
   inStock: boolean | null;
   observedAt: string | null;
   comparable: boolean;
+  // Additive fields (Stage 3): surfaced only when the upstream offer actually
+  // reports them; null means "not reported", never an invented value.
+  imageUrl: string | null;
+  rating: number | null;
+  ratingCount: number | null;
+  brand: string | null;
+  productId: string | null;
+  variantId: string | null;
+  article: string | null;
+  currency: string | null;
+  priceKind: string | null;
+  // Set later by search/match.ts classification. Absent = not classified.
+  matchKind?: 'exact' | 'similar' | 'alternative' | 'unknown';
+  matchReason?: string | null;
+  matchConfidence?: 'high' | 'medium' | 'low' | 'unknown';
 };
 
 const asObject = (value: unknown): JsonObject | null =>
@@ -29,6 +44,26 @@ const price = (...values: unknown[]): number | null => {
   return null;
 };
 
+const httpsOnly = (value: string | null): string | null => {
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+};
+
+const ratingValue = (value: unknown): number | null => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 5) return null;
+  return value;
+};
+
+const countValue = (value: unknown): number | null => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return Math.floor(value);
+};
+
 export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | null {
   const item = asObject(value);
   if (!item) return null;
@@ -42,6 +77,8 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
     : typeof item.available === 'boolean' ? item.available
       : typeof item.stock === 'boolean' ? item.stock : null;
   const observedAt = str(item.observed_at, item.checked_at, item.fetched_at);
+  const productId = str(item.product_id, item.productId);
+  const variantId = str(item.variant_id, item.variantId);
   return {
     id: [source.toLowerCase(), url ?? title.toLowerCase(), priceRub ?? 'unknown', index].join(':'),
     source,
@@ -52,6 +89,15 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
     inStock,
     observedAt,
     comparable: item.is_comparable === true || item.comparable === true,
+    imageUrl: httpsOnly(str(item.image_url, item.imageUrl)),
+    rating: ratingValue(item.rating),
+    ratingCount: countValue(item.rating_count ?? item.ratingCount),
+    brand: str(item.brand),
+    productId,
+    variantId,
+    article: str(item.article, item.sku) ?? productId,
+    currency: str(item.currency),
+    priceKind: str(item.price_kind, item.priceKind),
   };
 }
 

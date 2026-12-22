@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
 import * as Clipboard from 'expo-clipboard';
 import { useTheme } from '../../theme/ThemeProvider';
 import { ScreenHeader } from '../../components/ScreenHeader';
@@ -228,10 +229,16 @@ export function TextSearchScreen() {
   );
 }
 
+interface PickedPhoto {
+  uri: string;
+  base64?: string;
+  mimeType?: string;
+}
+
 export function PhotoSearchScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const [uri, setUri] = useState<string | null>(null);
+  const [photo, setPhoto] = useState<PickedPhoto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const reduceMotion = useReduceMotion();
 
@@ -252,8 +259,20 @@ export function PhotoSearchScreen() {
       const result = fromCamera
         ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8 })
         : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
-      if (!result.canceled && result.assets[0]?.uri) {
-        setUri(result.assets[0].uri);
+      const asset = result.canceled ? undefined : result.assets?.[0];
+      if (asset?.uri) {
+        // Downscale before upload: the server caps decoded size and the vision
+        // provider only needs ~1280px. Falls back to the raw picker asset.
+        try {
+          const manipulated = await ImageManipulator.manipulateAsync(
+            asset.uri,
+            [{ resize: { width: 1280 } }],
+            { compress: 0.85, format: ImageManipulator.SaveFormat.JPEG, base64: true },
+          );
+          setPhoto({ uri: manipulated.uri, base64: manipulated.base64, mimeType: 'image/jpeg' });
+        } catch {
+          setPhoto({ uri: asset.uri, base64: asset.base64 ?? undefined, mimeType: asset.mimeType ?? undefined });
+        }
       }
     } catch {
       setError('Не удалось открыть изображение. Попробуйте ещё раз.');
@@ -261,16 +280,22 @@ export function PhotoSearchScreen() {
   };
 
   const search = () => {
-    if (!uri) return;
+    if (!photo) return;
     useShopStore.getState().addHistory({ mode: 'photo', label: 'Поиск по фото' });
-    useSearchStore.getState().start({ mode: 'photo', photoUri: uri });
+    useSearchStore.getState().start({
+      mode: 'photo',
+      photoUri: photo.uri,
+      photoBase64: photo.base64,
+      photoMimeType: photo.mimeType ?? 'image/jpeg',
+      sources: sourcesForKeys(nowSettings()),
+    });
     router.push('/photo-processing');
   };
 
   return (
     <ScreenShell title="Поиск по фото" subtitle="Сфотографируйте товар или выберите снимок из галереи." mode="photo">
       <View style={{ paddingHorizontal: theme.spacing.screen, marginTop: theme.spacing.lg, gap: theme.spacing.xl }}>
-        {uri ? (
+        {photo ? (
           <View>
             <View
               style={{
@@ -280,13 +305,13 @@ export function PhotoSearchScreen() {
                 borderColor: theme.colors.border,
               }}
             >
-              <Image source={{ uri }} style={{ width: '100%', aspectRatio: 4 / 3, backgroundColor: theme.colors.surfaceSecondary }} contentFit="cover" transition={reduceMotion ? 0 : 160} />
+              <Image source={{ uri: photo.uri }} style={{ width: '100%', aspectRatio: 4 / 3, backgroundColor: theme.colors.surfaceSecondary }} contentFit="cover" transition={reduceMotion ? 0 : 160} />
             </View>
             <View style={{ flexDirection: 'row', gap: theme.spacing.md, marginTop: theme.spacing.md }}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Заменить фото"
-                onPress={() => setUri(null)}
+                onPress={() => setPhoto(null)}
                 style={({ pressed }) => ({
                   flex: 1,
                   minHeight: 52,
@@ -304,7 +329,7 @@ export function PhotoSearchScreen() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Удалить фото"
-                onPress={() => setUri(null)}
+                onPress={() => setPhoto(null)}
                 style={({ pressed }) => ({
                   width: 52,
                   height: 52,
@@ -366,15 +391,15 @@ export function PhotoSearchScreen() {
           </View>
         )}
         {error ? <Text style={[theme.typography.caption, { color: theme.colors.error }]}>{error}</Text> : null}
-        {uri ? <AddToCartButton variant="primary" label="Найти похожие" onPress={search} /> : null}
+        {photo ? <AddToCartButton variant="primary" label="Найти похожие" onPress={search} /> : null}
         <GlassContainer radius={theme.radii.lg} strong={false} style={{ padding: theme.spacing.lg }}>
           <View style={{ flexDirection: 'row', gap: theme.spacing.md }}>
             <Icon name="sparkles" size={22} color={theme.colors.accent} />
             <View style={{ flex: 1 }}>
               <Text style={theme.typography.headline}>Как проходит поиск по фото</Text>
               <Text style={[theme.typography.bodySm, { marginTop: 4 }]}>
-                Приложению нужно определить товар на снимке и сравнить его с витринами магазинов. Этот способ появится,
-                когда будет подключён серверный поиск по фото.
+                Сервер определит товар на снимке и сравнит его с витринами магазинов. Лучше всего работает снимок
+                одного товара крупным планом при хорошем освещении.
               </Text>
             </View>
           </View>

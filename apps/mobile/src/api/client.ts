@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import { ApiError } from './errors';
 import { mapSearchResponse } from './mappers';
-import type { TextSearchRequest } from './types';
+import type { AdsEligibility, CodeSearchRequest, JobSearchRequest, LinkSearchRequest, RawSearchJob, TextSearchRequest } from './types';
 import type { SearchResult } from '../types/offer';
 
 /**
@@ -118,6 +118,126 @@ export class BuywiseApiClient {
       opts,
     );
     return mapSearchResponse(body);
+  }
+
+  private commonOptions(request: { sources?: string[]; inStockOnly?: boolean }): Record<string, unknown> {
+    return {
+      ...(request.sources?.length ? { sources: request.sources } : {}),
+      ...(request.inStockOnly !== undefined ? { inStockOnly: request.inStockOnly } : {}),
+    };
+  }
+
+  /** POST /api/search/link — resolve a marketplace product URL to other stores' offers. */
+  async searchByLink(request: LinkSearchRequest, opts: RequestOptions = {}): Promise<SearchResult> {
+    const { body } = await this.requestJson(
+      '/api/search/link',
+      { method: 'POST', body: JSON.stringify({ url: request.url, ...this.commonOptions(request) }) },
+      { timeoutMs: 140_000, ...opts },
+    );
+    return mapSearchResponse(body);
+  }
+
+  /** POST /api/search/code — search by marketplace article/code. */
+  async searchByCode(request: CodeSearchRequest, opts: RequestOptions = {}): Promise<SearchResult> {
+    const { body } = await this.requestJson(
+      '/api/search/code',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          code: request.code,
+          ...(request.storeHint ? { storeHint: request.storeHint } : {}),
+          ...this.commonOptions(request),
+        }),
+      },
+      opts,
+    );
+    return mapSearchResponse(body);
+  }
+
+  /** POST /api/search/jobs — start an async search (used for photo identification). */
+  async createSearchJob(request: JobSearchRequest, opts: RequestOptions = {}): Promise<{ jobId: string }> {
+    const { body } = await this.requestJson(
+      '/api/search/jobs',
+      { method: 'POST', body: JSON.stringify(request) },
+      { timeoutMs: 30_000, ...opts },
+    );
+    const jobId = (body as RawSearchJob | null)?.id ?? (body as { jobId?: unknown } | null)?.jobId;
+    if (typeof jobId !== 'string' || !jobId) {
+      throw new ApiError('backend', 'Сервер поиска вернул некорректный ответ. Попробуйте ещё раз позже.', { code: 'invalid_job_response' });
+    }
+    return { jobId };
+  }
+
+  /** GET /api/search/jobs/:id — poll job state. */
+  async getSearchJob(jobId: string, opts: RequestOptions = {}): Promise<RawSearchJob> {
+    const { body } = await this.requestJson(`/api/search/jobs/${encodeURIComponent(jobId)}`, { method: 'GET' }, { timeoutMs: 15_000, ...opts });
+    return (body ?? {}) as RawSearchJob;
+  }
+
+  /** DELETE /api/search/jobs/:id — best-effort cancellation; never throws to callers that ignore it. */
+  async cancelSearchJob(jobId: string, opts: RequestOptions = {}): Promise<void> {
+    try {
+      await this.requestJson(`/api/search/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' }, { timeoutMs: 5_000, ...opts });
+    } catch {
+      // Cancellation is best-effort: the job expires server-side within minutes.
+    }
+  }
+
+  /**
+   * Poll an async search job until it succeeds/fails or the deadline passes.
+   * On abort the job is cancelled server-side (best effort) so no upstream
+   * work continues for a search the user already left.
+   */
+  async pollSearchJob(
+    jobId: string,
+    opts: RequestOptions & { intervalMs?: number } = {},
+  ): Promise<SearchResult> {
+    const intervalMs = opts.intervalMs ?? 2_500;
+    const deadline = Date.now() + (opts.timeoutMs ?? 180_000);
+    for (;;) {
+      if (opts.signal?.aborted) {
+        void this.cancelSearchJob(jobId);
+        throw new ApiError('aborted', 'Поиск отменён.', { code: 'aborted' });
+      }
+      let job: RawSearchJob;
+      try {
+        job = await this.getSearchJob(jobId, { signal: opts.signal });
+      } catch (error) {
+        if (opts.signal?.aborted) {
+          void this.cancelSearchJob(jobId);
+          throw new ApiError('aborted', 'Поиск отменён.', { code: 'aborted' });
+        }
+        throw error;
+      }
+      if (job.status === 'succeeded') return mapSearchResponse(job.result ?? {});
+      if (job.status === 'failed' || job.status === 'cancelled') {
+        const code = typeof job.error?.code === 'string' ? job.error.code : 'search_failed';
+        const message = typeof job.error?.message === 'string' && job.error.message
+          ? job.error.message
+          : 'Не удалось выполнить поиск. Попробуйте ещё раз позже.';
+        throw new ApiError(code === 'aborted' || job.status === 'cancelled' ? 'aborted' : 'backend', message, { code });
+      }
+      if (Date.now() >= deadline) {
+        void this.cancelSearchJob(jobId);
+        throw new ApiError('timeout', 'Сервер не ответил вовремя. Попробуйте ещё раз.', { code: 'timeout' });
+      }
+      await new Promise<void>((resolveSleep) => {
+        const timer = setTimeout(resolveSleep, intervalMs);
+        opts.signal?.addEventListener('abort', () => { clearTimeout(timer); resolveSleep(); }, { once: true });
+      });
+    }
+  }
+
+  /** GET /api/ads/eligibility — never throws; null means "unknown, show nothing". */
+  async adsEligibility(opts: RequestOptions = {}): Promise<AdsEligibility | null> {
+    try {
+      const { body } = await this.requestJson('/api/ads/eligibility', { method: 'GET' }, { timeoutMs: 4_000, ...opts });
+      const rec = (body ?? {}) as Record<string, unknown>;
+      if (typeof rec.adsEnabled !== 'boolean') return null;
+      return body as AdsEligibility;
+    } catch {
+      return null;
+    }
   }
 
   /** GET /healthz — reachability probe for diagnostics. */

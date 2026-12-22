@@ -84,18 +84,53 @@ describe('useSearchStore', () => {
     expect(useSearchStore.getState().error).toBeNull();
   });
 
-  it('routes photo searches to the service and records not_connected', async () => {
+  it('routes photo searches to the service with base64 payload and records typed errors', async () => {
     mockSearchByPhoto.mockRejectedValueOnce(
-      new ApiError('not_connected', 'Поиск по фотографии пока не подключён на сервере.', {
-        code: 'backend_not_connected',
+      new ApiError('backend', 'Поиск по фото не настроен на сервере.', {
+        code: 'vision_not_configured',
+        status: 503,
       }),
     );
     const store = useSearchStore.getState();
-    store.start({ mode: 'photo', photoUri: 'file:///tmp/photo.jpg' });
+    store.start({
+      mode: 'photo',
+      photoUri: 'file:///tmp/photo.jpg',
+      photoBase64: 'ZmFrZQ==',
+      photoMimeType: 'image/jpeg',
+      sources: ['wb'],
+    });
     await store.execute();
-    expect(mockSearchByPhoto).toHaveBeenCalledWith('file:///tmp/photo.jpg', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(mockSearchByPhoto).toHaveBeenCalledWith(
+      {
+        uri: 'file:///tmp/photo.jpg',
+        base64: 'ZmFrZQ==',
+        mimeType: 'image/jpeg',
+        sources: ['wb'],
+        inStockOnly: undefined,
+      },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     expect(useSearchStore.getState().status).toBe('error');
-    expect(useSearchStore.getState().error?.kind).toBe('not_connected');
+    expect(useSearchStore.getState().error?.code).toBe('vision_not_configured');
+  });
+
+  it('routes link and sku searches with their options', async () => {
+    mockSearchByLink.mockResolvedValueOnce(result);
+    mockSearchByCode.mockResolvedValueOnce(result);
+    const store = useSearchStore.getState();
+    store.start({ mode: 'link', url: 'https://www.ozon.ru/product/1/', sources: ['ozon'] });
+    await store.execute();
+    expect(mockSearchByLink).toHaveBeenCalledWith(
+      { url: 'https://www.ozon.ru/product/1/', sources: ['ozon'], inStockOnly: undefined },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    store.start({ mode: 'sku', code: '12345', storeHint: 'wb' });
+    await store.execute();
+    expect(mockSearchByCode).toHaveBeenCalledWith(
+      { code: '12345', storeHint: 'wb', sources: undefined, inStockOnly: undefined },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(useSearchStore.getState().status).toBe('success');
   });
 
   it('keeps filter updates isolated', () => {

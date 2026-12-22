@@ -72,3 +72,46 @@ describe('mapSearchResponse', () => {
     expect(r.complete).toBe(false);
   });
 });
+
+describe('Stage 3 unified response fields', () => {
+  it('maps mode, recognizedProduct and sourceCard when present', () => {
+    const mapped = mapSearchResponse({
+      mode: 'photo',
+      recognizedProduct: { title: 'Наушники Sony', brand: 'Sony', confidence: 'high' },
+      sourceCard: { source: 'ozon', title: 'Товар по ссылке', priceRub: 1000, url: 'https://www.ozon.ru/p/1/', inStock: true },
+      query: 'Наушники Sony',
+      offers: [
+        { source: 'wb', title: 'A', priceRub: 100, matchKind: 'unknown', matchConfidence: 'low', rating: 4.5, ratingCount: 10, imageUrl: 'https://img.example/a.jpg', article: '777' },
+      ],
+      cheapestComparable: null,
+      sourceOutcomes: [],
+      complete: true,
+      warnings: [],
+      checkedAt: '2026-12-22T10:00:00.000Z',
+    });
+    expect(mapped.mode).toBe('photo');
+    expect(mapped.recognizedProduct?.title).toBe('Наушники Sony');
+    expect(mapped.recognizedProduct?.confidence).toBe('high');
+    expect(mapped.sourceCard?.source).toBe('ozon');
+    expect(mapped.sourceCard?.priceRub).toBe(1000);
+    expect(mapped.offers[0]?.matchKind).toBe('unknown');
+    expect(mapped.offers[0]?.rating).toBe(4.5);
+    expect(mapped.offers[0]?.imageUrl).toBe('https://img.example/a.jpg');
+  });
+
+  it('keeps legacy payloads valid: mode/recognized/sourceCard are null', () => {
+    const mapped = mapSearchResponse({
+      query: 'наушники',
+      offers: [],
+      cheapestComparable: null,
+      sourceOutcomes: [],
+      complete: false,
+      warnings: [],
+      checkedAt: null,
+    });
+    expect(mapped.mode).toBeNull();
+    expect(mapped.recognizedProduct).toBeNull();
+    expect(mapped.sourceCard).toBeNull();
+  });
+});
+

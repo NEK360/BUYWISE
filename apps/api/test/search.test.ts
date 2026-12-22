@@ -1,0 +1,271 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeProductCode, codeDigits } from '../src/search/normalize.ts';
+import { resolveMarketplaceUrl, unsupportedUrlError } from '../src/search/link.ts';
+import { classifyOffers } from '../src/search/match.ts';
+import { collectOffers } from '../src/offers.ts';
+import {
+  createVisionProviderFromEnv,
+  parseVisionResponse,
+  validateVisionImage,
+  VisionUnavailableError,
+  VisionValidationError,
+} from '../src/search/vision.ts';
+import { SearchPipeline, type MarketplaceCaller } from '../src/search/pipeline.ts';
+import { JobStore, runSearchJob } from '../src/search/jobs.ts';
+import { evaluateAdsEligibility } from '../src/search/ads.ts';
+import { SearchPipelineError } from '../src/search/types.ts';
+
+const jpegBase64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]).toString('base64');
+const pngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]).toString('base64');
+
+function fakeCaller(handler: (name: string, args: Record<string, unknown>) => unknown, configured = true): MarketplaceCaller & { calls: Array<{ name: string; args: Record<string, unknown> }> } {
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  return {
+    configured,
+    calls,
+    async callTool(name: string, args: Record<string, unknown>) {
+      calls.push({ name, args });
+      return handler(name, args);
+    },
+  };
+}
+
+const comparePayload = {
+  query: 'iphone 15 128',
+  complete: false,
+  offers: [
+    { source: 'ozon', product_id: '123456789', title: 'iPhone 15 128GB черный', price_rub: 54_990, url: 'https://www.ozon.ru/product/iphone-15-123456789/', in_stock: true, currency: 'rub', image_url: 'https://cdn.example/a.jpg', rating: 4.8, rating_count: 120 },
+    { source: 'wb', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx', currency: 'rub' },
+    { source: 'dns', title: 'Чехол для iPhone 15', price_rub: 990, url: 'https://www.dns-shop.ru/product/1/' },
+  ],
+  cheapest: { source: 'dns', title: 'Чехол для iPhone 15', price_rub: 990 },
+  cheapest_comparable: { source: 'wb', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' },
+  source_outcomes: [{ source: 'ozon', status: 'ok', offers_returned: 1, elapsed_ms: 812 }],
+  warnings: [],
+};
+
+test('normalizes product codes without inventing identifiers', () => {
+  assert.equal(normalizeProductCode(' 123456789 '), '123456789');
+  assert.equal(normalizeProductCode('ABC-123'), 'ABC-123');
+  assert.equal(normalizeProductCode('12'), null);
+  assert.equal(normalizeProductCode('код с пробелами внутри'), null); // non-ASCII letters are not a code
+  assert.equal(normalizeProductCode(''), null);
+  assert.equal(normalizeProductCode(123 as unknown), null);
+  assert.equal(codeDigits('1 234 567'), '1234567');
+});
+
+test('resolves only allowlisted marketplace hosts, without any network access', () => {
+  assert.equal(resolveMarketplaceUrl('https://www.wildberries.ru/catalog/777/detail.aspx')?.source, 'wb');
+  assert.equal(resolveMarketplaceUrl('https://www.ozon.ru/product/x-1/')?.source, 'ozon');
+  assert.equal(resolveMarketplaceUrl('https://market.yandex.ru/card/1')?.source, 'yandex_market');
+  assert.equal(resolveMarketplaceUrl('http://www.ozon.ru/product/1/'), null);
+  assert.equal(resolveMarketplaceUrl('https://wb.ru.evil.example/catalog/1'), null);
+  assert.equal(resolveMarketplaceUrl('https://user:pass@www.ozon.ru/product/1/'), null);
+  assert.equal(resolveMarketplaceUrl('https://example.com/product/1'), null);
+  assert.equal(resolveMarketplaceUrl('not a url'), null);
+  const err = unsupportedUrlError();
+  assert.equal(err.status, 422);
+  assert.equal(err.code, 'unsupported_marketplace_url');
+});
+
+test('classifies matches only from evidence: comparable flag or code equality', () => {
+  const offers = collectOffers(comparePayload);
+  const classified = classifyOffers(offers, { code: '123456789' });
+  const bySource = Object.fromEntries(classified.map((o) => [o.source, o]));
+  assert.equal(bySource.ozon?.matchKind, 'exact');
+  assert.equal(bySource.ozon?.matchConfidence, 'high');
+  assert.equal(bySource.wb?.matchKind, 'unknown');
+  assert.equal(bySource.dns?.matchKind, 'unknown');
+  const noCode = classifyOffers([{ ...offers[0]!, comparable: true }], {});
+  assert.equal(noCode[0]?.matchKind, 'exact');
+  assert.match(noCode[0]?.matchReason ?? '', /Сервис сравнения/);
+});
+
+test('surfaces upstream image/rating/product fields, null when not reported', () => {
+  const offers = collectOffers(comparePayload);
+  const ozon = offers.find((o) => o.source === 'ozon');
+  assert.equal(ozon?.imageUrl, 'https://cdn.example/a.jpg');
+  assert.equal(ozon?.rating, 4.8);
+  assert.equal(ozon?.ratingCount, 120);
+  assert.equal(ozon?.article, '123456789');
+  const wb = offers.find((o) => o.source === 'wb');
+  assert.equal(wb?.imageUrl, null);
+  assert.equal(wb?.rating, null);
+});
+
+test('validates vision images by magic bytes and size cap', () => {
+  const ok = validateVisionImage(jpegBase64, 'image/jpeg');
+  assert.equal(ok.mimeType, 'image/jpeg');
+  assert.throws(() => validateVisionImage(pngBase64, 'image/jpeg'), VisionValidationError);
+  assert.throws(() => validateVisionImage('', 'image/jpeg'), VisionValidationError);
+  assert.throws(() => validateVisionImage(jpegBase64, 'image/gif'), VisionValidationError);
+  const huge = Buffer.alloc(1_600_000, 0xff).toString('base64');
+  assert.throws(() => validateVisionImage(huge, 'image/jpeg'), (e: unknown) => e instanceof VisionValidationError && e.code === 'image_too_large');
+});
+
+test('vision provider is absent without a key and parses strict JSON when present', async () => {
+  assert.equal(createVisionProviderFromEnv({} as NodeJS.ProcessEnv), null);
+  const recognized = parseVisionResponse({
+    choices: [{ message: { content: JSON.stringify({ title: 'Наушники Sony WH-1000XM5', brand: 'Sony', model: 'WH-1000XM5', category: 'наушники', visibleText: 'Sony', confidence: 'high' }) } }],
+  });
+  assert.equal(recognized.title, 'Наушники Sony WH-1000XM5');
+  assert.equal(recognized.confidence, 'high');
+  assert.throws(() => parseVisionResponse({ choices: [{ message: { content: 'not json' } }] }), VisionUnavailableError);
+
+  const provider = createVisionProviderFromEnv({ VISION_API_KEY: 'test-key' } as NodeJS.ProcessEnv, (async () => new Response(JSON.stringify({
+    choices: [{ message: { content: JSON.stringify({ title: 'Кроссовки', brand: null, model: null, category: 'обувь', visibleText: null, confidence: 'medium' }) } }],
+  }), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch);
+  assert.ok(provider);
+  const described = await provider.describe({ base64: jpegBase64, mimeType: 'image/jpeg' });
+  assert.equal(described.category, 'обувь');
+});
+
+test('text pipeline preserves legacy intent fields and adds mode', async () => {
+  const caller = fakeCaller(() => comparePayload);
+  const pipeline = new SearchPipeline(caller, null);
+  const result = await pipeline.executeText({ mode: 'text', query: 'iPhone 15 128 до 60 000 рублей' });
+  assert.equal(result.mode, 'text');
+  assert.equal(result.intent?.maxPriceRub, 60_000);
+  assert.equal(result.cheapestComparable?.source, 'wb');
+  assert.equal(result.cheapestComparable?.comparable, true);
+  assert.equal(result.complete, false);
+  assert.equal(result.sourceOutcomes.length, 1);
+  assert.equal(caller.calls[0]?.name, 'compare_prices');
+});
+
+test('code pipeline classifies by code and routes storeHint to sources', async () => {
+  const caller = fakeCaller(() => comparePayload);
+  const pipeline = new SearchPipeline(caller, null);
+  const result = await pipeline.executeCode({ mode: 'sku', code: '123456789', storeHint: 'ozon' });
+  assert.equal(result.mode, 'sku');
+  assert.deepEqual(caller.calls[0]?.args.sources, ['ozon']);
+  assert.equal(result.offers.find((o) => o.source === 'ozon')?.matchKind, 'exact');
+  assert.equal(result.offers.find((o) => o.source === 'dns')?.matchKind, 'unknown');
+});
+
+test('link pipeline maps source card, comparable set and savings', async () => {
+  const urlPayload = {
+    source_url: 'https://www.ozon.ru/product/iphone-15-123456789/',
+    resolved_source: 'ozon',
+    card_tool: 'ozon_card',
+    canonical_query: 'iPhone 15 128GB',
+    source_title: 'iPhone 15 128GB черный',
+    source_price_rub: 54_990,
+    source_currency: 'rub',
+    source_in_stock: true,
+    best_alternative: { source: 'wb', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' },
+    cheaper_comparable_offers: [{ source: 'wb', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' }],
+    savings_rub: 2000,
+    savings_pct: 3.64,
+    warnings: [],
+    comparison: {
+      complete: true,
+      offers: [
+        { source: 'wb', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' },
+        { source: 'dns', title: 'Референсный iPhone 15', price_rub: 56_990, url: 'https://www.dns-shop.ru/product/2/' },
+      ],
+      source_outcomes: [{ source: 'wb', status: 'ok' }],
+      warnings: [],
+    },
+  };
+  const caller = fakeCaller(() => urlPayload);
+  const pipeline = new SearchPipeline(caller, null);
+  const result = await pipeline.executeLink({ mode: 'link', url: 'https://www.ozon.ru/product/iphone-15-123456789/' });
+  assert.equal(result.mode, 'link');
+  assert.equal(caller.calls[0]?.name, 'compare_from_url');
+  assert.equal(result.sourceCard?.source, 'ozon');
+  assert.equal(result.sourceCard?.priceRub, 54_990);
+  assert.equal(result.savingsRub, 2000);
+  assert.equal(result.cheapestComparable?.source, 'wb');
+  assert.equal(result.offers.find((o) => o.source === 'wb')?.matchKind, 'exact');
+  assert.equal(result.offers.find((o) => o.source === 'dns')?.matchKind, 'unknown');
+  await assert.rejects(
+    pipeline.executeLink({ mode: 'link', url: 'https://example.com/item/1' }),
+    (e: unknown) => e instanceof SearchPipelineError && e.code === 'unsupported_marketplace_url',
+  );
+});
+
+test('photo pipeline fails fast without a vision provider and succeeds with one', async () => {
+  const caller = fakeCaller(() => comparePayload);
+  const noVision = new SearchPipeline(caller, null);
+  await assert.rejects(
+    noVision.executePhoto({ mode: 'photo', imageBase64: jpegBase64, imageMimeType: 'image/jpeg' }),
+    (e: unknown) => e instanceof SearchPipelineError && e.status === 503 && e.code === 'vision_not_configured',
+  );
+
+  const stages: string[] = [];
+  const vision = {
+    async describe() {
+      return { title: 'iPhone 15 128GB', brand: 'Apple', model: 'iPhone 15', category: 'смартфоны', visibleText: null, confidence: 'high' as const };
+    },
+  };
+  const pipeline = new SearchPipeline(caller, vision);
+  const result = await pipeline.executePhoto(
+    { mode: 'photo', imageBase64: jpegBase64, imageMimeType: 'image/jpeg' },
+    undefined,
+    (stage) => stages.push(stage),
+  );
+  assert.equal(result.mode, 'photo');
+  assert.equal(result.recognizedProduct?.title, 'iPhone 15 128GB');
+  assert.deepEqual(stages, ['identifying', 'comparing']);
+  assert.match(String(caller.calls.at(-1)?.args.query), /Apple/);
+});
+
+test('pipeline reports mcp_not_configured when the caller is not configured', async () => {
+  const caller = fakeCaller(() => comparePayload, false);
+  const pipeline = new SearchPipeline(caller, null);
+  await assert.rejects(
+    pipeline.executeText({ mode: 'text', query: 'наушники' }),
+    (e: unknown) => e instanceof SearchPipelineError && e.status === 503 && e.code === 'mcp_not_configured',
+  );
+  assert.throws(() => pipeline.assertRunnable('text'), SearchPipelineError);
+});
+
+test('job store runs, completes, fails and cancels with honest views', async () => {
+  const store = new JobStore({ ttlMs: 60_000, maxJobs: 10 });
+  const job = store.create('photo');
+  assert.equal(job.status, 'queued');
+  runSearchJob(store, job.id, async (_signal, setStage) => {
+    setStage('comparing');
+    return { mode: 'photo', query: 'x', offers: [], cheapestComparable: null, sourceOutcomes: [], complete: true, totalOffers: 0, warnings: [], checkedAt: new Date().toISOString() };
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  const done = store.get(job.id);
+  assert.equal(done?.status, 'succeeded');
+  assert.equal(done?.stage, 'done');
+  assert.equal(done?.result?.mode, 'photo');
+
+  const failing = store.create('text');
+  runSearchJob(store, failing.id, async () => { throw new SearchPipelineError(503, 'mcp_not_configured', 'не настроен'); });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(store.get(failing.id)?.status, 'failed');
+  assert.equal(store.get(failing.id)?.error?.code, 'mcp_not_configured');
+
+  const cancellable = store.create('link');
+  runSearchJob(store, cancellable.id, (signal) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+  }));
+  assert.equal(store.cancel(cancellable.id), true);
+  assert.equal(store.get(cancellable.id)?.status, 'cancelled');
+  assert.equal(store.get('missing-id'), null);
+});
+
+test('ads eligibility is off by default and honors premium and env gates', () => {
+  const off = evaluateAdsEligibility({}, {} as NodeJS.ProcessEnv);
+  assert.equal(off.adsEnabled, false);
+  assert.equal(off.reason, 'ads_not_enabled');
+  assert.equal(off.paymentsEnabled, false);
+  assert.equal(off.pausePolicy.blocksCompletedSearch, false);
+
+  const noNetwork = evaluateAdsEligibility({}, { ADS_ENABLED: 'true' } as NodeJS.ProcessEnv);
+  assert.equal(noNetwork.reason, 'ad_network_not_configured');
+
+  const eligible = evaluateAdsEligibility({}, { ADS_ENABLED: 'true', AD_NETWORK_CONFIGURED: 'true' } as NodeJS.ProcessEnv);
+  assert.equal(eligible.adsEnabled, true);
+
+  const premium = evaluateAdsEligibility({ 'x-buywise-premium': 'true' }, { ADS_ENABLED: 'true', AD_NETWORK_CONFIGURED: 'true' } as NodeJS.ProcessEnv);
+  assert.equal(premium.adsEnabled, false);
+  assert.equal(premium.reason, 'premium_active');
+  assert.equal(premium.premium, true);
+});

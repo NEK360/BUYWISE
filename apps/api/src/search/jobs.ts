@@ -1,0 +1,182 @@
+import { randomUUID } from 'node:crypto';
+import type { SearchMode, SearchResponse } from './types.js';
+
+/**
+ * In-memory async search jobs.
+ *
+ * Why jobs exist: a compare across marketplaces can take up to ~2 minutes
+ * upstream, and photo search adds a vision round-trip on top. Mobile polls
+ * instead of holding one long HTTP request open (flaky on mobile networks).
+ * Jobs deliberately live in process memory for now: they are short-lived
+ * (10 min TTL), single-instance, and lost on restart — acceptable because a
+ * lost job simply errors and the user retries. Moving the store to Redis is
+ * a deployment change, not a contract change; the DTOs already match what a
+ * shared store would persist.
+ *
+ * Partial results: upstream compare is atomic per call, so a job exposes
+ * stage progress (`identifying` -> `comparing`) while running and the full
+ * response (including per-source outcomes and `complete: false` when some
+ * sources failed) when finished. We never fabricate per-source partial
+ * offers that upstream did not return.
+ */
+export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+export type JobStage = 'queued' | 'identifying' | 'comparing' | 'done';
+
+export interface SearchJobErrorBody {
+  code: string;
+  message: string;
+}
+
+export interface SearchJobView {
+  id: string;
+  mode: SearchMode;
+  status: JobStatus;
+  stage: JobStage;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+  result: SearchResponse | null;
+  error: SearchJobErrorBody | null;
+}
+
+interface JobRecord {
+  view: SearchJobView;
+  controller: AbortController | null;
+  expiresAt: number;
+}
+
+export interface JobStoreOptions {
+  ttlMs?: number;
+  maxJobs?: number;
+}
+
+const DEFAULT_TTL_MS = 600_000;
+const DEFAULT_MAX_JOBS = 200;
+
+export class JobStore {
+  private readonly jobs = new Map<string, JobRecord>();
+  private readonly ttlMs: number;
+  private readonly maxJobs: number;
+
+  constructor(options: JobStoreOptions = {}) {
+    this.ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
+    this.maxJobs = options.maxJobs ?? DEFAULT_MAX_JOBS;
+  }
+
+  private prune(now = Date.now()): void {
+    for (const [id, record] of this.jobs) {
+      if (record.expiresAt <= now) this.jobs.delete(id);
+    }
+    while (this.jobs.size >= this.maxJobs) {
+      const oldest = this.jobs.keys().next().value as string | undefined;
+      if (!oldest) break;
+      this.jobs.delete(oldest);
+    }
+  }
+
+  create(mode: SearchMode): SearchJobView {
+    this.prune();
+    const now = new Date().toISOString();
+    const view: SearchJobView = {
+      id: randomUUID(),
+      mode,
+      status: 'queued',
+      stage: 'queued',
+      createdAt: now,
+      updatedAt: now,
+      finishedAt: null,
+      result: null,
+      error: null,
+    };
+    this.jobs.set(view.id, { view, controller: null, expiresAt: Date.now() + this.ttlMs });
+    return { ...view };
+  }
+
+  get(id: string): SearchJobView | null {
+    this.prune();
+    const record = this.jobs.get(id);
+    return record ? { ...record.view } : null;
+  }
+
+  /** Mark queued -> running and return the abort signal for the executor. */
+  begin(id: string): AbortSignal | null {
+    const record = this.jobs.get(id);
+    if (!record || record.view.status !== 'queued') return null;
+    const controller = new AbortController();
+    record.controller = controller;
+    record.view.status = 'running';
+    record.view.stage = record.view.mode === 'photo' ? 'identifying' : 'comparing';
+    record.view.updatedAt = new Date().toISOString();
+    return controller.signal;
+  }
+
+  setStage(id: string, stage: JobStage): void {
+    const record = this.jobs.get(id);
+    if (!record || record.view.status !== 'running') return;
+    record.view.stage = stage;
+    record.view.updatedAt = new Date().toISOString();
+  }
+
+  succeed(id: string, result: SearchResponse): void {
+    const record = this.jobs.get(id);
+    if (!record || record.view.status === 'cancelled') return;
+    const now = new Date().toISOString();
+    record.view.status = 'succeeded';
+    record.view.stage = 'done';
+    record.view.result = result;
+    record.view.updatedAt = now;
+    record.view.finishedAt = now;
+    record.controller = null;
+  }
+
+  fail(id: string, error: SearchJobErrorBody): void {
+    const record = this.jobs.get(id);
+    if (!record || record.view.status === 'cancelled') return;
+    const now = new Date().toISOString();
+    record.view.status = 'failed';
+    record.view.stage = 'done';
+    record.view.error = error;
+    record.view.updatedAt = now;
+    record.view.finishedAt = now;
+    record.controller = null;
+  }
+
+  cancel(id: string): boolean {
+    const record = this.jobs.get(id);
+    if (!record) return false;
+    if (record.view.status === 'succeeded' || record.view.status === 'failed' || record.view.status === 'cancelled') {
+      return true;
+    }
+    record.controller?.abort();
+    const now = new Date().toISOString();
+    record.view.status = 'cancelled';
+    record.view.stage = 'done';
+    record.view.updatedAt = now;
+    record.view.finishedAt = now;
+    record.controller = null;
+    return true;
+  }
+}
+
+export type JobExecutor = (signal: AbortSignal, setStage: (stage: JobStage) => void) => Promise<SearchResponse>;
+
+/** Fire-and-forget execution with store bookkeeping. Never throws. */
+export function runSearchJob(store: JobStore, id: string, executor: JobExecutor): void {
+  const signal = store.begin(id);
+  if (!signal) return;
+  executor(signal, (stage) => store.setStage(id, stage)).then(
+    (result) => {
+      if (!signal.aborted) store.succeed(id, result);
+    },
+    (error: unknown) => {
+      if (signal.aborted) return;
+      const candidate = error as { code?: unknown; message?: unknown } | null;
+      store.fail(id, {
+        code: typeof candidate?.code === 'string' ? candidate.code : 'search_failed',
+        message: typeof candidate?.message === 'string' && candidate.message
+          ? candidate.message
+          : 'Не удалось выполнить поиск. Попробуйте ещё раз позже.',
+      });
+    },
+  );
+}

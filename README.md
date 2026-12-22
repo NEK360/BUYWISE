@@ -6,7 +6,7 @@
 
 - `apps/web` — адаптивное React/Vite-приложение, статический SPA/PWA build для отдельного сайта; `VITE_API_BASE_URL` задаёт публичный HTTPS API-origin или same-host путь `/api` на этапе сборки (без секрета); пустое значение оставляет same-origin маршруты.
 - `apps/api` — Fastify API, ограничение частоты запросов, CSP/security headers, валидация ввода, соединение с MCP, PostgreSQL и Redis.
-- `apps/mobile` — нативное React Native/Expo-приложение (iOS/Android, без WebView): дизайн-система Palette A в светлой и тёмной темах, Liquid Glass с fallback, текстовый поиск через существующий BUYWISE API, локальные избранное/корзина/история; поиск по фото/ссылке/артикулу пока честно помечен «не подключено». Архитектура и ограничения: [`docs/architecture/MOBILE_ARCHITECTURE.md`](docs/architecture/MOBILE_ARCHITECTURE.md).
+- `apps/mobile` — нативное React Native/Expo-приложение (iOS/Android, без WebView): дизайн-система Palette A в светлой и тёмной темах, Liquid Glass с fallback, все четыре режима поиска через BUYWISE API (текст/фото/ссылка/артикул; доступность решает серверная конфигурация — без MCP/vision-ключа приложение честно показывает ошибку, а не фиктивные результаты), локальные избранное/корзина/история. Архитектура и ограничения: [`docs/architecture/MOBILE_ARCHITECTURE.md`](docs/architecture/MOBILE_ARCHITECTURE.md).
 - `vendor/ru-marketplace-mcp` — закреплённый git submodule исходного MIT-проекта [ru-marketplace-mcp](https://github.com/Vladimir-Human/ru-marketplace-mcp); лицензия и все интеграции/источники остаются в upstream, файлы не копируются и не модифицируются.
 - `docker-compose.yml` — API + MCP + PostgreSQL + Redis; MCP/DB/Redis не публикуют порты на хост, API доступен только через loopback для TLS reverse proxy.
 

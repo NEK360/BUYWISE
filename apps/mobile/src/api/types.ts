@@ -34,6 +34,8 @@ export interface RawOffer {
   sku?: unknown;
   matchKind?: unknown;
   match_kind?: unknown;
+  matchConfidence?: unknown;
+  match_confidence?: unknown;
   matchReason?: unknown;
   match_reason?: unknown;
   deliveryText?: unknown;
@@ -55,7 +57,29 @@ export interface RawSourceOutcome {
   [key: string]: unknown;
 }
 
+export interface RawRecognizedProduct {
+  title?: unknown;
+  brand?: unknown;
+  model?: unknown;
+  category?: unknown;
+  visibleText?: unknown;
+  confidence?: unknown;
+}
+
+export interface RawSourceCard {
+  source?: unknown;
+  title?: unknown;
+  priceRub?: unknown;
+  url?: unknown;
+  inStock?: unknown;
+}
+
 export interface RawSearchResponse {
+  mode?: unknown;
+  recognizedProduct?: unknown;
+  sourceCard?: unknown;
+  savingsRub?: unknown;
+  savingsPct?: unknown;
   query?: unknown;
   offers?: unknown;
   cheapestComparable?: unknown;
@@ -71,4 +95,50 @@ export interface TextSearchRequest {
   query: string;
   sources?: string[];
   inStockOnly?: boolean;
+}
+
+export interface LinkSearchRequest {
+  url: string;
+  sources?: string[];
+  inStockOnly?: boolean;
+}
+
+export interface CodeSearchRequest {
+  code: string;
+  storeHint?: string | null;
+  sources?: string[];
+  inStockOnly?: boolean;
+}
+
+export interface PhotoJobRequest {
+  mode: 'photo';
+  imageBase64: string;
+  imageMimeType: string;
+  sources?: string[];
+  inStockOnly?: boolean;
+}
+
+export type JobSearchRequest =
+  | { mode: 'text'; query: string; sources?: string[]; inStockOnly?: boolean }
+  | LinkSearchRequest & { mode: 'link' }
+  | CodeSearchRequest & { mode: 'sku' }
+  | PhotoJobRequest;
+
+export interface RawSearchJob {
+  id?: unknown;
+  mode?: unknown;
+  status?: unknown;
+  stage?: unknown;
+  createdAt?: unknown;
+  result?: unknown;
+  error?: { code?: unknown; message?: unknown } | null;
+}
+
+export interface AdsEligibility {
+  surface: string;
+  adsEnabled: boolean;
+  premium: boolean;
+  paymentsEnabled: boolean;
+  reason: string;
+  pausePolicy: { maxPauseMs: number; blocksCompletedSearch: boolean; onlyWhileSearching: boolean };
 }
