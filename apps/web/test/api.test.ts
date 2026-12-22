@@ -41,9 +41,19 @@ test('rejects insecure, credential-bearing, or unsupported API URLs', () => {
 
 test('mobile breakpoints and static-app rules exist without caching API responses', async () => {
   const css = await readFile(new URL('../src/style.css', import.meta.url), 'utf8');
+  const mobileTokens = await readFile(new URL('../../mobile/src/theme/tokens.ts', import.meta.url), 'utf8');
   const worker = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
-  assert.match(css, /@media\s*\(max-width:\s*650px\)/);
-  assert.match(css, /@media\s*\(max-width:\s*900px\)/);
+  assert.match(css, /@media\s*\(max-width:\s*760px\)/);
+  assert.match(css, /@media\s*\(max-width:\s*1050px\)/);
+  assert.match(css, /prefers-reduced-motion:\s*reduce/);
+  assert.match(css, /@supports not \(\(backdrop-filter:blur\(1px\)\)/);
+  assert.match(css, /--background:#101114/);
+  assert.match(css, /--accent:#8F93F8/);
+  assert.match(css, /@font-face\{font-family:Onest/);
+  for (const color of ['#101114', '#1A1C21', '#22242A', '#8F93F8', '#F5F5F7', '#FFFFFF', '#ECECF1', '#4338CA', '#17181D', '#6B6C75']) {
+    assert.ok(css.includes(color) && mobileTokens.includes(color), `web and mobile Palette A must retain ${color}`);
+  }
   assert.match(worker, /url\.pathname\.startsWith\('\/api\/'\)/);
   assert.match(worker, /url\.pathname === '\/healthz'/);
+  assert.match(worker, /url\.pathname\.startsWith\('\/fonts\/'\)/);
 });

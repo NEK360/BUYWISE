@@ -1,0 +1,32 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildSearchApiRequest } from '../src/searchApi.ts';
+
+test('uses the existing text search route and query payload', () => {
+  assert.deepEqual(buildSearchApiRequest({ mode: 'text', value: '  headphones  ' }), {
+    endpoint: '/api/search', payload: { query: 'headphones' },
+  });
+});
+
+test('uses existing link, code, and photo routes without changing their request keys', () => {
+  assert.deepEqual(buildSearchApiRequest({ mode: 'link', value: ' https://shop.example/item/1 ' }), {
+    endpoint: '/api/search/link', payload: { url: 'https://shop.example/item/1' },
+  });
+  assert.deepEqual(buildSearchApiRequest({ mode: 'sku', value: ' SKU-123 ' }), {
+    endpoint: '/api/search/code', payload: { code: 'SKU-123' },
+  });
+  assert.deepEqual(buildSearchApiRequest({ mode: 'photo', value: '', imageBase64: 'YWJj', imageMimeType: 'image/jpeg' }), {
+    endpoint: '/api/search/photo', payload: { imageBase64: 'YWJj', imageMimeType: 'image/jpeg' },
+  });
+});
+
+test('sends selected source names only when supplied from real API outcomes', () => {
+  assert.deepEqual(buildSearchApiRequest({ mode: 'text', value: 'camera', sources: ['shop-a', 'shop-b'] }), {
+    endpoint: '/api/search', payload: { query: 'camera', sources: ['shop-a', 'shop-b'] },
+  });
+  assert.deepEqual(buildSearchApiRequest({ mode: 'text', value: 'camera', sources: [] }).payload, { query: 'camera' });
+});
+
+test('rejects photo search without a file payload', () => {
+  assert.throws(() => buildSearchApiRequest({ mode: 'photo', value: '' }), /Выберите фотографию/);
+});
