@@ -89,7 +89,22 @@ jobs:
 
       - name: Run focused Stage 10.4 provenance and MCP-wire regressions
         working-directory: upstream
-        run: uv run pytest -q packages/compare-connector/tests/test_currency_provenance.py
+        shell: bash
+        run: |
+          set +e
+          uv run pytest -vv --tb=short packages/compare-connector/tests/test_currency_provenance.py > "$RUNNER_TEMP/stage10-4-provenance.log" 2>&1
+          result=$?
+          cat "$RUNNER_TEMP/stage10-4-provenance.log"
+          if (( result != 0 )); then
+            {
+              echo '### Stage 10.4 focused pytest failure'
+              echo '```text'
+              tail -n 120 "$RUNNER_TEMP/stage10-4-provenance.log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo '::error title=Stage 10.4 focused pytest::See the job summary for captured pytest output.'
+          fi
+          exit "$result"
 
       - name: Run upstream offline runtime and operational tests on patched tree
         working-directory: upstream
