@@ -81,10 +81,10 @@ index e1eb50458e8839029887b09ffdde303b7b73a70f..1fef9b8a6ccb3df050cda806f8967605
      price_native: float | None = Field(
 diff --git a/packages/compare-connector/tests/test_currency_provenance.py b/packages/compare-connector/tests/test_currency_provenance.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..794540602346ce2ef0159750d23081ceda544657
+index 0000000000000000000000000000000000000000..d3e308f8b9c0f409fcc720f8b721b52b2ecd1403
 --- /dev/null
 +++ b/packages/compare-connector/tests/test_currency_provenance.py
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,174 @@
 +"""Offline regressions for currency argument provenance and MCP serialization."""
 +
 +from __future__ import annotations
@@ -147,6 +147,7 @@ index 0000000000000000000000000000000000000000..794540602346ce2ef0159750d23081ce
 +    "manufacturer": "",
 +    "seller": "",
 +    "seller_name": "",
++    "shop_name": "",
 +    "game": "",
 +    "price_rub": 100,
 +    "min_price_rub": 100,

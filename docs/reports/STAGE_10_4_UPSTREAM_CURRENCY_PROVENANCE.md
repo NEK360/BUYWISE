@@ -37,7 +37,7 @@ return "currency" in self.model_fields_set
 
 ## Patch и применимость
 
-Patch сформирован как diff дерева на точном Base SHA; включает upstream implementation и tests. Размер при создании — 12,737 байт. Проверен на отдельном чистом checkout с тем же Base SHA:
+Patch сформирован как diff дерева на точном Base SHA; включает upstream implementation и tests. Размер текущей версии — 12,759 байт. Проверен на отдельном чистом checkout с тем же Base SHA:
 
 ```text
 git -C /tmp/buywise-stage10-4-verify rev-parse HEAD
