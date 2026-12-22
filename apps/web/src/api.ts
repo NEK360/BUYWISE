@@ -37,8 +37,8 @@ export function apiUrl(path: string): string {
 }
 
 export function apiTimeoutMs(path: string): number {
-  if (path.startsWith('/api/basket/')) return 160_000;
-  if (path.startsWith('/api/search')) return 110_000;
+  if (path.startsWith('/api/basket/')) return 220_000;
+  if (path.startsWith('/api/search')) return 175_000;
   return 10_000;
 }
 

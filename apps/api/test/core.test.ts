@@ -51,3 +51,19 @@ test('does not expose a product with unknown price under a strict budget filter'
   const offers = collectOffers({ offers: [{ title: 'Xiaomi phone', source: 'store-a', price_rub: null }] });
   assert.equal(filterOffers(offers, 40_000, ['Xiaomi']).length, 0);
 });
+
+test('strips Cyrillic filler words JS word boundaries used to miss (Stage 6)', () => {
+  const found = parseIntent('найди наушники sony');
+  assert.equal(found.searchQuery, 'наушники sony');
+  const example = parseIntent('Подбери смартфон до 40 000 рублей, желательно Samsung или Xiaomi');
+  assert.equal(example.searchQuery, 'смартфон Samsung или Xiaomi');
+  const offers = parseIntent('покажи самые выгодные предложения на iphone');
+  assert.equal(offers.searchQuery, 'на iphone');
+});
+
+test('parses bare "к" thousands budgets and leaves no budget residue in the query (Stage 6)', () => {
+  assert.equal(parseIntent('наушники до 30 к').maxPriceRub, 30_000);
+  assert.equal(parseIntent('наушники до 30 к').searchQuery, 'наушники');
+  assert.equal(parseIntent('ноутбук до 85 тыс рублей').searchQuery, 'ноутбук');
+  assert.equal(parseIntent('смартфон до 12,5 тыс').maxPriceRub, 12_500);
+});

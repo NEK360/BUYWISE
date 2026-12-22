@@ -116,3 +116,30 @@ test('DELETE job cancel with JSON content-type and no body reaches the handler',
     await stop();
   }
 });
+
+test('validation errors carry stable codes next to the message (Stage 6)', async () => {
+  const { base, stop } = await startTestServer();
+  try {
+    const search = await fetch(`${base}/api/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'x' }),
+    });
+    assert.equal(search.status, 400);
+    const searchBody = (await search.json()) as { error?: string; code?: string };
+    assert.equal(searchBody.code, 'invalid_query');
+    assert.ok(searchBody.error);
+
+    const basket = await fetch(`${base}/api/basket/compare`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: ['только один товар'] }),
+    });
+    assert.equal(basket.status, 400);
+    const basketBody = (await basket.json()) as { error?: string; code?: string };
+    assert.equal(basketBody.code, 'invalid_items');
+    assert.ok(basketBody.error);
+  } finally {
+    await stop();
+  }
+});

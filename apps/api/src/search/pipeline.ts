@@ -18,11 +18,12 @@ import {
   type TextSearchRequest,
 } from './types.js';
 import type { JobStage } from './jobs.js';
+import { McpBusyError } from '../mcp.js';
 
 /** Minimal surface of the MCP marketplace client the pipeline depends on. */
 export interface MarketplaceCaller {
   readonly configured: boolean;
-  callTool(name: string, args: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
+  callTool(name: string, args: Record<string, unknown>, timeoutMs?: number, signal?: AbortSignal): Promise<unknown>;
 }
 
 const TEXT_TIMEOUT_MS = 100_000;
@@ -131,17 +132,21 @@ export class SearchPipeline {
     if (!this.caller.configured) throw notConfiguredError();
   }
 
-  private async callCompare(tool: string, args: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
+  private async callCompare(tool: string, args: Record<string, unknown>, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
     if (!this.caller.configured) throw notConfiguredError();
     try {
-      return await this.caller.callTool(tool, args, timeoutMs);
+      return await this.caller.callTool(tool, args, timeoutMs, signal);
     } catch (error) {
       if (error instanceof SearchPipelineError) throw error;
+      if (signal?.aborted) throw error;
+      if (error instanceof McpBusyError) {
+        throw new SearchPipelineError(503, 'search_busy', 'Сервис сравнения сейчас перегружен. Попробуйте ещё раз через минуту.');
+      }
       throw unavailableError();
     }
   }
 
-  async executeText(request: TextSearchRequest): Promise<SearchResponse> {
+  async executeText(request: TextSearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
     const intent = parseIntent(request.query);
     const payload = await this.callCompare('compare_prices', {
       query: capUpstreamQuery(intent.searchQuery),
@@ -149,7 +154,7 @@ export class SearchPipeline {
       ...(request.sources?.length ? { sources: request.sources } : {}),
       in_stock_only: request.inStockOnly === true,
       sort_by: 'price',
-    }, TEXT_TIMEOUT_MS);
+    }, TEXT_TIMEOUT_MS, signal);
     const filtered = filterOffers(collectOffers(payload), intent.maxPriceRub, intent.preferredBrands);
     const rawCheapestComparable = normalizeOffer(findField(payload, 'cheapest_comparable'));
     const candidate = rawCheapestComparable
@@ -177,7 +182,7 @@ export class SearchPipeline {
     };
   }
 
-  async executeLink(request: LinkSearchRequest): Promise<SearchResponse> {
+  async executeLink(request: LinkSearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
     const resolved = resolveMarketplaceUrl(request.url);
     if (!resolved) throw unsupportedUrlError();
     const payload = await this.callCompare('compare_from_url', {
@@ -185,7 +190,7 @@ export class SearchPipeline {
       per_source_limit: 10,
       ...(request.sources?.length ? { sources: request.sources } : {}),
       in_stock_only: request.inStockOnly === true,
-    }, LINK_TIMEOUT_MS);
+    }, LINK_TIMEOUT_MS, signal);
     const root = asObject(payload) ?? {};
     const comparison = asObject(root.comparison) ?? {};
     const rawOffers = Array.isArray(comparison.offers) ? comparison.offers : [];
@@ -237,7 +242,7 @@ export class SearchPipeline {
     };
   }
 
-  async executeCode(request: CodeSearchRequest): Promise<SearchResponse> {
+  async executeCode(request: CodeSearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
     const code = normalizeProductCode(request.code);
     if (!code) {
       throw new SearchPipelineError(400, 'invalid_code', 'Некорректный артикул.');
@@ -249,7 +254,7 @@ export class SearchPipeline {
       ...(effectiveSources?.length ? { sources: effectiveSources } : {}),
       in_stock_only: request.inStockOnly === true,
       sort_by: 'price',
-    }, TEXT_TIMEOUT_MS);
+    }, TEXT_TIMEOUT_MS, signal);
     const collected = collectOffers(payload);
     const rawCandidate = normalizeOffer(findField(payload, 'cheapest_comparable'));
     const promoted = promoteComparableOffer(collected, rawCandidate);
@@ -300,7 +305,7 @@ export class SearchPipeline {
       ...(request.sources?.length ? { sources: request.sources } : {}),
       in_stock_only: request.inStockOnly === true,
       sort_by: 'price',
-    }, TEXT_TIMEOUT_MS);
+    }, TEXT_TIMEOUT_MS, signal);
     const collected = collectOffers(payload);
     const rawCandidate = normalizeOffer(findField(payload, 'cheapest_comparable'));
     const promoted = promoteComparableOffer(collected, rawCandidate);
@@ -326,9 +331,9 @@ export class SearchPipeline {
 
   async execute(request: SearchRequest, signal?: AbortSignal, onStage?: (stage: JobStage) => void): Promise<SearchResponse> {
     switch (request.mode) {
-      case 'text': return this.executeText(request);
-      case 'link': return this.executeLink(request);
-      case 'sku': return this.executeCode(request);
+      case 'text': return this.executeText(request, signal);
+      case 'link': return this.executeLink(request, signal);
+      case 'sku': return this.executeCode(request, signal);
       case 'photo': return this.executePhoto(request, signal, onStage);
     }
   }

@@ -21,8 +21,8 @@ test('supports API reverse-proxied under the same host /api path without duplica
 
 test('bounds requests so a missing or stalled API cannot leave the UI waiting forever', () => {
   assert.equal(apiTimeoutMs('/api/status'), 10_000);
-  assert.equal(apiTimeoutMs('/api/search'), 110_000);
-  assert.equal(apiTimeoutMs('/api/basket/compare'), 160_000);
+  assert.equal(apiTimeoutMs('/api/search'), 175_000);
+  assert.equal(apiTimeoutMs('/api/basket/compare'), 220_000);
 });
 
 test('turns non-JSON API failures into a clear unavailable-service message', async () => {

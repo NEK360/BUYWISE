@@ -56,5 +56,8 @@ export function parseCommonOptions(body: Record<string, unknown>): CommonSearchO
 /** Upstream compare_prices caps `query` at 200 chars; truncate instead of failing. */
 export function capUpstreamQuery(query: string): string {
   const trimmed = query.trim();
-  return trimmed.length > 200 ? trimmed.slice(0, 200).trim() : trimmed;
+  if (trimmed.length <= 200) return trimmed;
+  // Slice by code points: a UTF-16 slice can split a surrogate pair and emit
+  // a lone surrogate into the upstream JSON query.
+  return [...trimmed].slice(0, 200).join('').trim();
 }

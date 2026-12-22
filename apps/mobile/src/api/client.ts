@@ -36,7 +36,7 @@ export class BuywiseApiClient {
     init: RequestInit,
     opts: RequestOptions = {},
   ): Promise<{ status: number; body: unknown; headers: Headers }> {
-    const timeoutMs = opts.timeoutMs ?? 130_000;
+    const timeoutMs = opts.timeoutMs ?? 180_000;
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -132,7 +132,7 @@ export class BuywiseApiClient {
     const { body } = await this.requestJson(
       '/api/search/link',
       { method: 'POST', body: JSON.stringify({ url: request.url, ...this.commonOptions(request) }) },
-      { timeoutMs: 140_000, ...opts },
+      { timeoutMs: 190_000, ...opts },
     );
     return mapSearchResponse(body);
   }
@@ -159,7 +159,7 @@ export class BuywiseApiClient {
     const { body } = await this.requestJson(
       '/api/search/jobs',
       { method: 'POST', body: JSON.stringify(request) },
-      { timeoutMs: 30_000, ...opts },
+      { timeoutMs: 90_000, ...opts },
     );
     const jobId = (body as RawSearchJob | null)?.id ?? (body as { jobId?: unknown } | null)?.jobId;
     if (typeof jobId !== 'string' || !jobId) {
@@ -193,7 +193,7 @@ export class BuywiseApiClient {
     opts: RequestOptions & { intervalMs?: number } = {},
   ): Promise<SearchResult> {
     const intervalMs = opts.intervalMs ?? 2_500;
-    const deadline = Date.now() + (opts.timeoutMs ?? 180_000);
+    const deadline = Date.now() + (opts.timeoutMs ?? 240_000);
     for (;;) {
       if (opts.signal?.aborted) {
         void this.cancelSearchJob(jobId);

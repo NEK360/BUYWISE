@@ -19,9 +19,13 @@ const BRAND_ALIASES: Record<string, string[]> = {
   LG: ['lg'],
 };
 
+const THOUSANDS_RE = /тыс|(?<![A-Za-zА-Яа-яЁё0-9])к(?![A-Za-zА-Яа-яЁё0-9])/i;
+
 function parseRubles(value: string): number | null {
-  const multiplier = /тыс|\bк\b/i.test(value) ? 1000 : 1;
-  const normalized = value.replace(/тыс(?:яч)?|\bк\b/gi, '').replace(/руб(?:лей|ля|ль)?\.?/gi, '')
+  const multiplier = THOUSANDS_RE.test(value) ? 1000 : 1;
+  const normalized = value.replace(/тыс(?:яч)?/gi, '')
+    .replace(/(?<![A-Za-zА-Яа-яЁё0-9])к(?![A-Za-zА-Яа-яЁё0-9])/gi, '')
+    .replace(/руб(?:лей|ля|ль)?\.?/gi, '')
     .replace(/[₽\s]/g, '').replace(/,/g, '.');
   const amount = Number(normalized);
   if (!Number.isFinite(amount) || amount <= 0) return null;
@@ -30,8 +34,8 @@ function parseRubles(value: string): number | null {
 
 export function parseIntent(input: string): SearchIntent {
   const query = input.trim().replace(/\s+/g, ' ');
-  const budgetMatch = query.match(/(?:до|не\s+дороже|максимум|бюджет(?:ом)?\s*(?:до|:)?|<=?)\s*([\d\s.,]+)\s*(тыс(?:яч)?|к\b|₽|руб(?:лей|ля|ль)?\.?)/i)
-    ?? query.match(/([\d\s.,]+)\s*(тыс(?:яч)?|к\b)\s*(?:руб(?:лей|ля|ль)?|₽)?/i);
+  const budgetMatch = query.match(/(?:до|не\s+дороже|максимум|бюджет(?:ом)?\s*(?:до|:)?|<=?)\s*([\d\s.,]+)\s*(тыс(?:яч)?|к(?![A-Za-zА-Яа-яЁё0-9])|₽|руб(?:лей|ля|ль)?\.?)(?:\s*(?:руб(?:лей|ля|ль)?\.?|₽))?/i)
+    ?? query.match(/([\d\s.,]+)\s*(тыс(?:яч)?|к(?![A-Za-zА-Яа-яЁё0-9]))\s*(?:руб(?:лей|ля|ль)?\.?|₽)?/i);
   const maxPriceRub = budgetMatch ? parseRubles(`${budgetMatch[1]} ${budgetMatch[2]}`) : null;
 
   const lower = query.toLocaleLowerCase('ru-RU');
@@ -40,7 +44,7 @@ export function parseIntent(input: string): SearchIntent {
     .map(([brand]) => brand);
   let searchQuery = query;
   if (budgetMatch?.[0]) searchQuery = searchQuery.replace(budgetMatch[0], ' ');
-  searchQuery = searchQuery.replace(/\b(?:желательно|предпочтительно|в идеале|сравни цены|подбери|найди|покажи|самые выгодные предложения)\b/gi, ' ')
+  searchQuery = searchQuery.replace(/(?:^|\s)(?:желательно|предпочтительно|в идеале|сравни цены|подбери|найди|покажи|самые выгодные предложения)(?=\s|$)/gi, ' ')
     .replace(/[\s,;]+/g, ' ').trim();
 
   return { query, searchQuery: searchQuery || query, maxPriceRub, preferredBrands };

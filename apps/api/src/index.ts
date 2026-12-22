@@ -7,7 +7,7 @@ import { Pool } from 'pg';
 import { createClient } from 'redis';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { MarketplaceClient } from './mcp.js';
+import { MarketplaceClient, McpBusyError } from './mcp.js';
 import { SearchPipeline } from './search/pipeline.js';
 import { JobStore, runSearchJob } from './search/jobs.js';
 import { evaluateAdsEligibility } from './search/ads.js';
@@ -153,7 +153,7 @@ app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }
 }, async (request, reply) => {
   const { query, sources, inStockOnly } = request.body ?? {};
   if (typeof query !== 'string' || query.trim().length < 2 || query.length > 300) {
-    return reply.code(400).send({ error: 'Введите запрос длиной от 2 до 300 символов.' });
+    return reply.code(400).send({ error: 'Введите запрос длиной от 2 до 300 символов.', code: 'invalid_query' });
   }
   try {
     parseCommonOptions(request.body as Record<string, unknown>);
@@ -325,10 +325,10 @@ app.post<{ Body: { items?: unknown; sources?: unknown; inStockOnly?: unknown } }
 }, async (request, reply) => {
   const { items, sources, inStockOnly } = request.body ?? {};
   if (!Array.isArray(items) || items.length < 2 || items.length > 15 || items.some((item) => typeof item !== 'string' || item.trim().length < 2 || item.length > 200)) {
-    return reply.code(400).send({ error: 'Для сравнения добавьте от 2 до 15 товаров. Название каждого — от 2 до 200 символов.' });
+    return reply.code(400).send({ error: 'Для сравнения добавьте от 2 до 15 товаров. Название каждого — от 2 до 200 символов.', code: 'invalid_items' });
   }
   if (sources !== undefined && (!Array.isArray(sources) || sources.some((source) => typeof source !== 'string' || source.length > 80))) {
-    return reply.code(400).send({ error: 'Некорректный список магазинов.' });
+    return reply.code(400).send({ error: 'Некорректный список магазинов.', code: 'invalid_sources' });
   }
   try {
     const payload = await marketplace.callTool('compare_basket', {
@@ -340,6 +340,12 @@ app.post<{ Body: { items?: unknown; sources?: unknown; inStockOnly?: unknown } }
     }, 150_000);
     return reply.send({ checkedAt: new Date().toISOString(), result: payload });
   } catch (error) {
+    if (error instanceof McpBusyError) {
+      return reply.code(503).send({
+        error: 'Сервис сравнения сейчас перегружен. Попробуйте ещё раз через минуту.',
+        code: 'search_busy',
+      });
+    }
     request.log.warn({ err: error }, 'Marketplace basket comparison failed');
     return reply.code(marketplace.configured ? 502 : 503).send({
       error: marketplace.configured ? 'Не удалось сравнить корзину. Часть магазинов может быть недоступна; попробуйте ещё раз.' : 'MCP-поиск не настроен. Сравнение корзины доступно после подключения ru-marketplace-mcp.',

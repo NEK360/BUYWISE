@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeProductCode, codeDigits } from '../src/search/normalize.ts';
+import { normalizeProductCode, codeDigits, capUpstreamQuery } from '../src/search/normalize.ts';
+import { ConcurrencyGate, McpBusyError } from '../src/mcp.ts';
 import { resolveMarketplaceUrl, unsupportedUrlError } from '../src/search/link.ts';
 import { classifyOffers } from '../src/search/match.ts';
 import { collectOffers } from '../src/offers.ts';
@@ -366,4 +367,113 @@ test('complete is true only when upstream flag and every outcome agree', async (
   const p2 = new SearchPipeline(fakeCaller(() => upstreamFalse), null);
   const r2 = await p2.executeText({ mode: 'text', query: 'наушники' });
   assert.equal(r2.complete, false, 'upstream false is respected even when outcomes are ok');
+});
+
+test('concurrency gate bounds parallel MCP calls and fails fast when saturated (Stage 6)', async () => {
+  const gate = new ConcurrencyGate(2);
+  const release1 = await gate.acquire(10);
+  const release2 = await gate.acquire(10);
+  assert.equal(gate.activeCount, 2);
+  await assert.rejects(gate.acquire(30), (error: unknown) => error instanceof McpBusyError);
+  assert.equal(gate.waitingCount, 0, 'timed-out waiter is removed from the queue');
+  release1();
+  assert.equal(gate.activeCount, 1);
+  const release3 = await gate.acquire(10);
+  assert.equal(gate.activeCount, 2);
+  release2();
+  release3();
+  release3(); // idempotent
+  assert.equal(gate.activeCount, 0);
+});
+
+test('concurrency gate caps queued callers instead of accumulating unbounded waiters (Stage 6)', async () => {
+  const gate = new ConcurrencyGate(1, 1);
+  const release = await gate.acquire(10);
+  const queued = gate.acquire(5_000);
+  await assert.rejects(gate.acquire(5_000), (error: unknown) => error instanceof McpBusyError);
+  assert.equal(gate.waitingCount, 1);
+  release();
+  const releaseQueued = await queued;
+  releaseQueued();
+  assert.equal(gate.activeCount, 0);
+});
+
+test('concurrency gate rejects queued waiters on abort (Stage 6)', async () => {
+  const gate = new ConcurrencyGate(1);
+  const release = await gate.acquire(10);
+  const controller = new AbortController();
+  const waiting = gate.acquire(5_000, controller.signal);
+  controller.abort();
+  await assert.rejects(waiting, (error: unknown) => (error as Error).name === 'AbortError');
+  assert.equal(gate.waitingCount, 0);
+  release();
+  assert.equal(gate.activeCount, 0);
+});
+
+test('pipeline forwards the job abort signal to the MCP caller (Stage 6)', async () => {
+  const controller = new AbortController();
+  let seenSignal: AbortSignal | undefined;
+  const caller: MarketplaceCaller = {
+    configured: true,
+    async callTool(_name: string, _args: Record<string, unknown>, _timeoutMs?: number, signal?: AbortSignal) {
+      seenSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+      });
+    },
+  };
+  const pipeline = new SearchPipeline(caller, null);
+  const running = pipeline.executeText({ mode: 'text', query: 'наушники' }, controller.signal);
+  controller.abort();
+  await assert.rejects(running, (error: unknown) => {
+    assert.ok(!(error instanceof SearchPipelineError), 'abort must propagate, not be masked as 502');
+    return true;
+  });
+  assert.equal(seenSignal, controller.signal);
+});
+
+test('pipeline maps MCP saturation to an honest 503 search_busy (Stage 6)', async () => {
+  const caller: MarketplaceCaller = {
+    configured: true,
+    async callTool() { throw new McpBusyError(); },
+  };
+  const pipeline = new SearchPipeline(caller, null);
+  await assert.rejects(pipeline.executeText({ mode: 'text', query: 'наушники' }), (error: unknown) => {
+    assert.ok(error instanceof SearchPipelineError);
+    assert.equal((error as SearchPipelineError).status, 503);
+    assert.equal((error as SearchPipelineError).code, 'search_busy');
+    return true;
+  });
+});
+
+test('non-https or credentialed offer URLs never leave the API (Stage 6)', () => {
+  const offers = collectOffers({
+    offers: [
+      { source: 'a', title: 'http link', price_rub: 100, url: 'http://shop.example/item' },
+      { source: 'b', title: 'script link', price_rub: 100, url: 'javascript:alert(1)' },
+      { source: 'c', title: 'credentialed', price_rub: 100, url: 'https://user:pass@shop.example/item' },
+      { source: 'd', title: 'good link', price_rub: 100, url: 'https://shop.example/item' },
+    ],
+  });
+  assert.deepEqual(offers.map((o) => o.url), [null, null, null, 'https://shop.example/item']);
+});
+
+test('upstream query cap never splits a surrogate pair (Stage 6)', () => {
+  const query = `${'а'.repeat(199)}😀б`;
+  const capped = capUpstreamQuery(query);
+  assert.equal([...capped].length, 200);
+  assert.ok(capped.isWellFormed(), 'no lone surrogates in the capped query');
+});
+
+test('job store evicts finished jobs before running ones at capacity (Stage 6)', async () => {
+  const store = new JobStore({ maxJobs: 2, ttlMs: 60_000 });
+  const running = store.create('text');
+  const finished = store.create('text');
+  const signal = store.begin(running.id);
+  assert.ok(signal);
+  store.succeed(finished.id, { mode: 'text', query: 'x', offers: [], cheapestComparable: null, sourceOutcomes: [], complete: true, totalOffers: 0, warnings: [], checkedAt: new Date().toISOString() });
+  const third = store.create('text'); // prune: size 2 >= maxJobs 2 -> evict finished, keep running
+  assert.ok(store.get(running.id), 'running job survives eviction');
+  assert.equal(store.get(finished.id), null, 'oldest finished job is evicted first');
+  assert.ok(store.get(third.id));
 });

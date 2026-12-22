@@ -71,7 +71,9 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
   if (!title) return null;
   const priceRub = price(item.price_rub, item.everyday_price_rub, item.price, item.current_price_rub);
   const source = str(item.source, item.marketplace, item.store, item.source_name) ?? 'Магазин';
-  const url = str(item.url, item.product_url, item.link, item.href);
+  // Only https product links leave the API (no http downgrade, no credentials,
+  // no exotic schemes a client might open blindly).
+  const url = httpsOnly(str(item.url, item.product_url, item.link, item.href));
   const seller = str(item.seller, item.seller_name, item.shop_name, item.merchant, item.supplier);
   const inStock = typeof item.in_stock === 'boolean' ? item.in_stock
     : typeof item.available === 'boolean' ? item.available

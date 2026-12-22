@@ -24,6 +24,10 @@ export const MARKETPLACE_OPTIONS: MarketplaceOption[] = [
   { key: 'lamoda', title: 'Lamoda', sourceId: 'lamoda' },
   { key: 'aliexpress', title: 'AliExpress', sourceId: 'aliexpress' },
   { key: 'avito', title: 'Авито', sourceId: 'avito' },
+  { key: 'eldorado', title: 'Эльдорадо', sourceId: 'eldorado' },
+  { key: 'nix', title: 'Nix', sourceId: 'nix' },
+  { key: 'regard', title: 'Регард', sourceId: 'regard' },
+  { key: 'onlinetrade', title: 'ОнлайнТрейд', sourceId: 'onlinetrade' },
 ];
 
 export function sourcesForKeys(keys: string[]): string[] | undefined {

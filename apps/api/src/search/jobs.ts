@@ -64,13 +64,23 @@ export class JobStore {
   }
 
   private prune(now = Date.now()): void {
+    const isRunning = (record: JobRecord): boolean =>
+      record.view.status === 'queued' || record.view.status === 'running';
     for (const [id, record] of this.jobs) {
-      if (record.expiresAt <= now) this.jobs.delete(id);
+      if (record.expiresAt <= now && !isRunning(record)) this.jobs.delete(id);
     }
+    // Evict oldest finished jobs first; queued/running work is never dropped
+    // mid-flight just to satisfy the cap (the store may briefly overflow
+    // instead — creation is rate-limited at the route layer).
     while (this.jobs.size >= this.maxJobs) {
-      const oldest = this.jobs.keys().next().value as string | undefined;
-      if (!oldest) break;
-      this.jobs.delete(oldest);
+      let evicted = false;
+      for (const [id, record] of this.jobs) {
+        if (isRunning(record)) continue;
+        this.jobs.delete(id);
+        evicted = true;
+        break;
+      }
+      if (!evicted) break;
     }
   }
 
