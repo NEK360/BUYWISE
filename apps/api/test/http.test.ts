@@ -172,6 +172,16 @@ test('validation errors carry stable codes next to the message (Stage 6)', async
     const basketBody = (await basket.json()) as { error?: string; code?: string };
     assert.equal(basketBody.code, 'invalid_items');
     assert.ok(basketBody.error);
+
+    const duplicateBasket = await fetch(`${base}/api/basket/compare`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: ['Молоко 1 л', ' молоко 1 л '] }),
+    });
+    assert.equal(duplicateBasket.status, 400);
+    const duplicateBody = (await duplicateBasket.json()) as { error?: string; code?: string };
+    assert.equal(duplicateBody.code, 'duplicate_items');
+    assert.match(duplicateBody.error ?? '', /upstream не поддерживает количество товара/i);
   } finally {
     await stop();
   }

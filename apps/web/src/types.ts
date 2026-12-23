@@ -107,8 +107,21 @@ export interface ResultFilters {
 }
 
 export interface BasketResult {
-  items?: Array<{ query?: string; best_offer?: { source?: string; title?: string; price_rub?: number | null; url?: string }; sources_failed?: string[] }>;
-  single_store_totals?: Array<{ source?: string; complete_coverage?: boolean; total_rub?: number | null; matched_items?: string[]; missing_items?: string[] }>;
+  items?: Array<{
+    query?: string;
+    best_offer?: { source?: string; title?: string; price_rub?: number | null; in_stock?: boolean | null; url?: string } | null;
+    store_prices_rub?: Record<string, number>;
+    sources_failed?: string[];
+    warnings?: string[];
+  }>;
+  single_store_totals?: Array<{
+    source?: string;
+    complete_coverage?: boolean;
+    total_rub?: number | null;
+    item_prices_rub?: Record<string, number>;
+    matched_items?: string[];
+    missing_items?: string[];
+  }>;
   best_single_store?: string | null;
   best_single_store_total_rub?: number | null;
   split_basket_total_rub?: number | null;

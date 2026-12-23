@@ -387,12 +387,20 @@ app.post<{ Body: { items?: unknown; sources?: unknown; inStockOnly?: unknown } }
   if (!Array.isArray(items) || items.length < 2 || items.length > 15 || items.some((item) => typeof item !== 'string' || item.trim().length < 2 || item.length > 200)) {
     return reply.code(400).send({ error: 'Для сравнения добавьте от 2 до 15 товаров. Название каждого — от 2 до 200 символов.', code: 'invalid_items' });
   }
+  const normalizedItems = (items as string[]).map((item) => item.trim());
+  const itemKeys = normalizedItems.map((item) => item.toLocaleLowerCase('ru-RU'));
+  if (new Set(itemKeys).size !== itemKeys.length) {
+    return reply.code(400).send({
+      error: 'Сравнение корзины пока принимает только разные позиции: upstream не поддерживает количество товара. Укажите каждую позицию один раз.',
+      code: 'duplicate_items',
+    });
+  }
   if (sources !== undefined && (!Array.isArray(sources) || sources.some((source) => typeof source !== 'string' || source.length > 80))) {
     return reply.code(400).send({ error: 'Некорректный список магазинов.', code: 'invalid_sources' });
   }
   try {
     const payload = await marketplace.callTool('compare_basket', {
-      items: items.map((item) => (item as string).trim()),
+      items: normalizedItems,
       per_source_limit: 5,
       ...(Array.isArray(sources) && sources.length ? { sources } : {}),
       in_stock_only: inStockOnly === true,
