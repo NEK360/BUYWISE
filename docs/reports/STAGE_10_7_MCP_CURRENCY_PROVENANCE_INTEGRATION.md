@@ -115,3 +115,65 @@ API HTTP harness проверил исходные boolean provenance для в�
 | Локальный replay recovered fixture через BUYWISE HTTP harness | PASS: `BUYWISE_MCP_CAPTURE_PROOF=... node --import tsx --test apps/api/test/mcp-currency-provenance.integration.ts` — 1/1 |
 
 **Результат:** Stage 10.7.1 проходит свои capture→fixture→BUYWISE HTTP acceptance criteria в Actions run `51205037177`. Этот результат не утверждает baseline-versus-patched equivalence; такое сравнение остаётся невыполненным.
+
+## Stage 10.7.1 — текущая проверка PR #3
+
+Этот addendum сохраняет исторические SHA/run-и выше и фиксирует повторную проверку на актуальном checkout, а не переопределяет старые снимки состояния.
+
+### Исходный аудит перед продолжением
+
+- Текущая ветка: `arena/463b9ee0-buywise`; HEAD: `4c273a06b22a6c008625ffeac04c97f379986902` (`Implement Stage 11 access and UX updates`).
+- PR #3: `OPEN`, base `main`, head SHA совпадал с HEAD; merge state `CLEAN`.
+- Рабочее дерево до этой проверки уже содержало изменения: modified `docs/reports/STAGE_9_1_FINAL_VALIDATION.md`, `docs/reports/STAGE_9_REAL_MARKETPLACE_SEARCH.md`; untracked `docs/reports/STAGE_9_2_SMOKE_READINESS.md`, `docs/reports/STAGE_9_3_SMOKE_FINAL_AUDIT.md`, `docs/reports/STAGE_10_1_CURRENCY_PROVENANCE_IMPLEMENTATION.md`, `docs/reports/STAGE_10_2_PYTHON_312_CI_AUDIT.md`, `docs/reports/STAGE_10_3_REPRODUCIBLE_UPSTREAM_CI.md`, `docs/reports/STAGE_10_CURRENCY_PROVENANCE.md`, `scripts/__pycache__/`, `scripts/atomic_json_output.sh`, `scripts/stage9_smoke.py`, `scripts/stage9_smoke.sh`, `tests/`. Эти Stage 9 и другие незакоммиченные файлы не редактировались, не удалялись и не включались в изменения Stage 10.7.1.
+- Upstream submodule gitlink и checked-out SHA: `ad73bdf87c3ba368a47b9b3ae78bde807cfb955e`; patch pin совпадает. Stage 10.4 patch SHA-256: `7a12137ba5a93f72562da56faf044929965fd5e9dcf6118fa4b74585fa4e1dc8`.
+- Stage 10.7.1 capture script, stdio server wrapper, API replay harness, fixture, proof и workflow уже находились в tracked checkout из предшествующих Stage 10.7.1 commits. Изменять workflow или upstream/submodule для этого повторного прохода не потребовалось.
+
+### Текущий GitHub Actions результат
+
+- Актуальный PR-triggered run: [51218389651](https://github.com/NEK360/BUYWISE/actions/runs/51218389651), head `4c273a06b22a6c008625ffeac04c97f379986902`, conclusion `success`. Парный push run: [51218381873](https://github.com/NEK360/BUYWISE/actions/runs/51218381873), тот же head, `success`.
+- GitHub check metadata показывает успешное завершение всех Stage 10 job steps: exact pin validation, checkout upstream, `git apply --check`/apply и patch manifest, Python 3.12 setup, uv setup, Node 22 setup, `npm ci`, `uv sync --all-packages --locked`, focused Stage 10.4 tests, upstream offline/operational suites, MCP capture, annotation publication, BUYWISE HTTP replay и artifact upload.
+- Run-specific proof, полученный из check annotation актуального job `158202017290`, подтверждает Python `3.12.16`, uv `0.14.0 (x86_64-unknown-linux-gnu)`, Node `v22.24.0`, `ubuntu-latest` / `ubuntu26` image `20261214.36.1`, upstream SHA `ad73bdf87c3ba368a47b9b3ae78bde807cfb955e`, tool `compare_prices`, transport `stdio / StdioTransport`, `call_tool_completed=true`, `is_error=false`, `structured_content_object=true`.
+- Точная fixture annotation этого run извлечена из GitHub check API и сохранена без изменения JSON структуры в `apps/api/test/fixtures/mcp-currency-provenance-structured-content.json`; run-specific proof сохранён в `apps/api/test/fixtures/mcp-currency-provenance-call-tool-proof.json`. Fixture SHA-256: `187fc3b22e581fd25ac3afe33308b26bc4f7ab7345d62c53f9a52af8705cdcc7`; proof SHA-256: `9f8c5a4b5f2bb385379ee3691249adca4bbb06abcab557a9b8c6c1586f4bffce`. В proof digest совпадает с точными captured fixture bytes. Обновились только runtime-generated `source_outcomes.observed_at` timestamps относительно более раннего checked-in capture.
+- `gh pr checks 3`: Stage 10 runner, `gitleaks` и `verify` — `pass`.
+- GitHub Actions log ZIP endpoint (`gh run view --log`) из Arena вернул `EOF`; это ограничение получения полного текстового лога. Check-run metadata и gzip+base64 annotations доступны и подтверждают run-specific proof и fixture; не использовались TLS bypass или другой download host.
+
+### MCP structuredContent и BUYWISE HTTP JSON
+
+Фактический `result.structured_content` — объект `CompareResponse` со следующими top-level полями: `query`, `sources_queried`, `sources_ok`, `complete`, `total_offers`, `cheapest`, `cheapest_comparable`, `price_spread_rub`, `offers`, `source_outcomes`, `warnings`, `server_version`. В captured payload три offers и три `source_outcomes` со статусом `ok`:
+
+| Source | currency | captured `currency_explicit` | цена/роль |
+|---|---|---:|---|
+| `mvideo` | `rub` | `true` | 50 RUB, `cheapest` |
+| `nix` | `rub` (model default, аргумент не передавался) | `false` | 100 RUB, `cheapest_comparable` |
+| `taobao` | `cny` | `true` | `price_native=20`, `price_rub=null` |
+
+Все три позиции присутствуют внутри `offers`; `cheapest` и `cheapest_comparable` являются отдельными вложенными объектами с теми же captured provenance values. Отдельного upstream offer без `currency_explicit`, с `null` или неправильным типом в данном настоящем capture нет: поле вычисляется patched `MarketOffer` при сериализации. Такие compatibility варианты создаются только после assertion над неизменённым captured payload и прогоняются через HTTP harness; они не выдаются за upstream capture.
+
+HTTP replay проходит fixture через BUYWISE `MarketplaceClient.callTool()` (MCP Streamable HTTP test bridge), search pipeline, `normalizeOffer()`/`normalizeProductCode` и `/api/search` JSON. Captured values сохраняются: offers `true`/`false`/`true`, `cheapest.currencyExplicit=true`, `cheapestComparable.currencyExplicit=false`. Отдельные copies проверены с отсутствующим полем, `null`, `"true"`, `1` и `""`; все дают `currencyExplicit: null` в offers и обеих cheapest позициях. Источник HTTP fixture bridge — capture JSON, а не заново сформированный test response; фактическая upstream MCP capture остаётся сохранённой отдельно.
+
+Baseline upstream без patch и patched runtime comparison **не выполнялся**. Поэтому нет утверждения, что поле отсутствует в baseline по результату сравнения; наличие `currency_explicit` доказано только в patch-applied runner capture.
+
+### Локальные проверки этого продолжения
+
+Проверки выполнялись в Arena checkout. Они дополняют, но не заменяют GitHub Actions Python 3.12 integration:
+
+| Check | Result |
+|---|---|
+| `npm test --workspace @buywise/api` | PASS — 52 tests |
+| `npm test --workspace @buywise/web` | PASS — 17 tests |
+| `npm test --workspace @buywise/mobile -- --runInBand` | PASS — 16 suites / 85 tests; UI suite emits existing overlapping `act()` console warnings |
+| `npx tsc --noEmit -p apps/web/tsconfig.json` | PASS |
+| `npm run typecheck --workspace @buywise/mobile` | PASS |
+| `npm run build --workspace @buywise/api && npm run build --workspace @buywise/web` | PASS; static output validation passed |
+| `npm run export:ios --workspace @buywise/mobile` | PASS; generated export directory removed after verification |
+| `npm run export:android --workspace @buywise/mobile` | PASS; generated export directory removed after verification |
+| `python3 -m unittest tests/test_stage9_smoke.py` | PASS — 11 offline tests; no live Stage 9 smoke or marketplace request |
+| `BUYWISE_MCP_CAPTURE_PROOF=... node --import tsx --test apps/api/test/mcp-currency-provenance.integration.ts` | PASS — 1/1 HTTP replay against the current run-specific fixture/proof |
+| `git diff --check` | PASS before report/fixture update; final staged diff check is recorded with this commit |
+| Local Python 3.12 MCP capture | Not run; local TLS/Python limitation above remains. Current successful capture is GitHub Actions, not a local substitute. |
+
+### Границы и результат
+
+Текущий submodule gitlink остался `ad73bdf87c3ba368a47b9b3ae78bde807cfb955e`; `patches/upstream-currency-provenance.patch`, upstream `pyproject.toml`/`uv.lock`, pricing, UI, smoke classification и marketplace architecture не изменялись. Не было live marketplace calls, production API/Render/secrets/DNS изменений, upstream writes или PR merge/close. Stage 10.5 compatibility tests остаются сохранёнными.
+
+**Совместимость: PASS** — на актуальном PR head настоящий upstream MCP `Client.call_tool()` capture получен и успешно прошёл через BUYWISE HTTP API replay в успешном GitHub Actions run `51218389651`. Stage 10.7.1 не означает baseline-versus-patched comparison; этот необязательный диагностический сценарий остаётся непроверенным.
