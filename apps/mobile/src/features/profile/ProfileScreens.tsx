@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,7 +10,8 @@ import { GlassContainer } from '../../components/GlassContainer';
 import { AddToCartButton } from '../../components/AddToCartButton';
 import { FilterChip } from '../../components/FilterChip';
 import { useShopStore } from '../../stores/useShopStore';
-import { MARKETPLACE_OPTIONS, titleForKey } from '../marketplaces/marketplaces';
+import { getAvailableSources, optionsForSources, setAvailableSources } from '../marketplaces/marketplaces';
+import { apiClient } from '../../api/client';
 import type { IconName } from '../../components/Icon';
 
 const THEME_OPTIONS: { mode: ThemeMode; label: string; icon: IconName }[] = [
@@ -90,13 +91,13 @@ export function ProfileScreen() {
           <ProfileRow
             icon="user"
             title="Личные данные"
-            subtitle={displayName !== 'Гость' ? displayName : 'Имя и город для доставки (локально)'}
+            subtitle={displayName !== 'Гость' ? displayName : 'Имя и город (локально)'}
             onPress={() => router.push('/personal')}
           />
           <ProfileRow
             icon="store"
-            title="Маркетплейсы"
-            subtitle={marketplaceKeys.length ? marketplaceKeys.map(titleForKey).join(', ') : 'Все доступные магазины'}
+            title="Источники поиска"
+            subtitle={marketplaceKeys.length ? marketplaceKeys.join(', ') : 'Все доступные источники'}
             onPress={() => router.push('/marketplaces')}
           />
           <ProfileRow icon="clock" title="История поиска" subtitle={`${historyCount} записей на этом устройстве`} onPress={() => router.push('/history')} />
@@ -312,27 +313,45 @@ export function MarketplacesScreen() {
   const selected = useShopStore((s) => s.marketplaceKeys);
   const setMarketplaces = useShopStore((s) => s.setMarketplaces);
   const { colors, typography, spacing } = theme;
+  const [options, setOptions] = useState(() => optionsForSources(getAvailableSources()));
+  const [inventoryError, setInventoryError] = useState('');
+  useEffect(() => {
+    let active = true;
+    void apiClient.marketplaces().then(({ searchable }) => {
+      setAvailableSources(searchable);
+      if (active) { setOptions(optionsForSources(searchable)); setInventoryError(''); }
+    }).catch(() => { if (active) setInventoryError('Не удалось получить список источников от API.'); });
+    return () => { active = false; };
+  }, []);
 
+  const isSelected = (key: string) => selected.length === 0 || selected.includes(key);
   const toggle = (key: string) => {
-    const next = selected.includes(key) ? selected.filter((k) => k !== key) : [...selected, key];
-    setMarketplaces(next);
+    const currentlySelected = isSelected(key);
+    if (currentlySelected && selected.length === 0) {
+      if (options.length > 1) setMarketplaces(options.map((item) => item.key).filter((item) => item !== key));
+      return;
+    }
+    if (currentlySelected && selected.length === 1) return;
+    setMarketplaces(currentlySelected ? selected.filter((item) => item !== key) : [...selected, key]);
   };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <View style={{ paddingTop: insets.top + 8 }}>
-        <ScreenHeader title="Маркетплейсы" subtitle="Пустой выбор означает все доступные магазины сервера" onBack={() => router.back()} />
+        <ScreenHeader title="Источники" subtitle="Список загружается из текущего инвентаря API" onBack={() => router.back()} />
       </View>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: spacing.screen, paddingTop: spacing.lg, paddingBottom: 60 }}>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-          {MARKETPLACE_OPTIONS.map((o) => (
-            <FilterChip key={o.key} label={o.title} selected={selected.includes(o.key)} onPress={() => toggle(o.key)} />
-          ))}
-        </View>
+        {inventoryError ? <Text style={[typography.caption, { color: colors.error }]}>{inventoryError} Доступность источников не предполагается.</Text> : null}
+        {options.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+          {options.map((o) => <FilterChip key={o.key} label={o.title} selected={isSelected(o.key)} onPress={() => toggle(o.key)} />)}
+        </View> : <Text style={typography.caption}>Нет подтверждённого searchable-инвентаря от API.</Text>}
+        {options.length ? <View style={{ marginTop: spacing.md }}><FilterChip label="Все доступные" selected={selected.length === 0} onPress={() => setMarketplaces([])} /></View> : null}
         <Text style={[typography.bodySm, { marginTop: spacing.lg }]}>
           {selected.length === 0
-            ? 'Сейчас выбраны все магазины, доступные серверу.'
-            : `Выбрано магазинов: ${selected.length}. Поиск будет ограничен этим списком.`}
+            ? 'Поиск охватит все источники, которые API сообщает как доступные.'
+            : selected.every((source) => !options.some((option) => option.key === source))
+              ? 'Сохранённый список не совпадает с текущим инвентарём API. Выберите текущий источник или включите «Все доступные».'
+              : `Выбрано источников: ${selected.length}. Нельзя отключить последний источник.`}
         </Text>
         <Text style={[typography.caption, { marginTop: spacing.sm }]}>
           Список ограничен магазинами, которые сервер реально опрашивает. Если сервер недоступен, поиск сообщит об этом

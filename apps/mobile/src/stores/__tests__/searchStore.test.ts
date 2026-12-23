@@ -66,6 +66,18 @@ describe('useSearchStore', () => {
     expect(s.error).toMatchObject({ kind: 'backend', code: 'marketplace_unavailable' });
   });
 
+  it('re-executes the retained request when retry is invoked', async () => {
+    mockSearchText.mockRejectedValueOnce(new ApiError('network', 'offline'));
+    mockSearchText.mockResolvedValueOnce(result);
+    const store = useSearchStore.getState();
+    store.start({ mode: 'text', query: 'retry me' });
+    await store.execute();
+    expect(useSearchStore.getState().status).toBe('error');
+    await useSearchStore.getState().execute();
+    expect(mockSearchText).toHaveBeenCalledTimes(2);
+    expect(useSearchStore.getState().status).toBe('success');
+  });
+
   it('returns to idle when cancelled mid-flight', async () => {
     mockSearchText.mockImplementationOnce(
       (_params: unknown, opts: { signal: AbortSignal }) =>
@@ -106,7 +118,7 @@ describe('useSearchStore', () => {
         base64: 'ZmFrZQ==',
         mimeType: 'image/jpeg',
         sources: ['wb'],
-        inStockOnly: undefined,
+        inStockOnly: true,
       },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
@@ -121,13 +133,13 @@ describe('useSearchStore', () => {
     store.start({ mode: 'link', url: 'https://www.ozon.ru/product/1/', sources: ['ozon'] });
     await store.execute();
     expect(mockSearchByLink).toHaveBeenCalledWith(
-      { url: 'https://www.ozon.ru/product/1/', sources: ['ozon'], inStockOnly: undefined },
+      { url: 'https://www.ozon.ru/product/1/', sources: ['ozon'], inStockOnly: true },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     store.start({ mode: 'sku', code: '12345', storeHint: 'wb' });
     await store.execute();
     expect(mockSearchByCode).toHaveBeenCalledWith(
-      { code: '12345', storeHint: 'wb', sources: undefined, inStockOnly: undefined },
+      { code: '12345', storeHint: 'wb', sources: undefined, inStockOnly: true },
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(useSearchStore.getState().status).toBe('success');

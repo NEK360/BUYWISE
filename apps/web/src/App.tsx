@@ -37,7 +37,7 @@ const dateText = (value?: string | null) => {
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(date);
 };
 const offerKey = (offer: Offer) => `${offer.source}|${offer.url ?? offer.title}`.toLocaleLowerCase();
-const emptyFilters = (): ResultFilters => ({ minPrice: '', maxPrice: '', inStockOnly: false, sort: 'relevance', stores: [] });
+const emptyFilters = (): ResultFilters => ({ minPrice: '', maxPrice: '', inStockOnly: true, sort: 'relevance', stores: [] });
 const parseViewHash = (): ViewKey => {
   const value = window.location.hash.slice(1);
   return value === 'favorites' || value === 'cart' || value === 'profile' || value === 'history' ? value : 'home';
@@ -59,6 +59,8 @@ function App() {
   const [image, setImage] = useState<SelectedImage | null>(null);
   const [result, setResult] = useState<SearchResult | null>(null);
   const [status, setStatus] = useState<ApiStatus | null>(null);
+  const [availableSources, setAvailableSources] = useState<string[]>([]);
+  const [sourceInventoryError, setSourceInventoryError] = useState('');
   const [photoSearchAvailable, setPhotoSearchAvailable] = useState(false);
   const [photoPaywallOpen, setPhotoPaywallOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -116,6 +118,14 @@ function App() {
       const data = await readApiJson<FeatureAccessSnapshot>(response, 'Статус функций не получен.');
       setPhotoSearchAvailable(data.features?.photo_search?.available === true);
     }).catch(() => setPhotoSearchAvailable(false));
+    void apiFetch('/api/marketplaces').then(async (response) => {
+      const data = await readApiJson<{ searchable?: unknown; error?: string }>(response, 'Список источников API недоступен.');
+      if (!response.ok || !Array.isArray(data.searchable) || data.searchable.some((source) => typeof source !== 'string')) {
+        throw new Error(data.error || 'Не удалось подтвердить доступные источники API.');
+      }
+      setAvailableSources([...new Set(data.searchable as string[])]);
+      setSourceInventoryError('');
+    }).catch((cause) => setSourceInventoryError(cause instanceof Error ? cause.message : 'Список источников API недоступен.'));
   }, []);
   useEffect(() => {
     if (!toast) return;
@@ -178,9 +188,18 @@ function App() {
       setError(currentMode === 'text' ? 'Введите не менее двух символов.' : 'Проверьте введённые данные и попробуйте ещё раз.');
       return;
     }
+    if (preferredSources.length && sourceInventoryError) {
+      setError('Не удалось подтвердить список источников API. Повторите позже или снимите сохранённое ограничение в настройках.');
+      return;
+    }
+    const selectedSources = preferredSources.length ? preferredSources.filter((source) => availableSources.includes(source)) : undefined;
+    if (preferredSources.length && !selectedSources?.length) {
+      setError('Сохранённые источники сейчас недоступны. Выберите источники, которые API вернул в настройках.');
+      return;
+    }
     setLoading(true); setError(''); setResult(null); setBasketResult(null);
     try {
-      const request = buildSearchApiRequest({ mode: currentMode, value, imageBase64: image?.base64, imageMimeType: image?.mimeType, sources: preferredSources });
+      const request = buildSearchApiRequest({ mode: currentMode, value, imageBase64: image?.base64, imageMimeType: image?.mimeType, sources: selectedSources });
       const response = await apiFetch(request.endpoint, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request.payload),
       });
@@ -274,7 +293,13 @@ function App() {
     setCart([]);
   }
   function togglePreferredSource(source: string) {
-    setPreferredSources((current) => current.includes(source) ? current.filter((item) => item !== source) : [...current, source]);
+    setPreferredSources((current) => {
+      if (current.includes(source) && current.length === 1) {
+        setToast('Нельзя снять последний источник. Выберите «Все доступные», чтобы вернуть общий поиск.');
+        return current;
+      }
+      return current.includes(source) ? current.filter((item) => item !== source) : [...current, source];
+    });
   }
 
   async function compareBasket() {
@@ -343,7 +368,7 @@ function App() {
             <NavButton view="profile" active={view === 'profile'} onClick={openView} icon={<UserRound size={17} />}>Профиль</NavButton>
           </nav>
           <div className="header-actions">
-            <span className={`api-status ${apiStatusTone}`}><i />{statusLabel}</span>
+            <span className={`api-status ${apiStatusTone}`}><i />{apiStatusLabel}</span>
             <button className="header-profile" onClick={() => openView('profile')} aria-label="Открыть профиль"><UserRound size={18} /></button>
           </div>
         </div>
@@ -351,15 +376,15 @@ function App() {
 
       <main className={`page-content page-${view}`}>
         {view === 'home' && <>
-          {!result && <HomeHero statusLabel={statusLabel} statusTone={apiStatusTone} onSearch={() => document.getElementById('product-search')?.focus()} />}
-          <SearchPanel mode={mode} setMode={(next) => { setError(''); if (next === 'photo' && !photoSearchAvailable) { setPhotoPaywallOpen(true); return; } setMode(next); }} query={query} setQuery={setQuery} image={image} onImage={handleImage} onRemoveImage={() => setImage(null)} loading={loading} error={error} onSubmit={searchProducts} onSuggestion={(value) => { setMode('text'); void searchProducts(undefined, value, 'text'); }} />
+          {!result && <HomeHero onSearch={() => document.getElementById('product-search')?.focus()} />}
+          <SearchPanel mode={mode} setMode={(next) => { setError(''); if (next === 'photo' && !photoSearchAvailable) { setPhotoPaywallOpen(true); return; } setMode(next); }} query={query} setQuery={setQuery} image={image} onImage={handleImage} onRemoveImage={() => setImage(null)} loading={loading} error={error} statusLabel={statusLabel} statusTone={apiStatusTone} sourceInventoryError={sourceInventoryError} city={city} setCity={setCity} onSubmit={searchProducts} onSuggestion={(value) => { setMode('text'); void searchProducts(undefined, value, 'text'); }} />
           {loading && <div className="loading-state"><span className="loading-icon"><LoaderCircle size={22} /></span><div><strong>Ищем предложения</strong><span>Собираем ответы доступных магазинов. Полнота поиска будет отмечена по ответам источников.</span></div><div className="loading-line" /></div>}
           {result && <ResultsView result={result} offers={matchingOffers} exact={exactOffers} similar={similarOffers} alternatives={alternativeOffers} others={otherOffers} hasBackendClassification={hasBackendClassification} respondedStores={respondedStores} displayedPrice={displayedPrice} filters={filters} onFilters={activateFilter} onFavorite={toggleFavorite} favorites={favorites} onAddCart={addToCart} cart={cart} onDetail={setSelectedOffer} />}
           {!result && !loading && <HomeContent history={history} onReplay={replayHistory} onSuggestion={(value) => { setMode('text'); setQuery(value); void searchProducts(undefined, value, 'text'); }} />}
         </>}
         {view === 'favorites' && <FavoritesView items={favorites} filter={favoriteFilter} setFilter={setFavoriteFilter} sort={favoriteSort} setSort={setFavoriteSort} onDetail={setSelectedOffer} onRemove={toggleFavorite} onAddCart={addToCart} cart={cart} onSearch={() => openView('home')} />}
         {view === 'cart' && <CartView items={cart} total={flatCart} subtotal={cartSubtotal} hasUnknown={cartHasUnknownPrice} basket={basketResult} basketLoading={basketLoading} basketError={basketError} basketMode={basketMode} setBasketMode={setBasketMode} recommendedTotal={chosenBasketTotal} onCompare={compareBasket} onQty={updateQuantity} onRemove={removeCart} onClear={clearCart} onDetail={setSelectedOffer} onSearch={() => openView('home')} />}
-        {view === 'profile' && <ProfileView themeMode={themeMode} setThemeMode={setThemeMode} city={city} setCity={setCity} preferredSources={preferredSources} knownStores={knownStores} onToggleSource={togglePreferredSource} onHistory={() => openView('history')} favoritesCount={favorites.length} cartCount={flatCart} statusLabel={statusLabel} />}
+        {view === 'profile' && <ProfileView themeMode={themeMode} setThemeMode={setThemeMode} city={city} setCity={setCity} preferredSources={preferredSources} knownStores={availableSources} sourceInventoryError={sourceInventoryError} onToggleSource={togglePreferredSource} onAllSources={() => setPreferredSources([])} onHistory={() => openView('history')} favoritesCount={favorites.length} cartCount={flatCart} statusLabel={apiStatusLabel} />}
         {view === 'history' && <HistoryView history={history} onReplay={replayHistory} onClear={() => setHistory([])} onBack={() => openView('profile')} />}
       </main>
 
@@ -384,13 +409,13 @@ function App() {
   );
 }
 
-function HomeHero({ statusLabel, statusTone, onSearch }: { statusLabel: string; statusTone: string; onSearch: () => void }) {
+function HomeHero({ onSearch }: { onSearch: () => void }) {
   return <section className="hero-section">
     <div className="hero-copy">
       <div className="eyebrow"><Sparkles size={15} /> ПОКУПКИ С ЯСНОЙ ЦЕНОЙ</div>
       <h1>Выбирайте <span>уверенно.</span><br />Покупайте разумно.</h1>
       <p>Один запрос — ответы магазинов рядом. Сравнивайте предложения по фактическим данным источников, а не по обещаниям.</p>
-      <div className="hero-bottom"><span className={`status-pill ${statusTone}`}><i />{statusLabel}</span><button className="hero-jump" onClick={onSearch}>Начать поиск <ArrowRight size={17} /></button></div>
+      <div className="hero-bottom"><button className="hero-jump" onClick={onSearch}>Начать поиск <ArrowRight size={17} /></button></div>
     </div>
     <div className="hero-art" aria-hidden="true">
       <div className="art-halo halo-a" /><div className="art-halo halo-b" />
@@ -402,16 +427,17 @@ function HomeHero({ statusLabel, statusTone, onSearch }: { statusLabel: string; 
   </section>;
 }
 
-function SearchPanel({ mode, setMode, query, setQuery, image, onImage, onRemoveImage, loading, error, onSubmit, onSuggestion }: {
+function SearchPanel({ mode, setMode, query, setQuery, image, onImage, onRemoveImage, loading, error, statusLabel, statusTone, sourceInventoryError, city, setCity, onSubmit, onSuggestion }: {
   mode: SearchMode; setMode: (value: SearchMode) => void; query: string; setQuery: (value: string) => void;
   image: SelectedImage | null; onImage: (event: ChangeEvent<HTMLInputElement>) => void; onRemoveImage: () => void;
-  loading: boolean; error: string; onSubmit: (event?: FormEvent) => void; onSuggestion: (value: string) => void;
+  loading: boolean; error: string; statusLabel: string; statusTone: string; sourceInventoryError: string; city: string; setCity: (value: string) => void; onSubmit: (event?: FormEvent) => void; onSuggestion: (value: string) => void;
 }) {
   const modeInfo = modeOptions.find((item) => item.id === mode)!;
   const Icon = modeInfo.icon;
   return <section className="search-wrap" aria-label="Поиск товара">
-    <div className="search-intro"><div><div className="eyebrow">ЕДИНАЯ ПОИСКОВАЯ СИСТЕМА</div><h2>Что вы ищете?</h2></div><span className="search-intro-note">Выберите удобный способ — поиск работает по существующим источникам.</span></div>
+    <div className="search-intro"><div><div className="eyebrow">ЕДИНАЯ ПОИСКОВАЯ СИСТЕМА</div><h2>Что вы ищете?</h2></div><label className="search-intro-note city-chooser"><MapPin size={15} />Город<input aria-label="Город поиска" maxLength={80} value={city} onChange={(event) => setCity(event.target.value)} /></label></div>
     <div className="search-panel glass-panel">
+      {statusTone !== 'ready' || statusLabel.includes('источники') || sourceInventoryError ? <div className={`inline-error source-status ${statusTone}`} role="status"><CircleAlert size={16} />{sourceInventoryError || `${statusLabel}. Список доступных источников и фактические ответы отображаются только по данным API.`} Город хранится локально; доставка по нему не рассчитывается.</div> : <p className="mode-hint">Город сохранён в настройках интерфейса; API не принимает параметр доставки по городу.</p>}
       <div className="search-modes" role="group" aria-label="Способ поиска">
         {modeOptions.map((item) => {
           const ModeIcon = item.icon;
@@ -453,11 +479,7 @@ function HomeContent({ history, onReplay, onSuggestion }: { history: SearchHisto
         { title: 'Для рабочего места', query: 'Аксессуары для домашнего рабочего места', icon: <Settings2 size={21} /> },
       ].map((idea, index) => <button className="idea-card" key={idea.title} onClick={() => onSuggestion(idea.query)}><span className="idea-index">0{index + 1}</span><span className="idea-icon">{idea.icon}</span><b>{idea.title}</b><span>Искать предложения <ArrowRight size={15} /></span></button>)}</div>
     </section>
-    <section className="principles-grid" aria-label="Принципы BUYWISE">
-      <article><span className="principle-icon"><Store size={19} /></span><div><b>Источник виден</b><p>Показываем магазин и время, когда источник вернул данные.</p></div></article>
-      <article><span className="principle-icon"><BadgeCheck size={19} /></span><div><b>Совпадения честны</b><p>Точные, похожие и альтернативные товары — только по классификации сервиса.</p></div></article>
-      <article><span className="principle-icon"><CircleAlert size={19} /></span><div><b>Без обещаний</b><p>Неизвестные цены, фото и доставка не подменяются выдуманными.</p></div></article>
-    </section>
+
   </div>;
 }
 
@@ -556,7 +578,7 @@ function FilterDialog({ draft, setDraft, stores, onClose, onApply, onReset }: {
     <div className="filter-content">
       <div className="filter-block"><h3>Цена, ₽</h3><div className="price-range-fields"><label>От<input inputMode="numeric" type="number" min="0" value={draft.minPrice} onChange={(event) => setDraft({ ...draft, minPrice: event.target.value })} placeholder="Без минимума" /></label><label>До<input inputMode="numeric" type="number" min="0" value={draft.maxPrice} onChange={(event) => setDraft({ ...draft, maxPrice: event.target.value })} placeholder="Без максимума" /></label></div></div>
       <div className="filter-block"><h3>Сортировка</h3><div className="sort-options">{[['relevance', 'Как в ответе сервиса'], ['price-asc', 'Сначала дешевле'], ['price-desc', 'Сначала дороже']].map(([value, label]) => <label className="radio-row" key={value}><input type="radio" name="result-sort" checked={draft.sort === value} onChange={() => setDraft({ ...draft, sort: value as ResultFilters['sort'] })} />{label}</label>)}</div></div>
-      <label className="toggle-row"><span><b>Только в наличии</b><small>Предложение должно прямо сообщать наличие</small></span><input type="checkbox" checked={draft.inStockOnly} onChange={(event) => setDraft({ ...draft, inStockOnly: event.target.checked })} /></label>
+      <p className="settings-note">Поиск показывает только предложения с подтверждённым наличием; неизвестный статус не считается наличием.</p>
       {stores.length > 0 && <div className="filter-block"><h3>Магазины из этого ответа</h3><div className="store-checks">{stores.map((store) => <label className="check-row" key={store}><input type="checkbox" checked={draft.stores.includes(store)} onChange={() => setDraft({ ...draft, stores: draft.stores.includes(store) ? draft.stores.filter((item) => item !== store) : [...draft.stores, store] })} /><span>{store}</span></label>)}</div></div>}
       <div className="dialog-actions"><button className="text-action" onClick={onReset}>Сбросить</button><button className="primary-button" onClick={onApply}>Показать результаты</button></div>
     </div>
@@ -630,9 +652,9 @@ function CartView({ items, total, subtotal, hasUnknown, basket, basketLoading, b
   </section>;
 }
 
-function ProfileView({ themeMode, setThemeMode, city, setCity, preferredSources, knownStores, onToggleSource, onHistory, favoritesCount, cartCount, statusLabel }: {
+function ProfileView({ themeMode, setThemeMode, city, setCity, preferredSources, knownStores, sourceInventoryError, onToggleSource, onAllSources, onHistory, favoritesCount, cartCount, statusLabel }: {
   themeMode: ThemeMode; setThemeMode: (value: ThemeMode) => void; city: string; setCity: (value: string) => void;
-  preferredSources: string[]; knownStores: string[]; onToggleSource: (source: string) => void; onHistory: () => void;
+  preferredSources: string[]; knownStores: string[]; sourceInventoryError: string; onToggleSource: (source: string) => void; onAllSources: () => void; onHistory: () => void;
   favoritesCount: number; cartCount: number; statusLabel: string;
 }) {
   return <section className="section-page"><PageHeading eyebrow="НАСТРОЙКИ НА ЭТОМ УСТРОЙСТВЕ" title="Профиль" description="Гостевой режим · аккаунт и синхронизация не подключены." />
@@ -641,8 +663,8 @@ function ProfileView({ themeMode, setThemeMode, city, setCity, preferredSources,
       <section className="settings-card surface-panel"><SectionHeading eyebrow="ВИЗУАЛЬНАЯ СИСТЕМА" title="Тема оформления" description="Одна структура и типографика, адаптированные под Graphite Indigo." /><div className="theme-options">{[
         { id: 'light' as const, label: 'Светлая', icon: <Sun size={18} /> }, { id: 'dark' as const, label: 'Тёмная', icon: <Moon size={18} /> }, { id: 'system' as const, label: 'Системная', icon: <Monitor size={18} /> },
       ].map((option) => <button key={option.id} className={`theme-option ${themeMode === option.id ? 'active' : ''}`} aria-pressed={themeMode === option.id} onClick={() => setThemeMode(option.id)}>{option.icon}<span>{option.label}</span>{themeMode === option.id && <Check size={15} />}</button>)}</div><p className="settings-note">{themeMode === 'system' ? 'Тема следует системной настройке устройства.' : 'Выбранный режим сохраняется на этом устройстве.'}</p></section>
-      <section className="settings-card surface-panel"><SectionHeading eyebrow="ЛОКАЛЬНЫЕ НАСТРОЙКИ" title="Город" description="Пока хранится только для вашего удобства. Региональная доставка в текущем web-UI не рассчитывается." /><label className="profile-input-label">Город<input value={city} maxLength={80} onChange={(event) => setCity(event.target.value)} placeholder="Например, Изобильный" /></label><div className="settings-note"><MapPin size={14} />Изменение города не меняет API-поиск и не обещает доставку.</div></section>
-      <section className="settings-card surface-panel"><SectionHeading eyebrow="ТОЛЬКО ИЗ РЕАЛЬНЫХ ОТВЕТОВ" title="Предпочитаемые магазины" description={knownStores.length ? 'Список сформирован из ответов источников, ранее полученных в этом браузере.' : 'Здесь появятся источники только после реального ответа API.'} />{knownStores.length ? <div className="store-preferences">{knownStores.map((store) => <label key={store} className="check-row"><input type="checkbox" checked={preferredSources.includes(store)} onChange={() => onToggleSource(store)} /><span>{store}</span></label>)}<p className="settings-note">Выбранные источники отправляются как `sources` в последующих поисках и сравнениях.</p></div> : <div className="settings-empty"><Store size={18} /><span>Пока нет списка подтверждённых источников.</span></div>}</section>
+      <section className="settings-card surface-panel"><SectionHeading eyebrow="ЛОКАЛЬНЫЕ НАСТРОЙКИ" title="Город" description="Пока хранится только для вашего удобства. Региональная доставка в текущем web-UI не рассчитывается." /><label className="profile-input-label">Город<input value={city} maxLength={80} onChange={(event) => setCity(event.target.value)} placeholder="Москва" /></label><div className="settings-note"><MapPin size={14} />Изменение города не меняет API-поиск и не обещает доставку.</div></section>
+      <section className="settings-card surface-panel"><SectionHeading eyebrow="ВОЗМОЖНОСТИ ИЗ API" title="Предпочитаемые источники" description="Выбор формируется только из текущего searchable-инвентаря, который вернул API." />{sourceInventoryError && <p className="settings-note" role="status">{sourceInventoryError}</p>}{knownStores.length ? <div className="store-preferences"><button type="button" className="text-action" onClick={onAllSources}>Все доступные источники</button>{knownStores.map((store) => <label key={store} className="check-row"><input type="checkbox" checked={preferredSources.includes(store)} onChange={() => onToggleSource(store)} /><span>{store}</span></label>)}<p className="settings-note">Без ограничений поиск использует все источники, которые API считает доступными. Явный список ограничивает запрос только выбранными источниками.</p></div> : <div className="settings-empty"><Store size={18} /><span>API пока не вернул список источников для выбора.</span></div>}</section>
       <section className="premium-card glass-panel"><div className="premium-icon"><Camera size={21} /></div><div><span className="eyebrow">ПОДПИСКА</span><h3>Поиск по фото</h3><p>Подписочный доступ к поиску по изображению готовится. Оформление, тарифы и цена пока не подключены.</p></div></section>
     </div><aside className="profile-aside"><section className="quick-links surface-panel"><span className="eyebrow">ВАШ BUYWISE</span><button onClick={onHistory}><Clock3 size={17} /><span>История поиска</span><ArrowRight size={16} /></button><div className="quick-counts"><div><Heart size={16} /><b>{favoritesCount}</b><span>избранное</span></div><div><ShoppingBag size={16} /><b>{cartCount}</b><span>в корзине</span></div></div></section><section className="privacy-note"><ShieldCheck size={18} /><div><b>Без аккаунта</b><p>Списки, история и настройки не отправляются на сервер BUYWISE. Очистка данных браузера может их удалить.</p></div></section></aside></div>
   </section>;

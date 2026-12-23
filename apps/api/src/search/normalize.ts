@@ -41,15 +41,16 @@ export function codeDigits(code: string): string {
  */
 export function parseCommonOptions(body: Record<string, unknown>): CommonSearchOptions {
   const { sources, inStockOnly } = body;
-  if (sources !== undefined && (!Array.isArray(sources) || sources.some((s) => typeof s !== 'string' || s.length > 80))) {
-    throw new SearchValidationError('invalid_sources', 'Некорректный список магазинов.');
+  if (sources !== undefined && (!Array.isArray(sources) || sources.length === 0 || sources.some((s) => typeof s !== 'string' || s.length > 80))) {
+    throw new SearchValidationError('invalid_sources', 'Выберите хотя бы один источник или не ограничивайте поиск источниками.');
   }
   if (inStockOnly !== undefined && typeof inStockOnly !== 'boolean') {
     throw new SearchValidationError('invalid_filter', 'Некорректный фильтр наличия.');
   }
   return {
     ...(Array.isArray(sources) && sources.length ? { sources: sources as string[] } : {}),
-    ...(inStockOnly === true ? { inStockOnly: true } : {}),
+    // Stock-only is a server policy: client false/omission cannot disable it.
+    inStockOnly: true,
   };
 }
 

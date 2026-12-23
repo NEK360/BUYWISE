@@ -16,8 +16,7 @@ import { GlassContainer } from '../../components/GlassContainer';
 import { ModeSegment } from './ModeSegment';
 import { useShopStore } from '../../stores/useShopStore';
 import { useSearchStore } from '../../stores/useSearchStore';
-import { sourcesForKeys, MARKETPLACE_OPTIONS } from '../marketplaces/marketplaces';
-import { titleForKey } from '../marketplaces/marketplaces';
+import { getAvailableSources, optionsForSources, setAvailableSources, sourcesForKeys } from '../marketplaces/marketplaces';
 import type { SearchMode } from '../../types/offer';
 import { useReduceMotion } from '../../hooks/useAccessibility';
 import { apiClient } from '../../api/client';
@@ -67,26 +66,41 @@ function SectionLabel({ children }: { children: string }) {
 /** Multi-select chip row of marketplaces (shared by text/link/sku screens). */
 function MarketplacePicker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
   const theme = useTheme();
+  const [options, setOptions] = useState(() => optionsForSources(getAvailableSources()));
+  const [inventoryError, setInventoryError] = useState('');
+  useEffect(() => {
+    let active = true;
+    void apiClient.marketplaces().then(({ searchable }) => {
+      setAvailableSources(searchable);
+      if (active) { setOptions(optionsForSources(searchable)); setInventoryError(''); }
+    }).catch(() => {
+      if (active) setInventoryError('Не удалось получить текущий список источников API. Доступность магазинов не предполагается.');
+    });
+    return () => { active = false; };
+  }, []);
+  const selected = (key: string) => value.length === 0 || value.includes(key);
+  const toggle = (key: string) => {
+    const nowSelected = selected(key);
+    if (nowSelected && value.length === 0) {
+      if (options.length > 1) onChange(options.map((item) => item.key).filter((item) => item !== key));
+      return;
+    }
+    if (nowSelected && value.length === 1) return;
+    onChange(nowSelected ? value.filter((item) => item !== key) : [...value, key]);
+  };
   return (
     <View>
-      <SectionLabel>Маркетплейсы</SectionLabel>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm }}>
-        {MARKETPLACE_OPTIONS.map((o) => {
-          const selected = value.includes(o.key);
-          return (
-            <FilterChip
-              key={o.key}
-              label={o.title}
-              selected={selected}
-              onPress={() => onChange(selected ? value.filter((k) => k !== o.key) : [...value, o.key])}
-            />
-          );
-        })}
-      </View>
+      <SectionLabel>Источники из API</SectionLabel>
+      {options.length ? <>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm }}>
+          {options.map((option) => <FilterChip key={option.key} label={option.title} selected={selected(option.key)} onPress={() => toggle(option.key)} />)}
+        </View>
+        <View style={{ marginTop: theme.spacing.sm }}><FilterChip label="Все доступные" selected={value.length === 0} onPress={() => onChange([])} /></View>
+      </> : <Text style={theme.typography.caption}>Список появится после ответа API.</Text>}
       <Text style={[theme.typography.caption, { marginTop: theme.spacing.sm }]}>
-        {value.length === 0
-          ? 'Выбираются все доступные магазины сервера.'
-          : `Выбрано: ${value.map(titleForKey).join(', ')}`}
+        {inventoryError || (value.length > 0 && !options.some((option) => value.includes(option.key))
+          ? 'Сохранённые источники больше не входят в список API. Верните «Все доступные» или выберите текущие источники.'
+          : value.length === 0 ? 'Поиск охватит все источники, которые API сообщает как доступные.' : `Выбрано источников: ${value.length}. Нельзя снять выбор с последнего.`)}
       </Text>
     </View>
   );
@@ -140,7 +154,6 @@ export function TextSearchScreen() {
   const [query, setQuery] = useState('');
   const [budget, setBudget] = useState('');
   const [marketplaces, setMarketplaces] = useState<string[]>(() => nowSettings());
-  const [inStockOnly, setInStockOnly] = useState(false);
   const valid = query.trim().length >= 2;
   const budgetValue = budget.trim() ? Number(budget.replace(/[^\d]/g, '')) : null;
   const budgetValid = budgetValue === null || (Number.isFinite(budgetValue) && budgetValue >= 1 && budgetValue <= MAX_BUDGET_RUB);
@@ -152,8 +165,8 @@ export function TextSearchScreen() {
     useSearchStore.getState().start({
       mode: 'text',
       query: trimmed,
-      sources: sourcesForKeys(marketplaces),
-      inStockOnly: inStockOnly || undefined,
+      sources: sourcesForKeys(marketplaces, getAvailableSources()),
+      inStockOnly: true,
     });
     useSearchStore.getState().setFilters({
       maxPriceRub: budgetValid ? budgetValue : null,
@@ -216,7 +229,7 @@ export function TextSearchScreen() {
         ) : null}
         <BudgetField value={budget} onChange={setBudget} />
         <MarketplacePicker value={marketplaces} onChange={setMarketplaces} />
-        <FilterChip label="Только в наличии" selected={inStockOnly} onPress={() => setInStockOnly((v) => !v)} />
+        <Text style={[theme.typography.caption, { color: theme.colors.textSecondary }]}>Показываем только предложения с подтверждённым наличием.</Text>
         <AddToCartButton
           variant="primary"
           label={valid && budgetValid ? 'Найти' : 'Найти'}
@@ -321,7 +334,7 @@ export function PhotoSearchScreen() {
       photoUri: photo.uri,
       photoBase64: photo.base64,
       photoMimeType: photo.mimeType ?? 'image/jpeg',
-      sources: sourcesForKeys(nowSettings()),
+      sources: sourcesForKeys(nowSettings(), getAvailableSources()),
     });
     router.push('/photo-processing');
   };
@@ -462,7 +475,7 @@ export function LinkSearchScreen() {
   const submit = () => {
     if (!valid) return;
     useShopStore.getState().addHistory({ mode: 'link', label: 'Поиск по ссылке', url: url.trim() });
-    useSearchStore.getState().start({ mode: 'link', url: url.trim(), sources: sourcesForKeys(marketplaces) });
+    useSearchStore.getState().start({ mode: 'link', url: url.trim(), sources: sourcesForKeys(marketplaces, getAvailableSources()) });
     router.push('/processing');
   };
 
@@ -553,6 +566,15 @@ export function SkuSearchScreen() {
   const [code, setCode] = useState('');
   const [marketplaces, setMarketplaces] = useState<string[]>(() => nowSettings());
   const [storeHint, setStoreHint] = useState<string | null>(null);
+  const [marketplaceOptions, setMarketplaceOptions] = useState(() => optionsForSources(getAvailableSources()));
+  useEffect(() => {
+    let active = true;
+    void apiClient.marketplaces().then(({ searchable }) => {
+      setAvailableSources(searchable);
+      if (active) setMarketplaceOptions(optionsForSources(searchable));
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
   const valid = code.trim().length >= 3;
 
   const submit = () => {
@@ -562,7 +584,7 @@ export function SkuSearchScreen() {
       mode: 'sku',
       code: code.trim(),
       storeHint,
-      sources: sourcesForKeys(marketplaces),
+      sources: sourcesForKeys(marketplaces, getAvailableSources()),
       query: code.trim(),
     });
     router.push('/processing');
@@ -612,7 +634,7 @@ export function SkuSearchScreen() {
           <SectionLabel>Магазин (необязательно)</SectionLabel>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm }}>
             <FilterChip label="Не указано" selected={storeHint === null} onPress={() => setStoreHint(null)} />
-            {MARKETPLACE_OPTIONS.map((o) => (
+            {marketplaceOptions.map((o) => (
               <FilterChip
                 key={o.key}
                 label={o.title}

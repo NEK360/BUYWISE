@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeProductCode, codeDigits, capUpstreamQuery } from '../src/search/normalize.ts';
+import { normalizeProductCode, codeDigits, capUpstreamQuery, parseCommonOptions } from '../src/search/normalize.ts';
 import { ConcurrencyGate, McpBusyError } from '../src/mcp.ts';
 import { resolveMarketplaceUrl, unsupportedUrlError } from '../src/search/link.ts';
 import { classifyOffers } from '../src/search/match.ts';
@@ -15,6 +15,12 @@ import {
 import { SearchPipeline, type MarketplaceCaller } from '../src/search/pipeline.ts';
 import { JobStore, runSearchJob } from '../src/search/jobs.ts';
 import { SearchPipelineError } from '../src/search/types.ts';
+
+test('server policy always enables stock-only and rejects explicitly empty source selections', () => {
+  assert.deepEqual(parseCommonOptions({ inStockOnly: false }), { inStockOnly: true });
+  assert.deepEqual(parseCommonOptions({}), { inStockOnly: true });
+  assert.throws(() => parseCommonOptions({ sources: [] }), /Выберите хотя бы один источник/);
+});
 
 const jpegBase64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]).toString('base64');
 const pngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]).toString('base64');
@@ -41,11 +47,11 @@ const comparePayload = {
   server_version: '3.1.1',
   offers: [
     { source: 'ozon', product_id: '123456789', title: 'iPhone 15 128GB черный', price_rub: 54_990, url: 'https://www.ozon.ru/product/iphone-15-123456789/', in_stock: true, currency: 'rub', image_url: 'https://cdn.example/a.jpg', rating: 4.8, rating_count: 120 },
-    { source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' },
-    { source: 'dns', title: 'Чехол для iPhone 15', currency: 'rub', price_rub: 990, url: 'https://www.dns-shop.ru/product/1/' },
+    { source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx', in_stock: true },
+    { source: 'dns', title: 'Чехол для iPhone 15', currency: 'rub', price_rub: 990, url: 'https://www.dns-shop.ru/product/1/', in_stock: true },
   ],
-  cheapest: { source: 'dns', title: 'Чехол для iPhone 15', currency: 'rub', price_rub: 990 },
-  cheapest_comparable: { source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' },
+  cheapest: { source: 'dns', title: 'Чехол для iPhone 15', currency: 'rub', price_rub: 990, in_stock: true },
+  cheapest_comparable: { source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx', in_stock: true },
   source_outcomes: [
     { source: 'ozon', status: 'ok', offers_returned: 1, elapsed_ms: 812, observed_at: '2026-12-22T10:00:00Z', warnings: [] },
     { source: 'wildberries', status: 'ok', offers_returned: 1, elapsed_ms: 934, observed_at: '2026-12-22T10:00:01Z', retryable: false, warnings: [] },
@@ -151,6 +157,23 @@ test('text pipeline preserves legacy intent fields and adds mode', async () => {
   assert.equal(result.priceSpreadRub, 2_000);
   assert.equal(result.serverVersion, '3.1.1');
   assert.equal(caller.calls[0]?.name, 'compare_prices');
+  assert.equal(caller.calls[0]?.args.in_stock_only, true);
+});
+
+test('search pipeline excludes false and unknown stock from returned offers and winner fields', async () => {
+  const payload = { ...comparePayload,
+    offers: [
+      { source: 'unknown-store', title: 'No stock field', currency: 'rub', price_rub: 100 },
+      { source: 'out-store', title: 'Unavailable', currency: 'rub', price_rub: 90, in_stock: false },
+    ],
+    cheapest: { source: 'unknown-store', title: 'No stock field', currency: 'rub', price_rub: 100 },
+    cheapest_comparable: { source: 'unknown-store', title: 'No stock field', currency: 'rub', price_rub: 100 },
+  };
+  const pipeline = new SearchPipeline(fakeCaller(() => payload), null);
+  const result = await pipeline.executeText({ mode: 'text', query: 'товар' });
+  assert.deepEqual(result.offers, []);
+  assert.equal(result.cheapest, null);
+  assert.equal(result.cheapestComparable, null);
 });
 
 test('typed query understanding corrects only a high-confidence contextual typo and preserves the text API shape', async () => {
@@ -167,10 +190,10 @@ test('text search promotes explicit model and configuration evidence without cla
   const payload = {
     query: 'Samsung Galaxy S24 256GB',
     offers: [
-      { source: 'store', title: 'Samsung Galaxy S24 FE 256GB', currency: 'rub', price_rub: 10000, url: 'https://shop.example/wrong' },
-      { source: 'store', title: 'Samsung Galaxy S24 256GB', currency: 'rub', price_rub: 20000, url: 'https://shop.example/right' },
+      { source: 'store', title: 'Samsung Galaxy S24 FE 256GB', currency: 'rub', price_rub: 10000, url: 'https://shop.example/wrong', in_stock: true },
+      { source: 'store', title: 'Samsung Galaxy S24 256GB', currency: 'rub', price_rub: 20000, url: 'https://shop.example/right', in_stock: true },
     ],
-    cheapest: { source: 'store', title: 'Samsung Galaxy S24 FE 256GB', currency: 'rub', price_rub: 10000 },
+    cheapest: { source: 'store', title: 'Samsung Galaxy S24 FE 256GB', currency: 'rub', price_rub: 10000, in_stock: true },
     cheapest_comparable: null,
     source_outcomes: [{ source: 'store', status: 'ok', offers_returned: 2 }],
     sources_queried: ['store'],
@@ -217,8 +240,8 @@ test('link pipeline maps source card, comparable set and savings', async () => {
     source_price_native: 54_990,
     source_price_kind: 'regular',
     source_in_stock: true,
-    best_alternative: { source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' },
-    cheaper_comparable_offers: [{ source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' }],
+    best_alternative: { source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx', in_stock: true },
+    cheaper_comparable_offers: [{ source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx', in_stock: true }],
     savings_rub: 2000,
     savings_pct: 3.64,
     warnings: [],
@@ -229,8 +252,8 @@ test('link pipeline maps source card, comparable set and savings', async () => {
       sources_ok: ['wildberries', 'dns'],
       server_version: '3.1.1',
       offers: [
-        { source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx' },
-        { source: 'dns', title: 'Референсный iPhone 15', currency: 'rub', price_rub: 56_990, url: 'https://www.dns-shop.ru/product/2/' },
+        { source: 'wildberries', product_id: '777', title: 'Смартфон Apple iPhone 15 128 ГБ', currency: 'rub', price_rub: 52_990, url: 'https://www.wildberries.ru/catalog/777/detail.aspx', in_stock: true },
+        { source: 'dns', title: 'Референсный iPhone 15', currency: 'rub', price_rub: 56_990, url: 'https://www.dns-shop.ru/product/2/', in_stock: true },
       ],
       source_outcomes: [{ source: 'wildberries', status: 'ok', offers_returned: 1, observed_at: '2026-12-22T10:00:00Z' }],
       warnings: [],
@@ -290,13 +313,13 @@ test('passes strict currency provenance from MCP structuredContent through every
   const caller = fakeCaller(() => ({
     query: 'sample', complete: true, warnings: [], source_outcomes: [],
     offers: [
-      { source: 'store-a', title: 'Explicit', currency: 'rub', currency_explicit: true, price_rub: 100 },
-      { source: 'store-b', title: 'Defaulted', currency: 'rub', currency_explicit: false, price_rub: 200 },
-      { source: 'store-c', title: 'Legacy', currency: 'rub', price_rub: 300 },
-      { source: 'store-d', title: 'Malformed', currency: 'rub', currency_explicit: 'true', price_rub: 400 },
+      { source: 'store-a', title: 'Explicit', currency: 'rub', currency_explicit: true, price_rub: 100, in_stock: true },
+      { source: 'store-b', title: 'Defaulted', currency: 'rub', currency_explicit: false, price_rub: 200, in_stock: true },
+      { source: 'store-c', title: 'Legacy', currency: 'rub', price_rub: 300, in_stock: true },
+      { source: 'store-d', title: 'Malformed', currency: 'rub', currency_explicit: 'true', price_rub: 400, in_stock: true },
     ],
-    cheapest: { source: 'store-a', title: 'Explicit', currency: 'rub', currency_explicit: true, price_rub: 100 },
-    cheapest_comparable: { source: 'store-b', title: 'Defaulted', currency: 'rub', currency_explicit: false, price_rub: 200 },
+    cheapest: { source: 'store-a', title: 'Explicit', currency: 'rub', currency_explicit: true, price_rub: 100, in_stock: true },
+    cheapest_comparable: { source: 'store-b', title: 'Defaulted', currency: 'rub', currency_explicit: false, price_rub: 200, in_stock: true },
   }));
   const result = await new SearchPipeline(caller, null).executeText({ mode: 'text', query: 'sample' });
   assert.deepEqual(Object.fromEntries(result.offers.map((offer) => [offer.title, offer.currencyExplicit])), { Explicit: true, Defaulted: false, Legacy: null, Malformed: null });
@@ -438,9 +461,9 @@ test('normalizes source outcomes, preserves partial results, and downgrades inco
     query: 'наушники',
     complete: true, // upstream claims finished coverage...
     offers: [
-      { source: 'yandex_market', title: 'Наушники X', price_rub: 3990, url: 'https://market.yandex.ru/p/1', currency: 'rub' },
+      { source: 'yandex_market', title: 'Наушники X', price_rub: 3990, url: 'https://market.yandex.ru/p/1', currency: 'rub', in_stock: true },
     ],
-    cheapest_comparable: { source: 'yandex_market', title: 'Наушники X', price_rub: 3990, url: 'https://market.yandex.ru/p/1', currency: 'rub' },
+    cheapest_comparable: { source: 'yandex_market', title: 'Наушники X', price_rub: 3990, url: 'https://market.yandex.ru/p/1', currency: 'rub', in_stock: true },
     source_outcomes: [
       // ...but three of four sources actually failed (WB edge 403 like production):
       { source: 'wildberries', status: 'BLOCKED', error_code: 'http_403', message: 'HTTP 403 from edge', elapsed_ms: 812, offers_returned: 0 },

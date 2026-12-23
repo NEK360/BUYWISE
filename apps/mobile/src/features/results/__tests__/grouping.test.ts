@@ -63,7 +63,7 @@ describe('applyFilters / sortOffers', () => {
   ];
 
   it('filters by budget (unknown price excluded, never treated as 0)', () => {
-    expect(applyFilters(items, { ...DEFAULT_FILTERS, maxPriceRub: 1000 }).map((o) => o.stableKey)).toEqual(['a']);
+    expect(applyFilters(items, { ...DEFAULT_FILTERS, inStockOnly: false, maxPriceRub: 1000 }).map((o) => o.stableKey)).toEqual(['a']);
   });
 
   it('filters by stores and stock', () => {

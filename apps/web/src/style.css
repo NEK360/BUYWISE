@@ -71,3 +71,11 @@
   :root{--page-width:1380px}
   .hero-section{gap:64px}
 }
+
+/* Stage 14 compact city control and search-flow diagnostics. */
+.city-chooser{display:flex;align-items:center;gap:7px;max-width:100%;text-align:left;color:var(--text-secondary)}
+.city-chooser input{width:150px;min-height:34px;padding:0 10px;border:1px solid var(--border);border-radius:10px;background:var(--surface);color:var(--text-primary);font:inherit}
+.city-chooser input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.source-status{margin:0 1px 12px}
+.source-status.ready{color:var(--warning);border-color:color-mix(in srgb,var(--warning) 35%,var(--border));background:color-mix(in srgb,var(--warning) 8%,var(--surface))}
+@media(max-width:760px){.city-chooser{font-size:10px}.city-chooser input{width:135px}.search-intro{gap:9px}}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadCart, loadFavorites, loadHistory, loadPreferredSources, recordSearch } from '../src/storage.ts';
+import { loadCart, loadCity, loadFavorites, loadHistory, loadPreferredSources, recordSearch } from '../src/storage.ts';
 import type { SearchHistoryItem } from '../src/types.ts';
 
 function withStorage<T>(run: (data: Map<string, string>) => T): T {
@@ -31,6 +31,12 @@ test('corrupt local browser data degrades to empty lists', () => withStorage((da
   assert.deepEqual(loadFavorites(), []);
   assert.deepEqual(loadHistory(), []);
   assert.deepEqual(loadPreferredSources(), []);
+}));
+
+test('defaults the editable local city to Moscow and retains a saved city', () => withStorage((data) => {
+  assert.equal(loadCity(), 'Москва');
+  data.set('buywise-city-v1', JSON.stringify('Казань'));
+  assert.equal(loadCity(), 'Казань');
 }));
 
 test('records actual search history by mode and de-duplicates prior matching queries', () => {

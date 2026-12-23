@@ -10,7 +10,7 @@ export interface SearchInput {
 
 export interface SearchApiRequest {
   endpoint: string;
-  payload: Record<string, string | string[]>;
+  payload: Record<string, string | string[] | boolean>;
 }
 
 /** Map the four existing UI modes to the API's existing routes and request keys. */
@@ -38,5 +38,6 @@ export function buildSearchApiRequest(input: SearchInput): SearchApiRequest {
       break;
   }
   if (input.sources?.length) payload.sources = input.sources;
+  payload.inStockOnly = true;
   return { endpoint, payload };
 }

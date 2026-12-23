@@ -26,7 +26,7 @@ export const DEFAULT_FILTERS: ResultFilters = {
   minRating: null,
   matchCategory: 'all',
   stores: [],
-  inStockOnly: false,
+  inStockOnly: true,
   sort: 'relevance',
 };
 

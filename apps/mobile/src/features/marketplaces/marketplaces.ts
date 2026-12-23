@@ -1,45 +1,28 @@
-/**
- * Marketplace preference options.
- * `key` is the locally stored preference id; `sourceId` is sent to the backend
- * `sources` parameter only when the user picks a subset. Source ids are the
- * canonical upstream registry names (verified against ru-marketplace-mcp
- * sources_core.py at Stage 3; see docs/architecture/MARKETPLACE_STATUS.md).
- * Default (empty selection) sends no `sources` — the server queries all
- * sources it actually has available.
- */
+let currentSearchableSources: string[] = [];
+
+export function setAvailableSources(sources: string[]): void {
+  currentSearchableSources = [...new Set(sources)];
+}
+
+export function getAvailableSources(): string[] {
+  return [...currentSearchableSources];
+}
+
 export interface MarketplaceOption {
   key: string;
   title: string;
   sourceId: string;
 }
 
-export const MARKETPLACE_OPTIONS: MarketplaceOption[] = [
-  { key: 'wb', title: 'Wildberries', sourceId: 'wildberries' },
-  { key: 'ozon', title: 'Ozon', sourceId: 'ozon' },
-  { key: 'yandex', title: 'Яндекс Маркет', sourceId: 'yandex_market' },
-  { key: 'megamarket', title: 'Мегамаркет', sourceId: 'megamarket' },
-  { key: 'dns', title: 'DNS', sourceId: 'dns' },
-  { key: 'citilink', title: 'Ситилинк', sourceId: 'citilink' },
-  { key: 'mvideo', title: 'М.Видео', sourceId: 'mvideo' },
-  { key: 'lamoda', title: 'Lamoda', sourceId: 'lamoda' },
-  { key: 'aliexpress', title: 'AliExpress', sourceId: 'aliexpress' },
-  { key: 'avito', title: 'Авито', sourceId: 'avito' },
-  { key: 'eldorado', title: 'Эльдорадо', sourceId: 'eldorado' },
-  { key: 'nix', title: 'Nix', sourceId: 'nix' },
-  { key: 'regard', title: 'Регард', sourceId: 'regard' },
-  { key: 'onlinetrade', title: 'ОнлайнТрейд', sourceId: 'onlinetrade' },
-];
-
-export function sourcesForKeys(keys: string[]): string[] | undefined {
-  if (!keys.length) return undefined;
-  const known = new Set(MARKETPLACE_OPTIONS.map((o) => o.key));
-  const ids = keys
-    .filter((k) => known.has(k))
-    .map((k) => MARKETPLACE_OPTIONS.find((o) => o.key === k)?.sourceId)
-    .filter((v): v is string => Boolean(v));
-  return ids.length ? ids : undefined;
+/** Options must originate in the API inventory, never a client-side guess. */
+export function optionsForSources(searchable: string[]): MarketplaceOption[] {
+  return [...new Set(searchable)].map((sourceId) => ({ key: sourceId, title: sourceId, sourceId }));
 }
 
-export function titleForKey(key: string): string {
-  return MARKETPLACE_OPTIONS.find((o) => o.key === key)?.title ?? key;
+/** Empty preferences mean all sources the API currently reports as searchable. */
+export function sourcesForKeys(keys: string[], searchable: string[] = []): string[] | undefined {
+  if (!keys.length) return undefined;
+  const available = new Set(searchable);
+  const selected = [...new Set(keys)].filter((key) => available.has(key));
+  return selected;
 }

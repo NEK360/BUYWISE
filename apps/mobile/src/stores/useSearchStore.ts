@@ -42,7 +42,7 @@ export const useSearchStore = create<SearchState>((set, get) => ({
 
   start(request) {
     activeController?.abort();
-    set({ request, status: 'idle', result: null, error: null, filters: DEFAULT_FILTERS });
+    set({ request: { ...request, inStockOnly: true }, status: 'idle', result: null, error: null, filters: { ...DEFAULT_FILTERS, inStockOnly: true } });
   },
 
   async execute() {

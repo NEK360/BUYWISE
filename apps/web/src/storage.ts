@@ -66,8 +66,8 @@ export const loadThemeMode = (): ThemeMode => {
 };
 export const saveThemeMode = (mode: ThemeMode) => writeJson(KEYS.theme, mode);
 export function loadCity(): string {
-  const city = readJson<unknown>(KEYS.city, '');
-  return typeof city === 'string' ? city.slice(0, 80) : '';
+  const city = readJson<unknown>(KEYS.city, 'Москва');
+  return typeof city === 'string' && city.trim() ? city.slice(0, 80) : 'Москва';
 }
 export const saveCity = (city: string) => writeJson(KEYS.city, city);
 export function loadPreferredSources(): string[] {

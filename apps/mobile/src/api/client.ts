@@ -15,9 +15,10 @@ export function resolveApiBaseUrl(envUrl?: string, platform: typeof Platform.OS 
   // Expo Web has no emulator loopback address. Use a same-origin /api route
   // (or configure EXPO_PUBLIC_BUYWISE_API_URL) rather than sending the user's
   // browser to its own localhost, which is not the sandbox/API host.
+  // Native builds must receive an explicit public API URL at build time.
+  // Emulator/loopback defaults silently target the wrong host on real devices.
   if (platform === 'web') return '';
-  if (platform === 'android') return 'http://10.0.2.2:3001';
-  return 'http://localhost:3001';
+  return '';
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();
@@ -40,6 +41,9 @@ export class BuywiseApiClient {
     init: RequestInit,
     opts: RequestOptions = {},
   ): Promise<{ status: number; body: unknown; headers: Headers }> {
+    if (!this.baseUrl && Platform.OS !== 'web') {
+      throw new ApiError('configuration', 'Адрес API не настроен для этой сборки. Укажите EXPO_PUBLIC_BUYWISE_API_URL и пересоберите приложение.', { code: 'api_url_missing' });
+    }
     const timeoutMs = opts.timeoutMs ?? 180_000;
     const controller = new AbortController();
     let timedOut = false;
@@ -98,7 +102,7 @@ export class BuywiseApiClient {
           : headerRetry && Number.isFinite(Number(headerRetry))
             ? Number(headerRetry)
             : null;
-      throw new ApiError(response.status === 400 ? 'validation' : 'backend', message, {
+      throw new ApiError(response.status === 400 ? 'validation' : 'http', message, {
         status: response.status,
         code: typeof rec.code === 'string' ? rec.code : undefined,
         retryAfterS,
@@ -115,8 +119,8 @@ export class BuywiseApiClient {
         method: 'POST',
         body: JSON.stringify({
           query: request.query,
-          ...(request.sources?.length ? { sources: request.sources } : {}),
-          ...(request.inStockOnly !== undefined ? { inStockOnly: request.inStockOnly } : {}),
+          ...(request.sources !== undefined ? { sources: request.sources } : {}),
+          inStockOnly: true,
         }),
       },
       opts,
@@ -126,8 +130,8 @@ export class BuywiseApiClient {
 
   private commonOptions(request: { sources?: string[]; inStockOnly?: boolean }): Record<string, unknown> {
     return {
-      ...(request.sources?.length ? { sources: request.sources } : {}),
-      ...(request.inStockOnly !== undefined ? { inStockOnly: request.inStockOnly } : {}),
+      ...(request.sources !== undefined ? { sources: request.sources } : {}),
+      inStockOnly: true,
     };
   }
 
@@ -162,7 +166,7 @@ export class BuywiseApiClient {
   async createSearchJob(request: JobSearchRequest, opts: RequestOptions = {}): Promise<{ jobId: string }> {
     const { body } = await this.requestJson(
       '/api/search/jobs',
-      { method: 'POST', body: JSON.stringify(request) },
+      { method: 'POST', body: JSON.stringify({ ...request, inStockOnly: true }) },
       { timeoutMs: 90_000, ...opts },
     );
     const jobId = (body as RawSearchJob | null)?.id ?? (body as { jobId?: unknown } | null)?.jobId;
@@ -233,6 +237,15 @@ export class BuywiseApiClient {
   }
 
   /** GET /api/features — access is supplied by the server and defaults to denied for paid features. */
+  async marketplaces(opts: RequestOptions = {}): Promise<{ searchable: string[] }> {
+    const { body } = await this.requestJson('/api/marketplaces', { method: 'GET' }, { timeoutMs: 15_000, ...opts });
+    const searchable = (body as { searchable?: unknown } | null)?.searchable;
+    if (!Array.isArray(searchable) || searchable.some((source) => typeof source !== 'string')) {
+      throw new ApiError('backend', 'Сервер вернул некорректный список источников.', { code: 'invalid_marketplace_inventory' });
+    }
+    return { searchable };
+  }
+
   async featureAccess(opts: RequestOptions = {}): Promise<FeatureAccessSnapshot | null> {
     try {
       const { body } = await this.requestJson('/api/features', { method: 'GET' }, { timeoutMs: 4_000, ...opts });

@@ -1,4 +1,5 @@
 import { Pressable, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassContainer } from './GlassContainer';
 import { Icon } from './Icon';
@@ -10,9 +11,22 @@ import { TABS } from '../navigation/tabs';
  * Floating Liquid Glass bottom navigation (4 tabs).
  * Receives React Navigation tab-bar props from Expo Router's <Tabs tabBar>.
  */
-export function GlassTabBar({ state, navigation }: any) {
+interface GlassTabBarProps {
+  state: { routes: Array<{ name: string; key: string; params?: object }>; index: number };
+  navigation?: {
+    emit?: (event: { type: 'tabPress'; target: string; canPreventDefault: true }) => { defaultPrevented?: boolean };
+    navigate?: (name: string, params?: object) => void;
+  };
+  emitter?: { emit: (event: { type: 'tabPress'; target: string; canPreventDefault: true }) => { defaultPrevented?: boolean } };
+  navigateToTab?: (routeKey: string) => void;
+  insets?: { bottom?: number };
+}
+
+export function GlassTabBar({ state, navigation, emitter, navigateToTab, insets: expoInsets }: GlassTabBarProps) {
+  const router = useRouter();
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
+  const safeInsets = useSafeAreaInsets();
+  const bottomInset = expoInsets?.bottom ?? safeInsets.bottom;
   const cartCount = useShopStore((s) => s.cart.reduce((sum, c) => sum + c.qty, 0));
   const focusedName = state.routes[state.index]?.name as string | undefined;
 
@@ -25,7 +39,7 @@ export function GlassTabBar({ state, navigation }: any) {
         right: 0,
         bottom: 0,
         paddingHorizontal: theme.spacing.xl,
-        paddingBottom: 10 + insets.bottom,
+        paddingBottom: 10 + bottomInset,
       }}
     >
       <GlassContainer radius={theme.radii.xxl} style={{ height: 74 }}>
@@ -33,16 +47,20 @@ export function GlassTabBar({ state, navigation }: any) {
           {TABS.map((tab) => {
             const focused = focusedName === tab.name;
             const color = focused ? theme.colors.accent : theme.colors.textSecondary;
-            const route = state.routes.find((r: any) => r.name === tab.name);
+            const route = state.routes.find((r) => r.name === tab.name);
             const onPress = () => {
               if (!route) return;
-              const event = navigation.emit({
-                type: 'tabPress',
-                target: route.key,
-                canPreventDefault: true,
-              });
-              if (!focused && !event.defaultPrevented) {
+              // Expo Router SDK 58 supplies `emitter` + `navigateToTab`, not the
+              // React Navigation `{ navigation }` pair used by older adapters.
+              const emit = emitter?.emit ?? navigation?.emit;
+              const event = emit?.({ type: 'tabPress', target: route.key, canPreventDefault: true });
+              if (focused || event?.defaultPrevented) return;
+              if (navigateToTab) {
+                navigateToTab(route.key);
+              } else if (navigation?.navigate) {
                 navigation.navigate(route.name, route.params);
+              } else {
+                router.navigate(`/(tabs)/${route.name}` as never);
               }
             };
             return (

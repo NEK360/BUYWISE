@@ -53,6 +53,30 @@ describe('GlassTabBar', () => {
     expect(navigation.navigate).toHaveBeenCalledWith('favorites', undefined);
   });
 
+  it('uses Expo Router SDK tab-bar emitter and navigateToTab route-key contract', async () => {
+    const emitter = { emit: jest.fn(() => ({ defaultPrevented: false })) };
+    const navigateToTab = jest.fn();
+    await render(
+      <ThemeProvider>
+        <GlassTabBar state={{ routes, index: 0 }} emitter={emitter} navigateToTab={navigateToTab} insets={{ bottom: 7 }} />
+      </ThemeProvider>,
+    );
+    await fireEvent.press(screen.getByLabelText('Корзина'));
+    expect(emitter.emit).toHaveBeenCalledWith({ type: 'tabPress', target: 'k-cart', canPreventDefault: true });
+    expect(navigateToTab).toHaveBeenCalledWith('k-cart');
+  });
+
+  it('falls back to Expo Router when navigation is missing from tab-bar props', async () => {
+    const router = require('expo-router').useRouter();
+    await render(
+      <ThemeProvider>
+        <GlassTabBar state={{ routes, index: 0 }} />
+      </ThemeProvider>,
+    );
+    await fireEvent.press(screen.getByLabelText('Корзина'));
+    expect(router.navigate).toHaveBeenCalledWith('/(tabs)/cart');
+  });
+
   it('does not navigate when the focused tab is pressed', async () => {
     const navigation = {
       emit: jest.fn(() => ({ defaultPrevented: false })),

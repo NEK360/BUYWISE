@@ -1,4 +1,5 @@
 export type ApiErrorKind =
+  | 'configuration'
   | 'network'
   | 'timeout'
   | 'http'

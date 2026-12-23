@@ -182,7 +182,6 @@ export function ResultsScreen() {
   const storeLabels = useMemo(() => (result ? availableStores(result.offers) : []), [result]);
   const hasRating = useMemo(() => result?.offers.some((o) => o.rating != null) ?? false, [result]);
   const hasReviews = useMemo(() => result?.offers.some((o) => o.ratingCount != null) ?? false, [result]);
-  const hasInStockField = useMemo(() => result?.offers.some((o) => o.inStock !== null) ?? false, [result]);
   const visible = useMemo(
     () => (result ? sortOffers(applyFilters(result.offers, filters), filters.sort) : []),
     [result, filters],
@@ -292,7 +291,7 @@ export function ResultsScreen() {
             {filters.maxPriceRub || filters.minPriceRub || filters.inStockOnly || filters.stores.length ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.spacing.xs, marginBottom: theme.spacing.md }}>
                 <Text style={theme.typography.caption}>Фильтры применены</Text>
-                <Pressable onPress={() => setFilters({ minPriceRub: null, maxPriceRub: null, minRating: null, matchCategory: 'all', stores: [], inStockOnly: false })}>
+                <Pressable onPress={() => setFilters({ minPriceRub: null, maxPriceRub: null, minRating: null, matchCategory: 'all', stores: [], inStockOnly: true })}>
                   <Text style={[theme.typography.caption, { color: theme.colors.accent }]}>Сбросить</Text>
                 </Pressable>
               </View>
@@ -343,7 +342,6 @@ export function ResultsScreen() {
         stores={storeLabels}
         sortOptions={sortVisible}
         hasRating={hasRating}
-        hasInStock={hasInStockField}
         matchCategories={[...new Set(result.offers.map((o) => o.matchKind ?? 'unknown'))]}
         resultCount={sortOffers(applyFilters(result.offers, draftFilters), draftFilters.sort).length}
         onClose={() => setSheetOpen(false)}
@@ -360,7 +358,6 @@ function ResultsFilterSheet({
   stores,
   sortOptions,
   hasRating,
-  hasInStock,
   matchCategories,
   resultCount,
   onClose,
@@ -372,7 +369,6 @@ function ResultsFilterSheet({
   stores: string[];
   sortOptions: { key: SortKey; label: string }[];
   hasRating: boolean;
-  hasInStock: boolean;
   matchCategories: MatchCategoryFilter[];
   resultCount: number;
   onClose: () => void;
@@ -408,10 +404,10 @@ function ResultsFilterSheet({
             <FilterBlock title="Цена, ₽"><View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}><TextInput accessibilityLabel="Минимальная цена" keyboardType="number-pad" value={draft.minPriceRub == null ? '' : String(draft.minPriceRub)} onChangeText={(v) => setPrice('minPriceRub', v)} placeholder="От" placeholderTextColor={colors.textSecondary} style={{ flex: 1, minHeight: 48, borderRadius: radii.md, paddingHorizontal: spacing.md, color: colors.textPrimary, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border }} /><Text style={typography.caption}>—</Text><TextInput accessibilityLabel="Максимальная цена" keyboardType="number-pad" value={draft.maxPriceRub == null ? '' : String(draft.maxPriceRub)} onChangeText={(v) => setPrice('maxPriceRub', v)} placeholder="До" placeholderTextColor={colors.textSecondary} style={{ flex: 1, minHeight: 48, borderRadius: radii.md, paddingHorizontal: spacing.md, color: colors.textPrimary, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border }} /></View></FilterBlock>
             {stores.length > 0 ? <FilterBlock title="Магазины"><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}><FilterChip label="Все" selected={draft.stores.length === 0} onPress={() => update({ stores: [] })} />{stores.map((store) => <FilterChip key={store} label={store} selected={draft.stores.includes(store)} onPress={() => toggleStore(store)} />)}</View></FilterBlock> : null}
             {hasRating ? <FilterBlock title="Рейтинг"><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>{[null, 4, 4.5].map((rating) => <FilterChip key={String(rating)} label={rating == null ? 'Любой' : `${rating}★ и выше`} selected={draft.minRating === rating} onPress={() => update({ minRating: rating })} />)}</View></FilterBlock> : null}
-            {hasInStock ? <FilterBlock title="Наличие"><View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}><FilterChip label="Все предложения" selected={!draft.inStockOnly} onPress={() => update({ inStockOnly: false })} /><FilterChip label="В наличии" selected={draft.inStockOnly} onPress={() => update({ inStockOnly: !draft.inStockOnly })} /></View></FilterBlock> : <Text style={typography.caption}>Источник не сообщил наличие — фильтр недоступен.</Text>}
+            <Text style={typography.caption}>Показаны только предложения с подтверждённым наличием; неизвестный статус не считается наличием.</Text>
           </ScrollView>
           <View style={{ paddingHorizontal: spacing.screen, paddingTop: spacing.md, paddingBottom: spacing.md, borderTopWidth: 1, borderTopColor: colors.border, flexDirection: 'row', gap: spacing.sm }}>
-            <Pressable accessibilityRole="button" onPress={() => setDraft({ minPriceRub: null, maxPriceRub: null, minRating: null, matchCategory: 'all', stores: [], inStockOnly: false, sort: 'relevance' })} style={{ flex: 0.8, minHeight: 52, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }}><Text style={typography.buttonMd}>Сбросить</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={() => setDraft({ minPriceRub: null, maxPriceRub: null, minRating: null, matchCategory: 'all', stores: [], inStockOnly: true, sort: 'relevance' })} style={{ flex: 0.8, minHeight: 52, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' }}><Text style={typography.buttonMd}>Сбросить</Text></Pressable>
             <Pressable accessibilityRole="button" onPress={onApply} style={{ flex: 1.2, minHeight: 52, borderRadius: radii.md, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}><Text style={[typography.buttonMd, { color: colors.onAccent }]}>Показать результаты ({resultCount})</Text></Pressable>
           </View>
         </GlassContainer>
@@ -549,6 +545,7 @@ export function SearchErrorScreen() {
   const execute = useSearchStore((s) => s.execute);
   const apiUrl = API_BASE_URL;
 
+  const isConfigurationError = error?.kind === 'configuration' || error?.code === 'api_url_missing';
   const isNotConfigured = error?.code === 'mcp_not_configured' || error?.code === 'not_connected';
   const isTimeout = error?.kind === 'timeout';
 
@@ -557,8 +554,8 @@ export function SearchErrorScreen() {
       <ScreenHeader title="Ошибка поиска" onBack={() => router.back()} />
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40 }}>
         <ErrorState
-          icon={isNotConfigured ? 'info' : 'cloudOff'}
-          title={isNotConfigured ? 'Поиск временно недоступен' : isTimeout ? 'Магазины отвечают слишком долго' : 'Не удалось выполнить поиск'}
+          icon={isNotConfigured || isConfigurationError ? 'info' : 'cloudOff'}
+          title={isConfigurationError ? 'Не настроен адрес API' : isNotConfigured ? 'Поиск временно недоступен' : isTimeout ? 'Магазины отвечают слишком долго' : 'Не удалось выполнить поиск'}
           message={
             error?.message ??
             'Не удалось получить результаты. Проверьте соединение и попробуйте ещё раз.'
@@ -575,11 +572,13 @@ export function SearchErrorScreen() {
         />
         <View style={{ paddingHorizontal: theme.spacing.screen, gap: theme.spacing.sm }}>
           <Text style={theme.typography.caption}>
-            {isNotConfigured
-              ? 'Сейчас сервер работает без подключённых магазинов, поэтому поиск не может вернуть предложения.'
-              : 'Если ошибка повторяется, сервер поиска может быть недоступен. Попробуйте позже.'}
+            {isConfigurationError
+              ? 'Для Android/iOS сборки задайте публичный базовый адрес BUYWISE API в EXPO_PUBLIC_BUYWISE_API_URL и соберите приложение заново. Локальный адрес не подставляется автоматически.'
+              : isNotConfigured
+                ? 'Сейчас сервер работает без подключённых магазинов, поэтому поиск не может вернуть предложения.'
+                : 'Сетевая ошибка, тайм-аут и HTTP-ошибка различаются в сообщении выше. Повтор запускает новый запрос к API.'}
           </Text>
-          <Text style={theme.typography.caption}>Адрес API: {apiUrl ?? 'не задан (используется локальный адрес)'}</Text>
+          <Text style={theme.typography.caption}>Адрес API: {apiUrl || (Platform.OS === 'web' ? 'same-origin Web API' : 'не задан для native-сборки')}</Text>
           {request ? (
             <Text style={theme.typography.caption}>
               Режим: {request.mode}

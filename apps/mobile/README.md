@@ -14,13 +14,14 @@ Expo Router. Это не WebView-обёртка: пользовательски�
 
 ```bash
 npm install
-cp apps/mobile/.env.example apps/mobile/.env   # опционально: EXPO_PUBLIC_BUYWISE_API_URL
+cp apps/mobile/.env.example apps/mobile/.env   # задайте EXPO_PUBLIC_BUYWISE_API_URL для native
 npm run dev:mobile                              # сервер разработки Expo
 ```
 
-Без переменной окружения клиент обращается к `http://10.0.2.2:3001`
-(Android-эмулятор) или `http://localhost:3001` (iOS-симулятор). Для
-физического устройства укажите доступный сетевой адрес BUYWISE API.
+Для native Android/iOS сборок задайте доступный устройству URL через
+`EXPO_PUBLIC_BUYWISE_API_URL` до сборки. Клиент намеренно не подставляет
+эмуляторный или loopback-адрес: это предотвращает тихую отправку запроса не на
+тот хост. В Web используется относительный same-origin API либо явно заданный URL.
 Профиль EAS `preview` явно задаёт публичный боевой адрес API
 `https://buywise-api-w3cw.onrender.com`; секреты в мобильный клиент не добавляются.
 

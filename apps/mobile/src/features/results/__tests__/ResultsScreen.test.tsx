@@ -16,7 +16,7 @@ const exactOzon: Offer = {
 };
 const otherDns: Offer = {
   id: '3', stableKey: 'dns|https://example.com/3', source: 'DNS', title: 'Другие наушники',
-  priceRub: 900, url: 'https://example.com/3', seller: null, inStock: false, observedAt: null, comparable: false, currencyExplicit: null,
+  priceRub: 900, url: 'https://example.com/3', seller: null, inStock: true, observedAt: null, comparable: false, currencyExplicit: null,
 };
 const unknownPrice: Offer = {
   id: '4', stableKey: 'wb|https://example.com/4', source: 'Wildberries', title: 'Товар без цены',
@@ -62,7 +62,7 @@ describe('ResultsScreen', () => {
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1);
   });
 
-  it('filters out-of-stock offers when the stock filter is on', async () => {
+  it('keeps stock-only enabled and offers no client control to disable the server policy', async () => {
     await render(
       <ThemeProvider>
         <ResultsScreen />
@@ -70,10 +70,8 @@ describe('ResultsScreen', () => {
     );
     expect(await screen.findByText('Другие наушники')).toBeTruthy();
     await fireEvent.press(screen.getByLabelText('Фильтры и сортировка'));
-    await fireEvent.press(screen.getByText('В наличии'));
-    await fireEvent.press(screen.getByText(/Показать результаты/));
+    expect(screen.getByText(/только предложения с подтверждённым наличием/)).toBeTruthy();
     expect(useSearchStore.getState().filters.inStockOnly).toBe(true);
-    expect(screen.queryByText('Другие наушники')).toBeNull();
   });
 
   it('shows empty results and source failure warnings without substituting demo offers', async () => {

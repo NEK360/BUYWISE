@@ -210,7 +210,7 @@ app.post<{ Body: unknown }>('/api/offers/verify', {
 app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }>('/api/search', {
   config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
 }, async (request, reply) => {
-  const { query, sources, inStockOnly } = request.body ?? {};
+  const { query } = request.body ?? {};
   if (typeof query !== 'string' || query.trim().length < 2 || query.length > 300) {
     return reply.code(400).send({ error: 'Введите запрос длиной от 2 до 300 символов.', code: 'invalid_query' });
   }
@@ -223,8 +223,7 @@ app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }
     const result = await pipeline.executeText({
       mode: 'text',
       query,
-      ...(Array.isArray(sources) && sources.length ? { sources: sources as string[] } : {}),
-      ...(inStockOnly === true ? { inStockOnly: true } : {}),
+      ...parseCommonOptions(request.body as Record<string, unknown>),
     });
     return reply.send(result);
   } catch (error) {
