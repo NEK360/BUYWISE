@@ -78,6 +78,8 @@ function App() {
   const [basketLoading, setBasketLoading] = useState(false);
   const [basketError, setBasketError] = useState('');
   const [basketMode, setBasketMode] = useState<'save' | 'balanced' | 'easy'>('balanced');
+  const basketRequestId = useRef(0);
+  const basketAbortController = useRef<AbortController | null>(null);
   const [favoriteFilter, setFavoriteFilter] = useState<'all' | 'available' | 'priced'>('all');
   const [favoriteSort, setFavoriteSort] = useState<'recent' | 'price'>('recent');
   const [toast, setToast] = useState('');
@@ -228,14 +230,27 @@ function App() {
     event.target.value = '';
   }
 
+  function invalidateBasketComparison() {
+    basketRequestId.current += 1;
+    basketAbortController.current?.abort();
+    basketAbortController.current = null;
+    setBasketLoading(false);
+    setBasketResult(null);
+    setBasketError('');
+  }
+
   function addToCart(offer: Offer) {
     if (flatCart >= 15) { setToast('В корзине уже 15 позиций — лимит сравнения API.'); return; }
-    const key = offerKey(offer);
-    const found = cart.find((item) => offerKey(item.offer) === key);
-    setCart(found
-      ? cart.map((item) => offerKey(item.offer) === key ? { ...item, quantity: item.quantity + 1 } : item)
-      : [...cart, { offer, quantity: 1, addedAt: new Date().toISOString() }]);
-    setBasketResult(null);
+    invalidateBasketComparison();
+    setCart((current) => {
+      const currentTotal = current.reduce((sum, item) => sum + item.quantity, 0);
+      if (currentTotal >= 15) return current;
+      const key = offerKey(offer);
+      const found = current.find((item) => offerKey(item.offer) === key);
+      return found
+        ? current.map((item) => offerKey(item.offer) === key ? { ...item, quantity: item.quantity + 1 } : item)
+        : [...current, { offer, quantity: 1, addedAt: new Date().toISOString() }];
+    });
     setToast('Добавлено в корзину');
   }
   function toggleFavorite(offer: Offer) {
@@ -247,34 +262,55 @@ function App() {
     });
   }
   function updateQuantity(key: string, delta: number) {
+    invalidateBasketComparison();
     setCart((current) => current.map((item) => offerKey(item.offer) === key ? { ...item, quantity: Math.max(1, Math.min(15, item.quantity + delta)) } : item));
-    setBasketResult(null);
   }
   function removeCart(key: string) {
+    invalidateBasketComparison();
     setCart((current) => current.filter((item) => offerKey(item.offer) !== key));
-    setBasketResult(null);
+  }
+  function clearCart() {
+    invalidateBasketComparison();
+    setCart([]);
   }
   function togglePreferredSource(source: string) {
     setPreferredSources((current) => current.includes(source) ? current.filter((item) => item !== source) : [...current, source]);
   }
 
   async function compareBasket() {
+    if (basketAbortController.current) return;
     const issue = getBasketCompareIssue(cart.map((item) => ({ title: item.offer.title, quantity: item.quantity })));
     if (issue) { setBasketError(issue); setBasketResult(null); return; }
     const titles = cart.map((item) => item.offer.title);
-    if (titles.length < 2 || basketLoading) return;
+    if (titles.length < 2) return;
+    const requestId = ++basketRequestId.current;
+    const controller = new AbortController();
+    basketAbortController.current = controller;
     setBasketLoading(true); setBasketError(''); setBasketResult(null);
     try {
       const response = await apiFetch('/api/basket/compare', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items: titles, ...(preferredSources.length ? { sources: preferredSources } : {}) }),
+        signal: controller.signal,
       });
-      const data = await readApiJson<{ result?: BasketResult; error?: string }>(response, 'Сервис сравнения корзины недоступен.');
-      if (!response.ok || !data.result) throw new Error(data.error ?? 'Не удалось сравнить корзину.');
-      setBasketResult(data.result);
+      const data = await readApiJson<{ result?: unknown; error?: string }>(response, 'Сервис сравнения корзины недоступен.');
+      if (!response.ok || !data.result || typeof data.result !== 'object' || Array.isArray(data.result)) {
+        throw new Error(typeof data.error === 'string' ? data.error : 'Сервис вернул некорректный ответ сравнения.');
+      }
+      if (requestId === basketRequestId.current) setBasketResult(data.result as BasketResult);
     } catch (cause) {
-      setBasketError(cause instanceof TypeError ? 'Нет связи с сервисом сравнения. Проверьте подключение и повторите попытку.' : cause instanceof Error ? cause.message : 'Не удалось сравнить корзину.');
-    } finally { setBasketLoading(false); }
+      if (requestId !== basketRequestId.current) return;
+      setBasketError(cause instanceof TypeError
+        ? 'Нет связи с сервисом сравнения. Проверьте подключение и повторите попытку.'
+        : cause instanceof DOMException && cause.name === 'TimeoutError'
+          ? 'Сервис сравнения не ответил вовремя. Корзина сохранена — попробуйте ещё раз.'
+          : cause instanceof Error ? cause.message : 'Не удалось сравнить корзину.');
+    } finally {
+      if (requestId === basketRequestId.current) {
+        basketAbortController.current = null;
+        setBasketLoading(false);
+      }
+    }
   }
 
   function openView(next: ViewKey) {
@@ -322,7 +358,7 @@ function App() {
           {!result && !loading && <HomeContent history={history} onReplay={replayHistory} onSuggestion={(value) => { setMode('text'); setQuery(value); void searchProducts(undefined, value, 'text'); }} />}
         </>}
         {view === 'favorites' && <FavoritesView items={favorites} filter={favoriteFilter} setFilter={setFavoriteFilter} sort={favoriteSort} setSort={setFavoriteSort} onDetail={setSelectedOffer} onRemove={toggleFavorite} onAddCart={addToCart} cart={cart} onSearch={() => openView('home')} />}
-        {view === 'cart' && <CartView items={cart} total={flatCart} subtotal={cartSubtotal} hasUnknown={cartHasUnknownPrice} basket={basketResult} basketLoading={basketLoading} basketError={basketError} basketMode={basketMode} setBasketMode={setBasketMode} recommendedTotal={chosenBasketTotal} onCompare={compareBasket} onQty={updateQuantity} onRemove={removeCart} onClear={() => { setCart([]); setBasketResult(null); }} onDetail={setSelectedOffer} onSearch={() => openView('home')} />}
+        {view === 'cart' && <CartView items={cart} total={flatCart} subtotal={cartSubtotal} hasUnknown={cartHasUnknownPrice} basket={basketResult} basketLoading={basketLoading} basketError={basketError} basketMode={basketMode} setBasketMode={setBasketMode} recommendedTotal={chosenBasketTotal} onCompare={compareBasket} onQty={updateQuantity} onRemove={removeCart} onClear={clearCart} onDetail={setSelectedOffer} onSearch={() => openView('home')} />}
         {view === 'profile' && <ProfileView themeMode={themeMode} setThemeMode={setThemeMode} city={city} setCity={setCity} preferredSources={preferredSources} knownStores={knownStores} onToggleSource={togglePreferredSource} onHistory={() => openView('history')} favoritesCount={favorites.length} cartCount={flatCart} statusLabel={statusLabel} />}
         {view === 'history' && <HistoryView history={history} onReplay={replayHistory} onClear={() => setHistory([])} onBack={() => openView('profile')} />}
       </main>
@@ -587,7 +623,7 @@ function CartView({ items, total, subtotal, hasUnknown, basket, basketLoading, b
               <b>{rub(row.totalRub)}</b>
             </div>;
           })}</div>}
-          {basket.warnings?.map((warning, index) => <p className="basket-warning" key={`${index}-${warning}`}>{warning}</p>)}
+          {Array.isArray(basket.warnings) && basket.warnings.filter((warning): warning is string => typeof warning === 'string').map((warning, index) => <p className="basket-warning" key={`${index}-${warning}`}>{warning}</p>)}
         </div>}
       </aside>
     </div>}

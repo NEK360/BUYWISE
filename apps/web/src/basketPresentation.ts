@@ -28,8 +28,10 @@ export interface BasketPresentation {
   finalOrderTotalRub: null;
 }
 
-const amountOrNull = (value: number | null | undefined): number | null =>
+const amountOrNull = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export function getBasketCompareIssue(items: Array<{ title: string; quantity: number }>): string | null {
   if (items.some((item) => item.quantity !== 1)) {
@@ -43,22 +45,26 @@ export function getBasketCompareIssue(items: Array<{ title: string; quantity: nu
 }
 
 export function presentBasketResult(result: BasketResult): BasketPresentation {
-  const missing = Array.isArray(result.split_missing_items) ? [...result.split_missing_items] : [];
-  const splitItems = (result.items ?? []).map((item, index) => {
-    const offer = item.best_offer;
+  const missing = Array.isArray(result.split_missing_items)
+    ? result.split_missing_items.filter((item): item is string => typeof item === 'string')
+    : [];
+  const rows = Array.isArray(result.items) ? result.items.filter(isRecord) : [];
+  const splitItems = rows.map((item, index) => {
+    const offer = isRecord(item.best_offer) ? item.best_offer : null;
     return {
-      query: item.query?.trim() || `Позиция ${index + 1}`,
-      source: offer?.source?.trim() || null,
-      title: offer?.title?.trim() || null,
+      query: typeof item.query === 'string' && item.query.trim() ? item.query.trim() : `Позиция ${index + 1}`,
+      source: typeof offer?.source === 'string' && offer.source.trim() ? offer.source.trim() : null,
+      title: typeof offer?.title === 'string' && offer.title.trim() ? offer.title.trim() : null,
       priceRub: amountOrNull(offer?.price_rub),
       inStock: typeof offer?.in_stock === 'boolean' ? offer.in_stock : null,
     };
   });
-  const marketplaces = (result.single_store_totals ?? []).map((row) => {
-    const matchedItems = Array.isArray(row.matched_items) ? [...row.matched_items] : [];
-    const missingItems = Array.isArray(row.missing_items) ? [...row.missing_items] : [];
+  const storeRows = Array.isArray(result.single_store_totals) ? result.single_store_totals.filter(isRecord) : [];
+  const marketplaces = storeRows.map((row) => {
+    const matchedItems = Array.isArray(row.matched_items) ? row.matched_items.filter((item): item is string => typeof item === 'string') : [];
+    const missingItems = Array.isArray(row.missing_items) ? row.missing_items.filter((item): item is string => typeof item === 'string') : [];
     return {
-      source: row.source?.trim() || 'Площадка не указана',
+      source: typeof row.source === 'string' && row.source.trim() ? row.source.trim() : 'Площадка не указана',
       completeCoverage: row.complete_coverage === true && missingItems.length === 0,
       totalRub: amountOrNull(row.total_rub),
       matchedItems,

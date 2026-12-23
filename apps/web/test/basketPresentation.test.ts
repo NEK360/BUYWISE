@@ -54,6 +54,18 @@ test('reports partial coverage and preserves missing items instead of treating t
   assert.equal(view.finalOrderTotalRub, null);
 });
 
+test('degrades malformed optional arrays and nested rows without throwing', () => {
+  const view = presentBasketResult({
+    items: 'not-an-array' as unknown as BasketResult['items'],
+    single_store_totals: [null, 'broken'] as unknown as BasketResult['single_store_totals'],
+    split_missing_items: [null, 4, 'no match'] as unknown as string[],
+    warnings: 'not-an-array' as unknown as string[],
+  });
+  assert.deepEqual(view.splitItems, []);
+  assert.deepEqual(view.marketplaces, []);
+  assert.deepEqual(view.splitMissingItems, ['no match']);
+});
+
 test('does not turn zero, non-finite or absent upstream prices into known amounts', () => {
   const view = presentBasketResult({
     split_basket_total_rub: null,
