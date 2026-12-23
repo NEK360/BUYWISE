@@ -1,27 +1,29 @@
 # Stage 17-B0 — готовность изолированной среды
 
 **Режим:** подготовительный аудит; live marketplace requests, запросы к Render/production API и production MCP не выполнялись. CDP против магазинов не запускался.
-**Дата:** 2026-12-22 UTC.
-**Вердикт для будущего Stage 17-B: NOT READY.** Stage 17-B0 завершён как документационный аудит и проект тестового протокола. Тестовая runtime-среда фактически не создана, MCP не проверялся, ротация ранее раскрытого токена не подтверждена, а необходимые Docker/uv/Chrome в текущей среде отсутствуют.
+**Дата актуального снимка:** 2026-12-23 UTC.
+**Вердикт для будущего Stage 17-B: NOT READY.** Stage 17-B0 завершён как документационный аудит и проект тестового протокола. Тестовая runtime-среда фактически не создана, MCP не проверялся, ротация ранее раскрытого токена не подтверждена, а необходимые Docker/uv/Chrome в текущей среде отсутствовали при аудите. Этот документ обновлён на текущем HEAD для точной фиксации состояния PR и CI; технический аудит остаётся статическим и офлайн.
 
 ## 1. Состояние репозитория и CI
 
-Проверено перед изменениями:
+Проверено 2026-12-23 UTC:
 
 - ветка `arena/463b9ee0-buywise`;
-- HEAD `770e0d773f02df668317dfcaea43781e0b8b18a0`;
-- PR #3 открыт, head совпадает с HEAD, merge не выполнялся;
-- upstream submodule `vendor/ru-marketplace-mcp` закреплён на `ad73bdf87c3ba368a47b9b3ae78bde807cfb955e` (`v3.1.1`); gitlink и submodule не менялись;
-- `gh pr checks 3`: `verify`, `gitleaks`, upstream Python 3.12 offline tests — `pass` для опубликованного HEAD. CI не покрывает незакоммиченные файлы.
+- HEAD `15460922f884965bb59ee0ec1e364428ccc6c1b7`;
+- PR #3 открыт, опубликованный head совпадает с HEAD, merge не выполнялся;
+- upstream submodule `vendor/ru-marketplace-mcp` закреплён на `ad73bdf87c3ba368a47b9b3ae78bde807cfb955e` (`v3.1.1`); текущий `.gitmodules` указывает на `https://github.com/NEK360/ru-marketplace-mcp.git`. Содержимое submodule и gitlink не менялись;
+- `gh pr checks 3` на момент проверки: `verify`, `gitleaks`, `Apply pinned patch and run upstream offline tests (Python 3.12)` — `pass`. Соответствующие push/PR CI и Gitleaks проверки также завершены успешно на HEAD. Эти проверки относятся к опубликованному HEAD, а не к незакоммиченным файлам;
+- Stage 17-A: статическая инвентаризация завершена; 49 источников в `SEARCHABLE`, 51 source adapter/registry запись (разница — `cian` и `detsky_mir` вне text search); runtime MCP, live availability и фактические маршруты не проверялись. Подробности и транспортные оговорки — в `docs/reports/STAGE_17_CONTROLLED_SOURCE_CONNECTIVITY.md`;
+- рабочее дерево содержит перечисленные ниже modified/untracked файлы; они сохранены. В Stage 17-B0 никаких live-запросов и изменений этих посторонних файлов не выполнялось.
 
 ### Изменения рабочей копии, уже существовавшие до этого отчёта
 
-Сохранены без удаления, перезаписи или включения в коммит:
+Сохранены без удаления, перезаписи или включения в Stage 17-B0 commit:
 
 - modified: `apps/api/src/search/pipeline.ts`, `apps/api/test/mcp-currency-provenance.integration.ts`, `apps/api/test/search.test.ts`, `apps/mobile/src/features/results/ResultScreens.tsx`, `apps/mobile/src/features/results/__tests__/ResultsScreen.test.tsx`, `apps/web/src/App.tsx`, `docs/reports/STAGE_9_1_FINAL_VALIDATION.md`, `docs/reports/STAGE_9_REAL_MARKETPLACE_SEARCH.md`;
 - untracked: `apps/api/test/search-pipeline-benchmark.test.ts`, `apps/mobile/dist-export/`, `docs/reports/STAGE_10_1_CURRENCY_PROVENANCE_IMPLEMENTATION.md`, `docs/reports/STAGE_10_2_PYTHON_312_CI_AUDIT.md`, `docs/reports/STAGE_10_3_REPRODUCIBLE_UPSTREAM_CI.md`, `docs/reports/STAGE_10_CURRENCY_PROVENANCE.md`, `docs/reports/STAGE_12_1_LIVE_SEARCH_VALIDATION.md`, `docs/reports/STAGE_16_SEARCH_RELIABILITY_AND_BROWSER.md`, `docs/reports/STAGE_17_CONTROLLED_SOURCE_CONNECTIVITY.md`, `docs/reports/STAGE_9_2_SMOKE_READINESS.md`, `docs/reports/STAGE_9_3_SMOKE_FINAL_AUDIT.md`, `scripts/__pycache__/`, `scripts/atomic_json_output.sh`, `scripts/stage9_smoke.py`, `scripts/stage9_smoke.sh`, `tests/`.
 
-Единственный новый файл этого этапа — этот отчёт. При публикации в индекс добавлен только он.
+При первоначальном завершении Stage 17-B0 единственным новым файлом был этот отчёт, и в тот commit был добавлен только он. В этом обновлении также изменяется только данный отчёт; весь остальной перечисленный modified/untracked worktree остаётся вне индекса.
 
 ## 2. Что подтверждено, а что нет
 
@@ -135,7 +137,7 @@
 5. ограничить контейнер Chrome и filesystem/credentials; upstream пример использует `--no-sandbox`, поэтому одной private network недостаточно — нужны контейнерная изоляция и оценка прав запуска;
 6. удалить тестовый профиль после завершённого эксперимента без копирования его содержимого в Git/артефакты.
 
-Tenant header не является namespace для Chrome profile; несколько tenant нельзя помещать в общий browser state. Dedicated browser sidecar не был создан. В текущей среде невозможно проверить его изоляцию, так как Docker и Chrome/Chromium недоступны. Неизвестно также, какой конкретный operation-level transport появится в runtime, пока tool не вызывается; этот этап не делал такие вызовы.
+Tenant header не является namespace для Chrome profile; несколько tenant нельзя помещать в общий browser state. Dedicated browser sidecar не был создан. В текущей среде невозможно проверить его изоляцию, так как Docker и Chrome/Chromium недоступны. Неизвестно также, какой конкретный operation-level transport появится в runtime, пока tool не вызывается; этот этап не делал такие вызовы. Лимиты CPU, памяти и диска для будущего Chrome/MCP контейнера не измерялись и здесь не назначаются: их нужно ограничить по возможностям выбранного отдельного host, не ослабляя изоляцию. По имеющимся статическим данным отдельный Browser Worker не требуется — pinned upstream уже описывает приватный CDP sidecar; необходимость дополнительного сервиса можно оценивать только при наличии конкретного изолированного тестового требования.
 
 ## 7. Блокеры и статус токена
 
