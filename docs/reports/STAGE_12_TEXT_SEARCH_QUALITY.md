@@ -135,7 +135,7 @@ Baseline получен на исходном `apps/api/src/intent.ts` из HEAD
 
 ## 9. Реальные источники и ограничения проверки
 
-После изменения повторно выполнена только проверка локальной конфигурации/доступности из раздела 3; `/api/status` сообщает `mcp=not_configured`, `compare=not_configured`, а `/api/marketplaces` — HTTP 503 `mcp_not_configured`. Поэтому Stage 12 не выполнял реальный query, не получил ни одного live offer и не проверил доступность отдельного магазина. Состояния `installed`, `selected`, `queried`, `responded`, `live verified` не смешиваются.
+Проверка локальной конфигурации/доступности из раздела 3 была выполнена в baseline-аудите до изменения кода; live-проверка после изменения не выполнялась. По этому аудиту `/api/status` сообщает `mcp=not_configured`, `compare=not_configured`, а `/api/marketplaces` — HTTP 503 `mcp_not_configured`. Поэтому Stage 12 не выполнял реальный query, не получил ни одного live offer и не проверил доступность отдельного магазина. Состояния `installed`, `selected`, `queried`, `responded`, `live verified` не смешиваются.
 
 Stage 10.7.1 HTTP replay повторён отдельно на уже сохранённом proof и capture fixture (см. проверки ниже); это локальный replay транзита MCP structuredContent → BUYWISE API HTTP, не повторный вызов настоящего upstream и не live marketplace search. Stage 10.4 patch, capture/proof fixture и vendor SHA сохранены.
 
