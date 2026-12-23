@@ -193,11 +193,16 @@ export interface RawSearchJob {
   error?: { code?: unknown; message?: unknown } | null;
 }
 
-export interface AdsEligibility {
-  surface: string;
-  adsEnabled: boolean;
-  premium: boolean;
-  paymentsEnabled: boolean;
-  reason: string;
-  pausePolicy: { maxPauseMs: number; blocksCompletedSearch: boolean; onlyWhileSearching: boolean };
+export interface FeatureAccessInfo {
+  available: boolean;
+  requiresSubscription: boolean;
+  purchaseAvailable: boolean;
+  reason: 'free' | 'entitled' | 'subscription_required' | 'entitlements_not_configured';
+}
+
+export interface FeatureAccessSnapshot {
+  features: {
+    photo_search: FeatureAccessInfo;
+    link_search: FeatureAccessInfo;
+  };
 }

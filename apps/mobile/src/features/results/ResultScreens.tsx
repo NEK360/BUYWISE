@@ -29,8 +29,6 @@ import {
   type ResultFilters,
   type MatchCategoryFilter,
 } from './grouping';
-import { featureEnabled } from '../../services/featureFlags';
-import { useAdsEligibility } from '../../services/ads';
 
 const SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: 'relevance', label: 'Релевантность' },
@@ -62,14 +60,9 @@ export function ProcessingScreen() {
   useEffect(() => {
     if (status === 'success' && result) {
       const target = request?.mode === 'photo' ? '/photo-results' : '/results';
-      // Small delay so the waiting state is perceptible (never a fake progress claim).
-      const t = setTimeout(() => router.replace(target as never), 350);
-      return () => clearTimeout(t);
+      router.replace(target as never);
     }
-    if (status === 'error') {
-      const t = setTimeout(() => router.replace('/search-error'), 350);
-      return () => clearTimeout(t);
-    }
+    if (status === 'error') router.replace('/search-error');
   }, [status, result, request, router]);
 
   return (
@@ -510,12 +503,6 @@ export function PhotoProcessingScreen() {
   const execute = useSearchStore((s) => s.execute);
   const request = useSearchStore((s) => s.request);
   const { colors, typography, spacing } = theme;
-  // Ad pause slot may render only while THIS search is still running, only
-  // with the local flag on, and only when the server eligibility allows it.
-  // Navigation to results happens immediately on success regardless.
-  const eligibility = useAdsEligibility();
-  const adsEnabled = featureEnabled('adsPhotoPause') && eligibility?.adsEnabled === true;
-
   useEffect(() => {
     if (request && status === 'idle') void execute();
   }, [request, status, execute]);
@@ -542,21 +529,6 @@ export function PhotoProcessingScreen() {
         <Text style={[typography.caption, { textAlign: 'center', marginTop: spacing.md }]}>
           Загрузка может занять время. Покинуть экран можно кнопкой «Назад».
         </Text>
-
-        {adsEnabled ? (
-          <GlassContainer radius={theme.radii.lg} style={{ padding: theme.spacing.lg, marginTop: spacing.xl }}>
-            <View style={{ flexDirection: 'row', gap: spacing.md }}>
-              <Icon name="sparkles" size={22} color={colors.accent} />
-              <View style={{ flex: 1 }}>
-                <Text style={typography.headline}>Реклама</Text>
-                <Text style={[typography.bodySm, { marginTop: 4 }]}>
-                  Пока идёт только этот поиск по фото, здесь может показываться реклама. Она не задерживает поиск и
-                  исчезнет в премиум-версии.
-                </Text>
-              </View>
-            </View>
-          </GlassContainer>
-        ) : null}
 
         {error ? (
           <View style={{ marginTop: spacing.xl }}>

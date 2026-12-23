@@ -14,7 +14,6 @@ import {
 } from '../src/search/vision.ts';
 import { SearchPipeline, type MarketplaceCaller } from '../src/search/pipeline.ts';
 import { JobStore, runSearchJob } from '../src/search/jobs.ts';
-import { evaluateAdsEligibility } from '../src/search/ads.ts';
 import { SearchPipelineError } from '../src/search/types.ts';
 
 const jpegBase64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]).toString('base64');
@@ -354,25 +353,6 @@ test('job store runs, completes, fails and cancels with honest views', async () 
   assert.equal(store.cancel(cancellable.id), true);
   assert.equal(store.get(cancellable.id)?.status, 'cancelled');
   assert.equal(store.get('missing-id'), null);
-});
-
-test('ads eligibility is off by default and honors premium and env gates', () => {
-  const off = evaluateAdsEligibility({}, {} as NodeJS.ProcessEnv);
-  assert.equal(off.adsEnabled, false);
-  assert.equal(off.reason, 'ads_not_enabled');
-  assert.equal(off.paymentsEnabled, false);
-  assert.equal(off.pausePolicy.blocksCompletedSearch, false);
-
-  const noNetwork = evaluateAdsEligibility({}, { ADS_ENABLED: 'true' } as NodeJS.ProcessEnv);
-  assert.equal(noNetwork.reason, 'ad_network_not_configured');
-
-  const eligible = evaluateAdsEligibility({}, { ADS_ENABLED: 'true', AD_NETWORK_CONFIGURED: 'true' } as NodeJS.ProcessEnv);
-  assert.equal(eligible.adsEnabled, true);
-
-  const premium = evaluateAdsEligibility({ 'x-buywise-premium': 'true' }, { ADS_ENABLED: 'true', AD_NETWORK_CONFIGURED: 'true' } as NodeJS.ProcessEnv);
-  assert.equal(premium.adsEnabled, false);
-  assert.equal(premium.reason, 'premium_active');
-  assert.equal(premium.premium, true);
 });
 
 // --- Stage 4 regressions (integration findings, live stub harness) ---

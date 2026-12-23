@@ -10,7 +10,7 @@ import { resolve } from 'node:path';
 import { MarketplaceClient, McpBusyError } from './mcp.js';
 import { SearchPipeline } from './search/pipeline.js';
 import { JobStore, runSearchJob } from './search/jobs.js';
-import { evaluateAdsEligibility } from './search/ads.js';
+import { canAccessFeature, featureAccessSnapshot } from './search/entitlements.js';
 import { resolveMarketplaceUrl, unsupportedUrlError } from './search/link.js';
 import { normalizeCompareSources, normalizeOfferVerification, parseVerifyOfferInput } from './search/sourceTools.js';
 import { normalizeProductCode, parseCommonOptions, SearchValidationError } from './search/normalize.js';
@@ -117,6 +117,17 @@ function sendError(reply: import('fastify').FastifyReply, error: unknown): void 
 }
 
 app.get('/healthz', async () => ({ status: 'ok', service: 'buywise-api' }));
+
+app.get('/api/features', async () => featureAccessSnapshot());
+
+function sendPhotoSubscriptionRequired(reply: import('fastify').FastifyReply) {
+  return reply.code(403).send({
+    error: 'Поиск по фото доступен по подписке. Оформление подписки пока не подключено.',
+    code: 'subscription_required',
+    feature: 'photo_search',
+    purchaseAvailable: false,
+  });
+}
 
 app.get('/api/status', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (_request, reply) => {
   const databaseCheck: Promise<'ready' | 'unavailable' | 'not_configured'> = pool
@@ -279,6 +290,7 @@ app.post<{ Body: { imageBase64?: unknown; imageMimeType?: unknown; sources?: unk
   bodyLimit: PHOTO_BODY_LIMIT,
   config: { rateLimit: { max: 6, timeWindow: '1 minute' } },
 }, async (request, reply) => {
+  if (!(await canAccessFeature('photo_search', request.headers))) return sendPhotoSubscriptionRequired(reply);
   try {
     const image = validateVisionImage(request.body?.imageBase64, request.body?.imageMimeType);
     const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
@@ -329,8 +341,12 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
   bodyLimit: PHOTO_BODY_LIMIT,
   config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
 }, async (request, reply) => {
+  const body = request.body ?? {};
+  if (body.mode === 'photo' && !(await canAccessFeature('photo_search', request.headers))) {
+    return sendPhotoSubscriptionRequired(reply);
+  }
   try {
-    const searchRequest = parseJobRequest(request.body ?? {});
+    const searchRequest = parseJobRequest(body);
     pipeline.assertRunnable(searchRequest.mode);
     const job = jobStore.create(searchRequest.mode);
     runSearchJob(jobStore, job.id, (signal, setStage) => pipeline.execute(searchRequest, signal, setStage));
@@ -363,10 +379,6 @@ app.delete<{ Params: { id: string } }>('/api/search/jobs/:id', {
   jobStore.cancel(job.id);
   return reply.code(202).send(jobStore.get(job.id));
 });
-
-app.get('/api/ads/eligibility', {
-  config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
-}, async (request, reply) => reply.send(evaluateAdsEligibility(request.headers)));
 
 app.post<{ Body: { items?: unknown; sources?: unknown; inStockOnly?: unknown } }>('/api/basket/compare', {
   config: { rateLimit: { max: 6, timeWindow: '1 minute' } },

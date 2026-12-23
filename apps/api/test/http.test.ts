@@ -117,6 +117,39 @@ test('DELETE job cancel with JSON content-type and no body reaches the handler',
   }
 });
 
+test('photo search requires a server-verified entitlement and link search remains free', async () => {
+  const { base, stop } = await startTestServer();
+  try {
+    const accessResponse = await fetch(`${base}/api/features`);
+    assert.equal(accessResponse.status, 200);
+    const access = await accessResponse.json() as { features: Record<string, { available: boolean; requiresSubscription: boolean; purchaseAvailable: boolean }> };
+    assert.deepEqual(access.features.photo_search, { available: false, requiresSubscription: true, purchaseAvailable: false, reason: 'entitlements_not_configured' });
+    assert.deepEqual(access.features.link_search, { available: true, requiresSubscription: false, purchaseAvailable: false, reason: 'free' });
+
+    const photo = await fetch(`${base}/api/search/photo`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-buywise-premium': 'true' }, body: JSON.stringify({ imageBase64: 'aW1hZ2U=', imageMimeType: 'image/jpeg' }),
+    });
+    assert.equal(photo.status, 403);
+    assert.equal((await photo.json() as { code?: string }).code, 'subscription_required');
+
+    const photoJob = await fetch(`${base}/api/search/jobs`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-buywise-premium': 'true' }, body: JSON.stringify({ mode: 'photo', imageBase64: 'aW1hZ2U=', imageMimeType: 'image/jpeg' }),
+    });
+    assert.equal(photoJob.status, 403);
+    assert.equal((await photoJob.json() as { code?: string }).code, 'subscription_required');
+
+    // A supported marketplace URL reaches the ordinary free route; with no
+    // MCP configured, its expected failure is infrastructure availability.
+    const link = await fetch(`${base}/api/search/link`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: 'https://www.wildberries.ru/catalog/123/detail.aspx' }),
+    });
+    assert.equal(link.status, 503);
+    assert.equal((await link.json() as { code?: string }).code, 'mcp_not_configured');
+  } finally {
+    await stop();
+  }
+});
+
 test('validation errors carry stable codes next to the message (Stage 6)', async () => {
   const { base, stop } = await startTestServer();
   try {

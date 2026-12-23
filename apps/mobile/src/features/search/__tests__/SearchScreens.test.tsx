@@ -5,6 +5,7 @@ import { ThemeProvider } from '../../../theme/ThemeProvider';
 import { TextSearchScreen, LinkSearchScreen, SkuSearchScreen, PhotoSearchScreen } from '../SearchScreens';
 import { useShopStore } from '../../../stores/useShopStore';
 import { useSearchStore } from '../../../stores/useSearchStore';
+import { apiClient } from '../../../api/client';
 
 function wrap(ui: React.ReactElement) {
   return render(<ThemeProvider>{ui}</ThemeProvider>);
@@ -84,14 +85,19 @@ describe('SkuSearchScreen', () => {
 });
 
 describe('PhotoSearchScreen', () => {
-  it('offers camera and gallery entry points with an honest explanation', async () => {
+  it('fails closed when purchase access is unavailable and offers no fake payment action', async () => {
+    jest.spyOn(apiClient, 'featureAccess').mockResolvedValue({
+      features: {
+        photo_search: { available: false, requiresSubscription: true, purchaseAvailable: false, reason: 'entitlements_not_configured' },
+        link_search: { available: true, requiresSubscription: false, purchaseAvailable: false, reason: 'free' },
+      },
+    });
     await wrap(<PhotoSearchScreen />);
-    expect(screen.getByText('Сделать фото')).toBeTruthy();
-    expect(screen.getByText('Выбрать из галереи')).toBeTruthy();
-    expect(screen.getByText(/Как проходит поиск по фото/)).toBeTruthy();
-    expect(screen.getByText(/Сервер определит товар на снимке/)).toBeTruthy();
-    // Picker mock cancels: no preview, no crash, no fake search start.
-    await fireEvent.press(screen.getByLabelText('Выбрать фото из галереи'));
+    expect(await screen.findByText('Поиск по фото доступен по подписке')).toBeTruthy();
+    expect(screen.getByText(/Подписки и оформление покупки пока не подключены/)).toBeTruthy();
+    expect(screen.queryByText('Сделать фото')).toBeNull();
+    expect(screen.queryByText(/Оплатить|Купить подписку|Подписка оформлена/)).toBeNull();
+    expect(screen.getByText('Поиск по названию и ссылке остаётся бесплатным.')).toBeTruthy();
     expect(useSearchStore.getState().request).toBeNull();
   });
 });

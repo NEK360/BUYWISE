@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import { ApiError } from './errors';
 import { mapSearchResponse } from './mappers';
-import type { AdsEligibility, CodeSearchRequest, JobSearchRequest, LinkSearchRequest, RawSearchJob, TextSearchRequest } from './types';
+import type { CodeSearchRequest, FeatureAccessSnapshot, JobSearchRequest, LinkSearchRequest, RawSearchJob, TextSearchRequest } from './types';
 import type { SearchResult } from '../types/offer';
 
 /**
@@ -232,13 +232,13 @@ export class BuywiseApiClient {
     }
   }
 
-  /** GET /api/ads/eligibility — never throws; null means "unknown, show nothing". */
-  async adsEligibility(opts: RequestOptions = {}): Promise<AdsEligibility | null> {
+  /** GET /api/features — access is supplied by the server and defaults to denied for paid features. */
+  async featureAccess(opts: RequestOptions = {}): Promise<FeatureAccessSnapshot | null> {
     try {
-      const { body } = await this.requestJson('/api/ads/eligibility', { method: 'GET' }, { timeoutMs: 4_000, ...opts });
-      const rec = (body ?? {}) as Record<string, unknown>;
-      if (typeof rec.adsEnabled !== 'boolean') return null;
-      return body as AdsEligibility;
+      const { body } = await this.requestJson('/api/features', { method: 'GET' }, { timeoutMs: 4_000, ...opts });
+      const features = (body as FeatureAccessSnapshot | null)?.features;
+      if (!features || typeof features.photo_search?.available !== 'boolean' || typeof features.link_search?.available !== 'boolean') return null;
+      return body as FeatureAccessSnapshot;
     } catch {
       return null;
     }

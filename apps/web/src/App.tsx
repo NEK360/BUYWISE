@@ -48,6 +48,7 @@ const modeOptions: Array<{ id: SearchMode; title: string; subtitle: string; icon
   { id: 'sku', title: 'По артикулу', subtitle: 'Код или модель', icon: Hash },
 ];
 interface ApiStatus { status?: string; services?: Record<string, string>; mcpTools?: number | null }
+interface FeatureAccessSnapshot { features?: { photo_search?: { available?: boolean; requiresSubscription?: boolean; purchaseAvailable?: boolean } } }
 interface SelectedImage { base64: string; mimeType: string; fileName: string }
 
 function App() {
@@ -57,6 +58,8 @@ function App() {
   const [image, setImage] = useState<SelectedImage | null>(null);
   const [result, setResult] = useState<SearchResult | null>(null);
   const [status, setStatus] = useState<ApiStatus | null>(null);
+  const [photoSearchAvailable, setPhotoSearchAvailable] = useState(false);
+  const [photoPaywallOpen, setPhotoPaywallOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [cart, setCart] = useState<CartItem[]>(loadCart);
@@ -106,6 +109,10 @@ function App() {
       const data = await readApiJson<ApiStatus>(response, 'Статус API не получен.');
       setStatus(data);
     }).catch(() => setStatus({ status: 'unavailable', services: { api: 'unavailable', mcp: 'unavailable' } }));
+    void apiFetch('/api/features').then(async (response) => {
+      const data = await readApiJson<FeatureAccessSnapshot>(response, 'Статус функций не получен.');
+      setPhotoSearchAvailable(data.features?.photo_search?.available === true);
+    }).catch(() => setPhotoSearchAvailable(false));
   }, []);
   useEffect(() => {
     if (!toast) return;
@@ -133,10 +140,16 @@ function App() {
   const otherOffers = offerGroups.others;
   const hasBackendClassification = offerGroups.classified;
   const respondedStores = result?.sourceOutcomes.filter((outcome) => ['ok', 'success'].includes(outcome.status.toLowerCase())).length ?? 0;
-  const statusLabel = status?.services?.mcp === 'ready' ? 'Источники готовы'
-    : status?.services?.mcp === 'not_configured' ? 'Источники не настроены'
-      : status?.status === 'unavailable' || status?.services?.api === 'unavailable' ? 'API временно недоступен'
-        : 'Проверяем соединение';
+  const apiStatusLabel = status?.services?.api === 'ready' ? 'API доступен'
+    : status?.services?.api === 'unavailable' || status?.status === 'unavailable' ? 'API недоступен'
+      : status ? 'API отвечает с ограничениями' : 'Проверяем соединение';
+  const apiStatusTone = status?.services?.api === 'ready'
+    ? 'ready'
+    : status?.services?.api === 'unavailable' || status?.status === 'unavailable' ? 'unavailable' : 'warning';
+  const statusLabel = status?.services?.api !== 'ready' ? apiStatusLabel
+    : status.services.compare === 'ready' ? 'API доступен'
+      : status.services.compare === 'not_configured' ? 'API доступен · источники не настроены'
+        : 'API доступен · источники временно ограничены';
   const displayedPrice = result?.cheapestComparable
     ? result.cheapestComparable.priceRub
     : offers.reduce<number | null>((best, offer) => offer.priceRub !== null && (best === null || offer.priceRub < best) ? offer.priceRub : best, null);
@@ -156,6 +169,7 @@ function App() {
     const currentMode = suppliedMode ?? mode;
     const value = (suppliedValue ?? query).trim();
     if (loading) return;
+    if (currentMode === 'photo' && !photoSearchAvailable) { setPhotoPaywallOpen(true); return; }
     if (currentMode === 'photo' && !image) { setError('Выберите фотографию в формате JPEG, PNG или WebP.'); return; }
     if (currentMode !== 'photo' && value.length < (currentMode === 'text' ? 2 : 3)) {
       setError(currentMode === 'text' ? 'Введите не менее двух символов.' : 'Проверьте введённые данные и попробуйте ещё раз.');
@@ -269,12 +283,10 @@ function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
   function replayHistory(item: SearchHistoryItem) {
-    setMode(item.mode); setQuery(item.label); setImage(null); openView('home');
-    window.setTimeout(() => {
-      const form = document.querySelector<HTMLFormElement>('.search-form');
-      if (item.mode === 'photo') { setError('Выберите фотографию повторно — изображения не сохраняются в истории.'); return; }
-      if (form) void searchProducts(undefined, item.label, item.mode);
-    }, 40);
+    openView('home'); setQuery(item.label); setImage(null);
+    if (item.mode === 'photo') { setPhotoPaywallOpen(true); return; }
+    setMode(item.mode);
+    void searchProducts(undefined, item.label, item.mode);
   }
   function activateFilter() { setFilterDraft({ ...filters, stores: [...filters.stores] }); setFiltersOpen(true); }
 
@@ -292,7 +304,7 @@ function App() {
             <NavButton view="profile" active={view === 'profile'} onClick={openView} icon={<UserRound size={17} />}>Профиль</NavButton>
           </nav>
           <div className="header-actions">
-            <span className={`api-status ${status?.services?.mcp === 'ready' ? 'ready' : status?.status === 'unavailable' ? 'unavailable' : ''}`}><i />{statusLabel}</span>
+            <span className={`api-status ${apiStatusTone}`}><i />{statusLabel}</span>
             <button className="header-profile" onClick={() => openView('profile')} aria-label="Открыть профиль"><UserRound size={18} /></button>
           </div>
         </div>
@@ -300,8 +312,8 @@ function App() {
 
       <main className={`page-content page-${view}`}>
         {view === 'home' && <>
-          {!result && <HomeHero statusLabel={statusLabel} onSearch={() => document.getElementById('product-search')?.focus()} />}
-          <SearchPanel mode={mode} setMode={(next) => { setMode(next); setError(''); }} query={query} setQuery={setQuery} image={image} onImage={handleImage} onRemoveImage={() => setImage(null)} loading={loading} error={error} onSubmit={searchProducts} onSuggestion={(value) => { setMode('text'); void searchProducts(undefined, value, 'text'); }} />
+          {!result && <HomeHero statusLabel={statusLabel} statusTone={apiStatusTone} onSearch={() => document.getElementById('product-search')?.focus()} />}
+          <SearchPanel mode={mode} setMode={(next) => { setError(''); if (next === 'photo' && !photoSearchAvailable) { setPhotoPaywallOpen(true); return; } setMode(next); }} query={query} setQuery={setQuery} image={image} onImage={handleImage} onRemoveImage={() => setImage(null)} loading={loading} error={error} onSubmit={searchProducts} onSuggestion={(value) => { setMode('text'); void searchProducts(undefined, value, 'text'); }} />
           {loading && <div className="loading-state"><span className="loading-icon"><LoaderCircle size={22} /></span><div><strong>Ищем предложения</strong><span>Собираем ответы доступных магазинов. Полнота поиска будет отмечена по ответам источников.</span></div><div className="loading-line" /></div>}
           {result && <ResultsView result={result} offers={matchingOffers} exact={exactOffers} similar={similarOffers} alternatives={alternativeOffers} others={otherOffers} hasBackendClassification={hasBackendClassification} respondedStores={respondedStores} displayedPrice={displayedPrice} filters={filters} onFilters={activateFilter} onFavorite={toggleFavorite} favorites={favorites} onAddCart={addToCart} cart={cart} onDetail={setSelectedOffer} />}
           {!result && !loading && <HomeContent history={history} onReplay={replayHistory} onSuggestion={(value) => { setMode('text'); setQuery(value); void searchProducts(undefined, value, 'text'); }} />}
@@ -327,18 +339,19 @@ function App() {
 
       {filtersOpen && <FilterDialog draft={filterDraft} setDraft={setFilterDraft} stores={knownStores} onClose={() => setFiltersOpen(false)} onApply={() => { setFilters(filterDraft); setFiltersOpen(false); }} onReset={() => setFilterDraft(emptyFilters())} />}
       {selectedOffer && <OfferDialog offer={selectedOffer} onClose={() => setSelectedOffer(null)} isFavorite={favorites.some((item) => offerKey(item) === offerKey(selectedOffer))} onFavorite={() => toggleFavorite(selectedOffer)} onAddCart={() => addToCart(selectedOffer)} />}
+      {photoPaywallOpen && <PhotoSubscriptionDialog onClose={() => setPhotoPaywallOpen(false)} />}
       {toast && <div className="toast" role="status"><Check size={16} />{toast}</div>}
     </div>
   );
 }
 
-function HomeHero({ statusLabel, onSearch }: { statusLabel: string; onSearch: () => void }) {
+function HomeHero({ statusLabel, statusTone, onSearch }: { statusLabel: string; statusTone: string; onSearch: () => void }) {
   return <section className="hero-section">
     <div className="hero-copy">
       <div className="eyebrow"><Sparkles size={15} /> ПОКУПКИ С ЯСНОЙ ЦЕНОЙ</div>
       <h1>Выбирайте <span>уверенно.</span><br />Покупайте разумно.</h1>
       <p>Один запрос — ответы магазинов рядом. Сравнивайте предложения по фактическим данным источников, а не по обещаниям.</p>
-      <div className="hero-bottom"><span className="status-pill"><i />{statusLabel}</span><button className="hero-jump" onClick={onSearch}>Начать поиск <ArrowRight size={17} /></button></div>
+      <div className="hero-bottom"><span className={`status-pill ${statusTone}`}><i />{statusLabel}</span><button className="hero-jump" onClick={onSearch}>Начать поиск <ArrowRight size={17} /></button></div>
     </div>
     <div className="hero-art" aria-hidden="true">
       <div className="art-halo halo-a" /><div className="art-halo halo-b" />
@@ -569,7 +582,7 @@ function ProfileView({ themeMode, setThemeMode, city, setCity, preferredSources,
       ].map((option) => <button key={option.id} className={`theme-option ${themeMode === option.id ? 'active' : ''}`} aria-pressed={themeMode === option.id} onClick={() => setThemeMode(option.id)}>{option.icon}<span>{option.label}</span>{themeMode === option.id && <Check size={15} />}</button>)}</div><p className="settings-note">{themeMode === 'system' ? 'Тема следует системной настройке устройства.' : 'Выбранный режим сохраняется на этом устройстве.'}</p></section>
       <section className="settings-card surface-panel"><SectionHeading eyebrow="ЛОКАЛЬНЫЕ НАСТРОЙКИ" title="Город" description="Пока хранится только для вашего удобства. Региональная доставка в текущем web-UI не рассчитывается." /><label className="profile-input-label">Город<input value={city} maxLength={80} onChange={(event) => setCity(event.target.value)} placeholder="Например, Изобильный" /></label><div className="settings-note"><MapPin size={14} />Изменение города не меняет API-поиск и не обещает доставку.</div></section>
       <section className="settings-card surface-panel"><SectionHeading eyebrow="ТОЛЬКО ИЗ РЕАЛЬНЫХ ОТВЕТОВ" title="Предпочитаемые магазины" description={knownStores.length ? 'Список сформирован из ответов источников, ранее полученных в этом браузере.' : 'Здесь появятся источники только после реального ответа API.'} />{knownStores.length ? <div className="store-preferences">{knownStores.map((store) => <label key={store} className="check-row"><input type="checkbox" checked={preferredSources.includes(store)} onChange={() => onToggleSource(store)} /><span>{store}</span></label>)}<p className="settings-note">Выбранные источники отправляются как `sources` в последующих поисках и сравнениях.</p></div> : <div className="settings-empty"><Store size={18} /><span>Пока нет списка подтверждённых источников.</span></div>}</section>
-      <section className="premium-card glass-panel"><div className="premium-icon"><Sparkles size={21} /></div><div><span className="eyebrow">ИНФОРМАЦИЯ</span><h3>BUYWISE Premium</h3><p>Платная функция не подключена. Тарифы, преимущества и стоимость не заявляются.</p></div></section>
+      <section className="premium-card glass-panel"><div className="premium-icon"><Camera size={21} /></div><div><span className="eyebrow">ПОДПИСКА</span><h3>Поиск по фото</h3><p>Подписочный доступ к поиску по изображению готовится. Оформление, тарифы и цена пока не подключены.</p></div></section>
     </div><aside className="profile-aside"><section className="quick-links surface-panel"><span className="eyebrow">ВАШ BUYWISE</span><button onClick={onHistory}><Clock3 size={17} /><span>История поиска</span><ArrowRight size={16} /></button><div className="quick-counts"><div><Heart size={16} /><b>{favoritesCount}</b><span>избранное</span></div><div><ShoppingBag size={16} /><b>{cartCount}</b><span>в корзине</span></div></div></section><section className="privacy-note"><ShieldCheck size={18} /><div><b>Без аккаунта</b><p>Списки, история и настройки не отправляются на сервер BUYWISE. Очистка данных браузера может их удалить.</p></div></section></aside></div>
   </section>;
 }
@@ -578,6 +591,21 @@ function HistoryView({ history, onReplay, onClear, onBack }: { history: SearchHi
   return <section className="section-page"><button className="back-link" onClick={onBack}><ArrowLeft size={15} />Профиль</button><PageHeading eyebrow="СОХРАНЕНО ЛОКАЛЬНО" title="История поиска" description="Здесь отображаются только запросы, отправленные из этого браузера." />
     {history.length ? <><div className="history-list">{history.map((item) => <article className="history-row surface-panel" key={item.id}><span className="history-row-icon"><Search size={17} /></span><div><b>{item.label}</b><small>{item.mode === 'photo' ? 'По фотографии · изображение не сохраняется' : item.mode === 'link' ? 'По ссылке' : item.mode === 'sku' ? 'По артикулу' : 'Текстовый поиск'} · {dateText(item.checkedAt)}</small></div><button className="secondary-button" onClick={() => onReplay(item)}>{item.mode === 'photo' ? 'Повторить выбор фото' : 'Повторить поиск'}<RotateCcw size={14} /></button></article>)}</div><button className="text-action clear-history" onClick={onClear}>Очистить историю</button></> : <EmptyState icon={<Clock3 size={24} />} title="История пока пуста" description="После реального запроса его тип, текст и время проверки сохранятся локально." />}
   </section>;
+}
+
+function PhotoSubscriptionDialog({ onClose }: { onClose: () => void }) {
+  return <DialogShell title="Поиск по фото — по подписке" subtitle="Оформление подписки пока не подключено" onClose={onClose}>
+    <div className="photo-access-content">
+      <p>Загрузите изображение, чтобы найти точный или максимально похожий товар и сопоставить предложения разных магазинов.</p>
+      <ul>
+        <li><Camera size={17} /> Поиск товара по изображению</li>
+        <li><BadgeCheck size={17} /> Сопоставление точной или похожей модели</li>
+        <li><ArrowDownUp size={17} /> Сравнение доступных цен и характеристик</li>
+      </ul>
+      <p className="settings-note">Подписка, платежи и цена не настроены. Поэтому оформить покупку или активировать доступ сейчас нельзя.</p>
+      <button className="secondary-button" onClick={onClose}>Закрыть</button>
+    </div>
+  </DialogShell>;
 }
 
 function DialogShell({ title, subtitle, onClose, children, wide = false }: { title: string; subtitle: string; onClose: () => void; children: ReactNode; wide?: boolean }) {

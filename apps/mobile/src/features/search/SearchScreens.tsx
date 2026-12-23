@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,6 +20,7 @@ import { sourcesForKeys, MARKETPLACE_OPTIONS } from '../marketplaces/marketplace
 import { titleForKey } from '../marketplaces/marketplaces';
 import type { SearchMode } from '../../types/offer';
 import { useReduceMotion } from '../../hooks/useAccessibility';
+import { apiClient } from '../../api/client';
 
 /** Sanity cap for the optional budget filter (client-side only; backend intent parses budgets from the query too). */
 const MAX_BUDGET_RUB = 100_000_000;
@@ -240,7 +241,40 @@ export function PhotoSearchScreen() {
   const router = useRouter();
   const [photo, setPhoto] = useState<PickedPhoto | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [photoAccess, setPhotoAccess] = useState<boolean | null>(null);
   const reduceMotion = useReduceMotion();
+
+  useEffect(() => {
+    let active = true;
+    void apiClient.featureAccess().then((snapshot) => {
+      if (active) setPhotoAccess(snapshot ? snapshot.features.photo_search.available === true : null);
+    });
+    return () => { active = false; };
+  }, []);
+
+  if (photoAccess !== true) {
+    const { colors, typography, spacing, radii } = theme;
+    return (
+      <ScreenShell title="Поиск по фото" subtitle="Поиск товара по изображению" mode="photo">
+        <View style={{ paddingHorizontal: spacing.screen, marginTop: spacing.xl, gap: spacing.lg }}>
+          <GlassContainer radius={radii.xl} style={{ padding: spacing.xl, gap: spacing.md }}>
+            <View style={{ width: 48, height: 48, borderRadius: radii.full, backgroundColor: colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="camera" size={24} color={colors.accent} />
+            </View>
+            <Text style={typography.title3}>Поиск по фото доступен по подписке</Text>
+            <Text style={typography.bodySm}>Ищите точный или максимально похожий товар по изображению, сравнивайте предложения магазинов, цены и характеристики.</Text>
+            <Text style={typography.caption}>
+              {photoAccess === false
+                ? 'Подписки и оформление покупки пока не подключены. Цена и кнопка оплаты не показываются.'
+                : 'Не удалось подтвердить доступ к функции. Фото не будет отправлено; повторите попытку позже.'}
+            </Text>
+          </GlassContainer>
+          <AddToCartButton variant="primary" label="Продолжить поиском по названию" onPress={() => router.replace('/search')} />
+          <Text style={[typography.caption, { textAlign: 'center' }]}>Поиск по названию и ссылке остаётся бесплатным.</Text>
+        </View>
+      </ScreenShell>
+    );
+  }
 
   const pick = async (fromCamera: boolean) => {
     setError(null);
