@@ -27,6 +27,7 @@ def _offline_offers(source: str) -> list[MarketOffer]:
                 title="Camera BUYWISE provenance sample case",
                 currency="rub",
                 price_rub=50,
+                in_stock=True,
             )
         ]
     if source == "nix":
@@ -38,6 +39,7 @@ def _offline_offers(source: str) -> list[MarketOffer]:
                 product_id="stage10-7-default",
                 title="Camera BUYWISE provenance sample",
                 price_rub=100,
+                in_stock=True,
             )
         ]
     if source == "taobao":
@@ -48,6 +50,7 @@ def _offline_offers(source: str) -> list[MarketOffer]:
                 title="Camera BUYWISE provenance sample",
                 currency="cny",
                 price_native=20,
+                in_stock=True,
             )
         ]
     raise ValueError(f"Unexpected offline source: {source}")

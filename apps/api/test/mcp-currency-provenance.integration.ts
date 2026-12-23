@@ -281,7 +281,8 @@ test('real upstream MCP capture traverses MarketplaceClient, search pipeline, an
         query: 'camera buywise provenance sample',
         per_source_limit: 5,
         sources: ['mvideo', 'nix', 'taobao'],
-        in_stock_only: false,
+        // Stage 14 enforces the stock policy even for clients that omit or send false.
+        in_stock_only: true,
         sort_by: 'price',
       });
     }
