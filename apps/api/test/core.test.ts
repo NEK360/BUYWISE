@@ -33,6 +33,14 @@ test('normalizes actual offers, deduplicates exact source listings, and keeps un
   assert.deepEqual(filtered.map((offer) => offer.source), ['store-a', 'store-b']);
 });
 
+test('does not merge independent URL-less listings merely because title and price happen to match', () => {
+  const offers = collectOffers({ offers: [
+    { title: 'Один и тот же заголовок', source: 'market', currency: 'rub', price_rub: 1000, seller: 'seller A' },
+    { title: 'Один и тот же заголовок', source: 'market', currency: 'rub', price_rub: 1000, seller: 'seller B' },
+  ] });
+  assert.equal(offers.length, 2);
+});
+
 test('preserves upstream native prices, unit economics and safe identity evidence without forwarding raw scraped text', () => {
   const offer = normalizeOffer({
     source: 'taobao', title: 'Телефон 256 GB', currency: 'cny', price_native: 1299,

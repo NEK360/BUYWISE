@@ -208,21 +208,35 @@ export function collectOffers(payload: unknown): NormalizedOffer[] {
   const normalized = items.map((offer, index) => normalizeOffer(offer, index)).filter((offer): offer is NormalizedOffer => offer !== null);
   const seen = new Set<string>();
   return normalized.filter((offer) => {
-    const key = `${offer.source.toLocaleLowerCase('ru-RU')}|${offer.url ?? offer.title.toLocaleLowerCase('ru-RU')}|${offer.priceRub ?? ''}`;
+    const source = offer.source.toLocaleLowerCase('ru-RU');
+    // Only collapse duplicates when the source supplies a listing URL or a
+    // stable product/variant identifier. Equal titles and prices alone do not
+    // establish that two marketplace listings are the same offer.
+    const listing = offer.url
+      ? `url:${offer.url.toLocaleLowerCase('ru-RU')}|${offer.priceRub ?? ''}`
+      : offer.productId
+        ? `id:${offer.productId}|${offer.variantId ?? ''}|${offer.priceRub ?? ''}`
+        : null;
+    if (listing === null) return true;
+    const key = `${source}|${listing}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
 }
 
+function sameListing(left: NormalizedOffer, right: NormalizedOffer): boolean {
+  if (left.source.toLocaleLowerCase('ru-RU') !== right.source.toLocaleLowerCase('ru-RU') || left.priceRub !== right.priceRub) return false;
+  if (left.url && right.url) return left.url.toLocaleLowerCase('ru-RU') === right.url.toLocaleLowerCase('ru-RU');
+  return Boolean(left.productId && right.productId
+    && left.productId === right.productId
+    && (left.variantId ?? '') === (right.variantId ?? ''));
+}
+
 export function promoteComparableOffer(offers: NormalizedOffer[], candidate: NormalizedOffer | null): NormalizedOffer[] {
   if (!candidate) return offers;
   const comparable = { ...candidate, comparable: true };
-  return [comparable, ...offers.filter((offer) => !(
-    offer.source === candidate.source
-    && offer.priceRub === candidate.priceRub
-    && (offer.url ?? offer.title) === (candidate.url ?? candidate.title)
-  ))];
+  return [comparable, ...offers.filter((offer) => !sameListing(offer, candidate))];
 }
 
 export function filterOffers(

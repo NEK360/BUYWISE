@@ -153,6 +153,30 @@ test('text pipeline preserves legacy intent fields and adds mode', async () => {
   assert.equal(caller.calls[0]?.name, 'compare_prices');
 });
 
+test('text search promotes explicit model and configuration evidence without claiming an exact identity', async () => {
+  const payload = {
+    query: 'Samsung Galaxy S24 256GB',
+    offers: [
+      { source: 'store', title: 'Samsung Galaxy S24 FE 256GB', currency: 'rub', price_rub: 10000, url: 'https://shop.example/wrong' },
+      { source: 'store', title: 'Samsung Galaxy S24 256GB', currency: 'rub', price_rub: 20000, url: 'https://shop.example/right' },
+    ],
+    cheapest: { source: 'store', title: 'Samsung Galaxy S24 FE 256GB', currency: 'rub', price_rub: 10000 },
+    cheapest_comparable: null,
+    source_outcomes: [{ source: 'store', status: 'ok', offers_returned: 2 }],
+    sources_queried: ['store'],
+    sources_ok: ['store'],
+    complete: true,
+    total_offers: 2,
+    warnings: [],
+  };
+  const caller = fakeCaller(() => payload);
+  const pipeline = new SearchPipeline(caller, null);
+  const result = await pipeline.executeText({ mode: 'text', query: 'Samsung Galaxy S24 256GB' });
+  assert.equal(result.offers[0]?.title, 'Samsung Galaxy S24 256GB');
+  assert.ok(result.offers.every((offer) => offer.matchKind === 'unknown'), 'lexical evidence must not be upgraded to exact identity');
+  assert.equal(caller.calls[0]?.args.query, 'Samsung Galaxy S24 256GB');
+});
+
 test('rejects malformed MCP success payload instead of converting it to a successful empty search', async () => {
   const pipeline = new SearchPipeline(fakeCaller(() => ({ text: 'not json' })), null);
   await assert.rejects(

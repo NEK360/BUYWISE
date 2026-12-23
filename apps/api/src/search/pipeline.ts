@@ -1,6 +1,6 @@
 import { collectOffers, filterOffers, findField, normalizeOffer, promoteComparableOffer, type JsonObject, type NormalizedOffer } from '../offers.js';
 import { parseIntent } from '../intent.js';
-import { classifyOffers } from './match.js';
+import { classifyOffers, rankOffersByProtectedTerms } from './match.js';
 import { capUpstreamQuery, normalizeProductCode } from './normalize.js';
 import { resolveMarketplaceUrl, unsupportedUrlError } from './link.js';
 import { validateVisionImage, VisionUnavailableError, type VisionProvider } from './vision.js';
@@ -215,7 +215,8 @@ export class SearchPipeline {
       ? filterOffers([rawCheapestComparable], intent.maxPriceRub, intent.preferredBrands)[0] ?? null
       : null;
     const cheapestComparableRaw = candidate ? { ...candidate, comparable: true } : null;
-    const ranked = promoteComparableOffer(filtered, candidate);
+    const relevanceRanked = rankOffersByProtectedTerms(filtered, intent.protectedTerms, { newConditionOnly: intent.newConditionOnly });
+    const ranked = promoteComparableOffer(relevanceRanked, candidate);
     const classified = classifyOffers(ranked, {});
     const cheapestComparable = cheapestComparableRaw
       ? classifyOffers([cheapestComparableRaw], {})[0] ?? null
