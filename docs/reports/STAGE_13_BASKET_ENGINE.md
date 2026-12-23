@@ -41,7 +41,7 @@
 
 Ограничения проверки:
 
-- До Stage 13 push, на прежнем HEAD `4de557d`, `gh pr checks 3` показывал `gitleaks` и `verify` как `pass`, upstream offline tests (Python 3.12) — `pending`; команда завершилась ненулевым кодом из-за pending. После Stage 13 push `gh pr checks 3` сообщил, что для новой ревизии checks пока не опубликованы. Не считать CI завершённым; прежние статусы не относятся к новому коммиту.
+- До Stage 13 push, на прежнем HEAD `4de557d`, `gh pr checks 3` показывал `gitleaks` и `verify` как `pass`, upstream offline tests (Python 3.12) — `pending`; команда завершилась ненулевым кодом из-за pending. Сразу после Stage 13 push `gh pr checks 3` сообщил, что для новой ревизии checks ещё не опубликованы. При финальной проверке PR #3 показывает `gitleaks` и `verify` как `pending`; завершение CI пока не подтверждено. Прежние статусы не относятся к новому коммиту.
 - Upstream Python offline suite локально не запущен: в окружении отсутствуют `uv` и `pytest`, локальной `.venv` в submodule нет; установка зависимостей и изменение submodule не предпринимались.
 - Не запускались live marketplace/production/Render вызовы, deployment или реальные покупки. Поведение доставки и итоговой цены не подтверждалось.
 - Нет отдельного теста Web через реальный браузер на API Basket с live upstream. API-тест проверяет контракт в тестовой изоляции.
