@@ -6,6 +6,7 @@ import {
   Sun, Moon, Monitor, Trash2, UserRound, X, Link2, Hash, RotateCcw, ShieldCheck,
 } from 'lucide-react';
 import { apiFetch, readApiJson } from './api';
+import { getBasketCompareIssue, presentBasketResult } from './basketPresentation';
 import { buildSearchApiRequest } from './searchApi';
 import { applyResultFilters, groupResultOffers } from './results';
 import {
@@ -258,7 +259,9 @@ function App() {
   }
 
   async function compareBasket() {
-    const titles = cart.flatMap((item) => Array.from({ length: item.quantity }, () => item.offer.title));
+    const issue = getBasketCompareIssue(cart.map((item) => ({ title: item.offer.title, quantity: item.quantity })));
+    if (issue) { setBasketError(issue); setBasketResult(null); return; }
+    const titles = cart.map((item) => item.offer.title);
     if (titles.length < 2 || basketLoading) return;
     setBasketLoading(true); setBasketError(''); setBasketResult(null);
     try {
@@ -555,6 +558,7 @@ function CartView({ items, total, subtotal, hasUnknown, basket, basketLoading, b
   onCompare: () => void; onQty: (key: string, delta: number) => void; onRemove: (key: string) => void; onClear: () => void; onDetail: (offer: Offer) => void; onSearch: () => void;
 }) {
   const byStore = useMemo(() => items.reduce<Record<string, CartItem[]>>((groups, item) => { (groups[item.offer.source || 'Источник не указан'] ??= []).push(item); return groups; }, {}), [items]);
+  const basketView = basket ? presentBasketResult(basket) : null;
   return <section className="section-page"><PageHeading eyebrow="ВАШ ЛОКАЛЬНЫЙ СПИСОК" title="Корзина" description={`${total} ${total === 1 ? 'позиция' : 'позиций'} · гостевой режим, хранение в этом браузере`} />
     {items.length === 0 ? <EmptyState icon={<ShoppingBag size={24} />} title="Корзина пока пуста" description="Добавляйте товары только из ответов источников. Здесь не будет искусственных товаров или цен." action={<button className="primary-button" onClick={onSearch}>Найти товар <ArrowRight size={16} /></button>} /> : <div className="cart-layout">
       <div className="cart-lines">{Object.entries(byStore).map(([source, group]) => <section className="cart-store-group" key={source}><div className="cart-store-heading"><span><Store size={16} />{source}</span><small>{group.length} {group.length === 1 ? 'товар' : 'товара'}</small></div>{group.map((item) => <article className="cart-line" key={offerKey(item.offer)}><button className="cart-line-title" onClick={() => onDetail(item.offer)}><span>{item.offer.title}</span><small>{item.offer.priceRub === null ? 'Цена не указана источником' : `${rub(item.offer.priceRub)} · проверено ${dateText(item.offer.observedAt)}`}</small></button><div className="quantity-control"><button onClick={() => onQty(offerKey(item.offer), -1)} aria-label={`Уменьшить количество ${item.offer.title}`} disabled={item.quantity <= 1}><Minus size={14} /></button><span>{item.quantity}</span><button onClick={() => onQty(offerKey(item.offer), 1)} aria-label={`Увеличить количество ${item.offer.title}`} disabled={total >= 15}><Plus size={14} /></button></div><strong className="line-total">{item.offer.priceRub === null ? '—' : rub(item.offer.priceRub * item.quantity)}</strong><button className="icon-quiet remove-line" onClick={() => onRemove(offerKey(item.offer))} aria-label={`Удалить ${item.offer.title}`}><Trash2 size={17} /></button></article>)}</section>)}
@@ -563,7 +567,28 @@ function CartView({ items, total, subtotal, hasUnknown, basket, basketLoading, b
         <button className="primary-button compare-button" onClick={onCompare} disabled={total < 2 || basketLoading}>{basketLoading ? <><LoaderCircle className="spin" size={17} />Сравниваем…</> : <>Сравнить через BUYWISE <ArrowRight size={16} /></>}</button>
         {total < 2 && <small className="compare-hint">Для API сравнения требуется минимум 2 позиции.</small>}
         {basketError && <div className="notice notice-error" role="alert"><CircleAlert size={16} />{basketError}</div>}
-        {basket && <div className="basket-result-card"><div className="basket-result-title"><BadgeCheck size={17} /><b>Ответ сервиса сравнения</b></div><div className="segmented-control basket-mode">{[['save', 'Экономия'], ['balanced', 'Баланс'], ['easy', 'Один магазин']].map(([value, label]) => <button key={value} className={basketMode === value ? 'active' : ''} onClick={() => setBasketMode(value as typeof basketMode)}>{label}</button>)}</div><span className="basket-total-label">{basketMode === 'save' ? 'Разделённая корзина' : basketMode === 'easy' ? 'Полная корзина в одном магазине' : 'Вариант по ответу сравнения'}</span><strong className="basket-total">{rub(recommendedTotal)}</strong>{Array.isArray(basket.single_store_totals) && basket.single_store_totals.length > 0 && <div className="basket-store-totals">{basket.single_store_totals.filter((row) => row.complete_coverage && typeof row.total_rub === 'number').map((row) => <div key={row.source}><span>{row.source}</span><b>{rub(row.total_rub)}</b></div>)}</div>}{basket.warnings?.map((warning, index) => <p className="basket-warning" key={`${index}-${warning}`}>{warning}</p>)}</div>}
+        {basket && basketView && <div className="basket-result-card">
+          <div className="basket-result-title"><BadgeCheck size={17} /><b>Ответ сервиса сравнения</b></div>
+          <div className="segmented-control basket-mode">{[['save', 'По товарам'], ['balanced', 'Баланс'], ['easy', 'Площадка']].map(([value, label]) => <button key={value} className={basketMode === value ? 'active' : ''} onClick={() => setBasketMode(value as typeof basketMode)}>{label}</button>)}</div>
+          <span className="basket-total-label">{basketMode === 'save' ? 'Разделённая корзина · цены найденных товаров' : basketMode === 'easy' ? 'Полная корзина на одной площадке' : 'Вариант по известным ценам товаров'}</span>
+          <strong className="basket-total">{rub(recommendedTotal)}</strong>
+          <p className="basket-cost-disclaimer">Это сумма известных цен предложений, а не подтверждённая сумма заказа. Доставка и дополнительные сборы неизвестны; окончательная стоимость заказа не подтверждена. Один маркетплейс не означает одного продавца или отправление.</p>
+          {basketView.splitKnownItemTotalRub !== null && !basketView.splitComplete && <p className="basket-warning">Известная сумма найденных позиций в разделённом варианте: {rub(basketView.splitKnownItemTotalRub)}. Это частичная корзина.</p>}
+          {basketView.splitMissingItems.length > 0 && <div className="basket-warning"><b>Не найдены:</b> {basketView.splitMissingItems.join(', ')}</div>}
+          {basketView.splitItems.length > 0 && <div className="basket-items"><b>Предложения по позициям разделённого варианта</b>{basketView.splitItems.map((item, index) => <div className="basket-item-row" key={`${item.query}-${index}`}>
+            <span>{item.query}</span>
+            <small>{item.title ? `${item.title} · ${item.source || 'площадка не указана'}${item.inStock === false ? ' · нет в наличии' : ''}` : 'Сопоставимое предложение не найдено'}</small>
+            <b>{rub(item.priceRub)}</b>
+          </div>)}</div>}
+          {basketView.marketplaces.length > 0 && <div className="basket-store-totals"><b>Суммы по площадкам (только найденные цены товаров)</b>{basketView.marketplaces.slice(0, 5).map((row, index) => {
+            const count = basketView.splitItems.length || row.matchedItems.length + row.missingItems.length;
+            return <div key={`${row.source}-${index}`}>
+              <span>{row.source}<small>{row.completeCoverage ? `Полное покрытие · ${row.matchedItems.length} поз.` : `Частичное покрытие · ${row.matchedItems.length} из ${count} поз.`}{row.missingItems.length ? ` · нет: ${row.missingItems.join(', ')}` : ''}</small></span>
+              <b>{rub(row.totalRub)}</b>
+            </div>;
+          })}</div>}
+          {basket.warnings?.map((warning, index) => <p className="basket-warning" key={`${index}-${warning}`}>{warning}</p>)}
+        </div>}
       </aside>
     </div>}
   </section>;
