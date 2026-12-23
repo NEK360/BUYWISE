@@ -1,0 +1,1599 @@
+{
+  "version": 2,
+  "language": "ru",
+  "source": "Hand-authored frozen holdout; labels fixed before evaluating the unchanged parser. Not a blind or independent test; annotations have not been independently adjudicated.",
+  "groups": [
+    "apparel_auto",
+    "audio_video",
+    "components",
+    "home",
+    "laptops",
+    "personal_grocery",
+    "phones",
+    "tools_camera"
+  ],
+  "queries": [
+    {
+      "group": "phones",
+      "query": "Найди Samsung Galaxy S24+ 512 ГБ до 70 тысяч",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "Samsung"
+      ],
+      "expectedModels": [
+        "Galaxy S24+"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "phones",
+      "query": "Xiaomi 14 Ultra на 1 TB в белом цвете",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "Xiaomi"
+      ],
+      "expectedModels": [
+        "Xiaomi 14 Ultra"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "phones",
+      "query": "Сравни iPhone 16 Pro Max, памяти 256 ГБ достаточно",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "Apple"
+      ],
+      "expectedModels": [
+        "16 Pro Max"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "phones",
+      "query": "у пикселя 9 про XL 256 гб",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "Google"
+      ],
+      "expectedModels": [
+        "пикселя 9 про XL"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "phones",
+      "query": "телефон Самсунг Гэлакси A55-5G 256GB",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "Samsung"
+      ],
+      "expectedModels": [
+        "Гэлакси A55-5G"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "phones",
+      "query": "Хуавей Pura70 Pro до 65 тысяч?",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "Huawei"
+      ],
+      "expectedModels": [
+        "Pura70 Pro"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "phones",
+      "query": "HONOR Magic7 Pro, память 512 гб",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "Honor"
+      ],
+      "expectedModels": [
+        "Magic7 Pro"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "phones",
+      "query": "Redmi Note 13 Pro+ 5G 512GB",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "Xiaomi"
+      ],
+      "expectedModels": [
+        "Redmi Note 13 Pro+ 5G"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "phones",
+      "query": "Poco F6 Pro 12/512, версия без NFC",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "Xiaomi"
+      ],
+      "expectedModels": [
+        "Poco F6 Pro"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "phones",
+      "query": "Sony Xperia 1 VI в чёрном, сколько стоит?",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "Sony"
+      ],
+      "expectedModels": [
+        "Xperia 1 VI"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "phones",
+      "query": "one plus 12R 16 GB",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "OnePlus"
+      ],
+      "expectedModels": [
+        "12R"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "phones",
+      "query": "Galaxy Z Flip6 или Z Fold6 от Samsung?",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "Samsung"
+      ],
+      "expectedModels": [
+        "Galaxy Z Flip6",
+        "Z Fold6"
+      ],
+      "expectedIntent": "alternative"
+    },
+    {
+      "group": "phones",
+      "query": "Сравнить iPhone 15 / iPhone 15 Pro, бюджет до 90 тыс",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "Apple"
+      ],
+      "expectedModels": [
+        "iPhone 15",
+        "iPhone 15 Pro"
+      ],
+      "expectedIntent": "alternative"
+    },
+    {
+      "group": "phones",
+      "query": "айфон шестнадцать про, накопитель 1 ТБ",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "Apple"
+      ],
+      "expectedModels": [
+        "айфон шестнадцать про"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "phones",
+      "query": "Samsung S25 Ultra или S25+, не базовый",
+      "expectedProductTypes": [
+        "smartphone"
+      ],
+      "expectedBrands": [
+        "Samsung"
+      ],
+      "expectedModels": [
+        "S25 Ultra",
+        "S25+"
+      ],
+      "expectedIntent": "alternative"
+    },
+    {
+      "group": "laptops",
+      "query": "Для учёбы Lenovo ThinkPad T14 Gen 5 с 32 GB RAM",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [
+        "Lenovo"
+      ],
+      "expectedModels": [
+        "ThinkPad T14 Gen 5"
+      ],
+      "expectedIntent": "use_case"
+    },
+    {
+      "group": "laptops",
+      "query": "ASUS Zenbook 14 OLED UX3405MA 16 GB",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [
+        "ASUS"
+      ],
+      "expectedModels": [
+        "Zenbook 14 OLED UX3405MA"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "laptops",
+      "query": "HP ProBook 440 G11 есть версия на 1TB?",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [
+        "HP"
+      ],
+      "expectedModels": [
+        "ProBook 440 G11"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "laptops",
+      "query": "M3 MacBook Air 15, какой вес и цена?",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [
+        "Apple"
+      ],
+      "expectedModels": [
+        "M3 MacBook Air 15"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "laptops",
+      "query": "Ideapad Slim 5 14IMH9 16GB до 85 тысяч",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [
+        "Ideapad Slim 5 14IMH9"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "laptops",
+      "query": "В XPS 13 9340 можно поставить SSD 1 TB?",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [
+        "XPS 13 9340"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "laptops",
+      "query": "Acer Swift Go SFG14-72-56QF, 14 дюймов",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [
+        "Acer"
+      ],
+      "expectedModels": [
+        "Swift Go SFG14-72-56QF"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "laptops",
+      "query": "Surface Laptop 7 13.8 inch, сколько держит батарея?",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [
+        "Surface Laptop 7"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "laptops",
+      "query": "для игр ноут с RTX 4070, 32 GB ОЗУ и экраном 16 дюймов",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "use_case"
+    },
+    {
+      "group": "laptops",
+      "query": "ноутбук Legion 5 Pro 16IRX9H, не Slim",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [
+        "Legion 5 Pro 16IRX9H"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "laptops",
+      "query": "ThinkPad X1 Carbon Gen 12, 1 TB желательно",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [
+        "Lenovo"
+      ],
+      "expectedModels": [
+        "ThinkPad X1 Carbon Gen 12"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "laptops",
+      "query": "ноут HP 15-fd0055ur 8GB/512GB",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [
+        "HP"
+      ],
+      "expectedModels": [
+        "15-fd0055ur"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "laptops",
+      "query": "MacBook Pro M4 Pro 14-inch 24GB, без Max",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [
+        "Apple"
+      ],
+      "expectedModels": [
+        "MacBook Pro M4 Pro"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "laptops",
+      "query": "ноут для офиса до 60 000 рублей, вес до 1.5 кг",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "use_case"
+    },
+    {
+      "group": "laptops",
+      "query": "Lenovo LOQ 15IRX9 83DV00ABRK RTX 4060",
+      "expectedProductTypes": [
+        "laptop"
+      ],
+      "expectedBrands": [
+        "Lenovo"
+      ],
+      "expectedModels": [
+        "LOQ 15IRX9"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "components",
+      "query": "SSD Samsung 990 EVO Plus 2TB под ноутбук",
+      "expectedProductTypes": [
+        "ssd"
+      ],
+      "expectedBrands": [
+        "Samsung"
+      ],
+      "expectedModels": [
+        "990 EVO Plus"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "components",
+      "query": "MSI MAG B650 Tomahawk WiFi, второй M.2 есть?",
+      "expectedProductTypes": [
+        "motherboard"
+      ],
+      "expectedBrands": [
+        "MSI"
+      ],
+      "expectedModels": [
+        "MAG B650 Tomahawk WiFi"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "components",
+      "query": "Kingston Fury Renegade 2x16GB DDR5 6400 MHz",
+      "expectedProductTypes": [
+        "computer_memory"
+      ],
+      "expectedBrands": [
+        "Kingston"
+      ],
+      "expectedModels": [
+        "Fury Renegade"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "components",
+      "query": "Corsair Vengeance 2x32 GB DDR5-6000 CL30",
+      "expectedProductTypes": [
+        "computer_memory"
+      ],
+      "expectedBrands": [
+        "Corsair"
+      ],
+      "expectedModels": [
+        "Vengeance"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "components",
+      "query": "RTX 4070 Ti SUPER 16GB, нужен артикул",
+      "expectedProductTypes": [
+        "graphics_card"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [
+        "RTX 4070 Ti SUPER"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "components",
+      "query": "RTX 4070 SUPER, не обычная RTX 4070",
+      "expectedProductTypes": [
+        "graphics_card"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [
+        "RTX 4070 SUPER"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "components",
+      "query": "RX 7800 XT и RX 7900 GRE сравнить по цене",
+      "expectedProductTypes": [
+        "graphics_card"
+      ],
+      "expectedBrands": [
+        "AMD"
+      ],
+      "expectedModels": [
+        "RX 7800 XT",
+        "RX 7900 GRE"
+      ],
+      "expectedIntent": "alternative"
+    },
+    {
+      "group": "components",
+      "query": "Palit GeForce RTX5070Ti GamingPro 16GB",
+      "expectedProductTypes": [
+        "graphics_card"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [
+        "RTX5070Ti"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "components",
+      "query": "NVMe 1 TB или 2 TB? выбираю накопитель",
+      "expectedProductTypes": [
+        "ssd"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "alternative"
+    },
+    {
+      "group": "components",
+      "query": "ASRock B650M Pro RS WiFi AM5 ревизия 2.0",
+      "expectedProductTypes": [
+        "motherboard"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [
+        "B650M Pro RS"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "components",
+      "query": "Seasonic Focus GX-850 ATX 3.0 850W",
+      "expectedProductTypes": [
+        "power_supply"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [
+        "Focus GX-850"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "components",
+      "query": "CPU Intel Core i7-14700K tray без кулера",
+      "expectedProductTypes": [
+        "cpu"
+      ],
+      "expectedBrands": [
+        "Intel"
+      ],
+      "expectedModels": [
+        "Core i7-14700K"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "components",
+      "query": "HDD WD Red Plus WD40EFPX 4TB CMR",
+      "expectedProductTypes": [
+        "hdd"
+      ],
+      "expectedBrands": [
+        "WD"
+      ],
+      "expectedModels": [
+        "WD Red Plus"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "components",
+      "query": "серийный номер 123456789012 — это не модель товара",
+      "expectedProductTypes": [],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "unknown"
+    },
+    {
+      "group": "components",
+      "query": "XJ-42-AB похож на модель? не исправляй артикул",
+      "expectedProductTypes": [],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "unknown"
+    },
+    {
+      "group": "audio_video",
+      "query": "Sony WH-1000XM5 цвет midnight blue",
+      "expectedProductTypes": [
+        "headphones"
+      ],
+      "expectedBrands": [
+        "Sony"
+      ],
+      "expectedModels": [
+        "WH-1000XM5"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "audio_video",
+      "query": "Bose QuietComfort Ultra Earbuds, не полноразмерные",
+      "expectedProductTypes": [
+        "headphones"
+      ],
+      "expectedBrands": [
+        "Bose"
+      ],
+      "expectedModels": [
+        "QuietComfort Ultra Earbuds"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "audio_video",
+      "query": "JBL Tune Beam 2 2025 года",
+      "expectedProductTypes": [
+        "headphones"
+      ],
+      "expectedBrands": [
+        "JBL"
+      ],
+      "expectedModels": [
+        "Tune Beam 2"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "audio_video",
+      "query": "Apple AirPods Pro 2 USB-C, нужен оригинал",
+      "expectedProductTypes": [
+        "headphones"
+      ],
+      "expectedBrands": [
+        "Apple"
+      ],
+      "expectedModels": [
+        "AirPods Pro 2"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "audio_video",
+      "query": "Sennheiser Momentum 4 Wireless до 30 000 руб",
+      "expectedProductTypes": [
+        "headphones"
+      ],
+      "expectedBrands": [
+        "Sennheiser"
+      ],
+      "expectedModels": [
+        "Momentum 4 Wireless"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "audio_video",
+      "query": "Samsung QE55S90D 55-inch OLED television",
+      "expectedProductTypes": [
+        "television"
+      ],
+      "expectedBrands": [
+        "Samsung"
+      ],
+      "expectedModels": [
+        "QE55S90D"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "audio_video",
+      "query": "LG OLED65C4RLA 65 дюймов, лимит 150к",
+      "expectedProductTypes": [
+        "television"
+      ],
+      "expectedBrands": [
+        "LG"
+      ],
+      "expectedModels": [
+        "OLED65C4RLA"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "audio_video",
+      "query": "TCL 55C855 или Hisense 55U7NQ, что лучше?",
+      "expectedProductTypes": [
+        "television"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [
+        "55C855",
+        "55U7NQ"
+      ],
+      "expectedIntent": "alternative"
+    },
+    {
+      "group": "audio_video",
+      "query": "Dell U2724D 27-inch 2560x1440 монитор",
+      "expectedProductTypes": [
+        "monitor"
+      ],
+      "expectedBrands": [
+        "Dell"
+      ],
+      "expectedModels": [
+        "U2724D"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "audio_video",
+      "query": "27-inch монитор 165 Hz, не изогнутый",
+      "expectedProductTypes": [
+        "monitor"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "category"
+    },
+    {
+      "group": "audio_video",
+      "query": "Epson EH-TW7100 проектор для комнаты",
+      "expectedProductTypes": [
+        "projector"
+      ],
+      "expectedBrands": [
+        "Epson"
+      ],
+      "expectedModels": [
+        "EH-TW7100"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "audio_video",
+      "query": "Apple Watch Ultra 2 и Garmin Fenix 7X",
+      "expectedProductTypes": [
+        "smart_watch"
+      ],
+      "expectedBrands": [
+        "Apple",
+        "Garmin"
+      ],
+      "expectedModels": [
+        "Watch Ultra 2",
+        "Fenix 7X"
+      ],
+      "expectedIntent": "alternative"
+    },
+    {
+      "group": "audio_video",
+      "query": "Samsung Galaxy Watch7 44 мм умные часы",
+      "expectedProductTypes": [
+        "smart_watch"
+      ],
+      "expectedBrands": [
+        "Samsung"
+      ],
+      "expectedModels": [
+        "Galaxy Watch7"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "audio_video",
+      "query": "Garmin Forerunner 965 sapphire solar edition",
+      "expectedProductTypes": [
+        "smart_watch"
+      ],
+      "expectedBrands": [
+        "Garmin"
+      ],
+      "expectedModels": [
+        "Forerunner 965"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "audio_video",
+      "query": "Sony XR-65A95L Bravia, экран 65 дюймов",
+      "expectedProductTypes": [
+        "television"
+      ],
+      "expectedBrands": [
+        "Sony"
+      ],
+      "expectedModels": [
+        "XR-65A95L"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "home",
+      "query": "Bosch SMS6ZCI49E посудомойка, ширина 60 см",
+      "expectedProductTypes": [
+        "dishwasher"
+      ],
+      "expectedBrands": [
+        "Bosch"
+      ],
+      "expectedModels": [
+        "SMS6ZCI49E"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "home",
+      "query": "LG F2V5GS0W стиральная машина 9 kg, глубина 47 см",
+      "expectedProductTypes": [
+        "washing_machine"
+      ],
+      "expectedBrands": [
+        "LG"
+      ],
+      "expectedModels": [
+        "F2V5GS0W"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "home",
+      "query": "Liebherr CNsfd 5723 холодильник 371 л",
+      "expectedProductTypes": [
+        "fridge"
+      ],
+      "expectedBrands": [
+        "Liebherr"
+      ],
+      "expectedModels": [
+        "CNsfd 5723"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "home",
+      "query": "DeLonghi ECAM 290.81.TB до 55 тысяч",
+      "expectedProductTypes": [
+        "coffee_machine"
+      ],
+      "expectedBrands": [
+        "DeLonghi"
+      ],
+      "expectedModels": [
+        "ECAM 290.81.TB"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "home",
+      "query": "Panasonic NN-GD37HS микроволновка 23 l 1000 W",
+      "expectedProductTypes": [
+        "microwave"
+      ],
+      "expectedBrands": [
+        "Panasonic"
+      ],
+      "expectedModels": [
+        "NN-GD37HS"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "home",
+      "query": "Dyson V12 Detect Slim Absolute или V15 Detect",
+      "expectedProductTypes": [
+        "vacuum_cleaner"
+      ],
+      "expectedBrands": [
+        "Dyson"
+      ],
+      "expectedModels": [
+        "V12 Detect Slim Absolute",
+        "V15 Detect"
+      ],
+      "expectedIntent": "alternative"
+    },
+    {
+      "group": "home",
+      "query": "Roborock Qrevo S робот-пылесос с лидаром",
+      "expectedProductTypes": [
+        "robot_vacuum"
+      ],
+      "expectedBrands": [
+        "Roborock"
+      ],
+      "expectedModels": [
+        "Qrevo S"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "home",
+      "query": "Karcher WD 6 P S V-30/6/22/T пылесос",
+      "expectedProductTypes": [
+        "vacuum_cleaner"
+      ],
+      "expectedBrands": [
+        "Karcher"
+      ],
+      "expectedModels": [
+        "WD 6 P S V-30/6/22/T"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "home",
+      "query": "Xiaomi Smart Humidifier 2 Lite 4.5L увлажнитель",
+      "expectedProductTypes": [
+        "humidifier"
+      ],
+      "expectedBrands": [
+        "Xiaomi"
+      ],
+      "expectedModels": [
+        "Smart Humidifier 2 Lite"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "home",
+      "query": "Ballu BSO-09HN8 кондиционер на комнату 25 м²",
+      "expectedProductTypes": [
+        "air_conditioner"
+      ],
+      "expectedBrands": [
+        "Ballu"
+      ],
+      "expectedModels": [
+        "BSO-09HN8"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "home",
+      "query": "матрас 160x200 см, высота 24 см, до 40 000",
+      "expectedProductTypes": [
+        "mattress"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "category"
+    },
+    {
+      "group": "home",
+      "query": "подушка 50 на 70 см без эффекта памяти",
+      "expectedProductTypes": [
+        "pillow"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "category"
+    },
+    {
+      "group": "home",
+      "query": "Yeelight LED Screen Light Bar Pro YLTD003 лампа",
+      "expectedProductTypes": [
+        "lamp"
+      ],
+      "expectedBrands": [
+        "Yeelight"
+      ],
+      "expectedModels": [
+        "LED Screen Light Bar Pro"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "home",
+      "query": "Bosch Serie 4 WAN28281BY 8 кг, без сушки",
+      "expectedProductTypes": [
+        "washing_machine"
+      ],
+      "expectedBrands": [
+        "Bosch"
+      ],
+      "expectedModels": [
+        "Serie 4 WAN28281BY"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "home",
+      "query": "LG F4V5VS0W 9 кг против Samsung WW90T554CAX",
+      "expectedProductTypes": [
+        "washing_machine"
+      ],
+      "expectedBrands": [
+        "LG",
+        "Samsung"
+      ],
+      "expectedModels": [
+        "F4V5VS0W",
+        "WW90T554CAX"
+      ],
+      "expectedIntent": "alternative"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "Nike Air Force 1 Low размер EU 42,5",
+      "expectedProductTypes": [
+        "sneakers"
+      ],
+      "expectedBrands": [
+        "Nike"
+      ],
+      "expectedModels": [
+        "Air Force 1 Low"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "Adidas Ultraboost Light 23 размер 44",
+      "expectedProductTypes": [
+        "sneakers"
+      ],
+      "expectedBrands": [
+        "Adidas"
+      ],
+      "expectedModels": [
+        "Ultraboost Light 23"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "The North Face 1996 Retro Nuptse размер M куртка",
+      "expectedProductTypes": [
+        "jacket"
+      ],
+      "expectedBrands": [
+        "The North Face"
+      ],
+      "expectedModels": [
+        "1996 Retro Nuptse"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "пуховик женский размер EU 40, потолок 25 000",
+      "expectedProductTypes": [
+        "jacket"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "category"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "Salomon X Ultra 4 Mid GTX ботинки размер EU 43",
+      "expectedProductTypes": [
+        "shoes"
+      ],
+      "expectedBrands": [
+        "Salomon"
+      ],
+      "expectedModels": [
+        "X Ultra 4 Mid GTX"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "размер куртки XL, бюджет 12 000 рублей",
+      "expectedProductTypes": [
+        "jacket"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "category"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "Michelin Pilot Sport 4 225/45 R18 шины, 4 штуки",
+      "expectedProductTypes": [
+        "tire"
+      ],
+      "expectedBrands": [
+        "Michelin"
+      ],
+      "expectedModels": [
+        "Pilot Sport 4"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "225/40 R18 зимняя резина, не 225/45",
+      "expectedProductTypes": [
+        "tire"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "category"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "шина 205 55 R16 до 9 000 рублей за штуку",
+      "expectedProductTypes": [
+        "tire"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "category"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "Casio G-Shock GA-B2100-1A1 наручные часы",
+      "expectedProductTypes": [
+        "watch"
+      ],
+      "expectedBrands": [
+        "Casio"
+      ],
+      "expectedModels": [
+        "G-Shock GA-B2100-1A1"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "Osprey Farpoint 40L рюкзак в самолёт",
+      "expectedProductTypes": [
+        "backpack"
+      ],
+      "expectedBrands": [
+        "Osprey"
+      ],
+      "expectedModels": [
+        "Farpoint 40"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "Ray-Ban Aviator RB3025 58 мм",
+      "expectedProductTypes": [
+        "sunglasses"
+      ],
+      "expectedBrands": [
+        "Ray-Ban"
+      ],
+      "expectedModels": [
+        "Aviator RB3025"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "Adidas Tiro 24 спортивный костюм размер L",
+      "expectedProductTypes": [
+        "sportswear"
+      ],
+      "expectedBrands": [
+        "Adidas"
+      ],
+      "expectedModels": [
+        "Tiro 24"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "обувь US 10,5 до 15к",
+      "expectedProductTypes": [
+        "shoes"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "category"
+    },
+    {
+      "group": "apparel_auto",
+      "query": "зимние 195/65 R15 и летние 205/55 R16 — обе позиции",
+      "expectedProductTypes": [
+        "tire"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "multi_product"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "Dior Sauvage Elixir 60 ml до 18 000",
+      "expectedProductTypes": [
+        "perfume"
+      ],
+      "expectedBrands": [
+        "Dior"
+      ],
+      "expectedModels": [
+        "Sauvage Elixir"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "Chanel No. 5 Eau de Parfum 100 мл",
+      "expectedProductTypes": [
+        "perfume"
+      ],
+      "expectedBrands": [
+        "Chanel"
+      ],
+      "expectedModels": [
+        "No. 5 Eau de Parfum"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "The Ordinary Niacinamide 10% + Zinc 1% 30 ml",
+      "expectedProductTypes": [
+        "cosmetics"
+      ],
+      "expectedBrands": [
+        "The Ordinary"
+      ],
+      "expectedModels": [
+        "Niacinamide 10% + Zinc 1%"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "La Roche-Posay Cicaplast Baume B5+ 40 ml крем",
+      "expectedProductTypes": [
+        "cosmetics"
+      ],
+      "expectedBrands": [
+        "La Roche-Posay"
+      ],
+      "expectedModels": [
+        "Cicaplast Baume B5+"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "Maybelline Lash Sensational Sky High Cosmic Black тушь",
+      "expectedProductTypes": [
+        "cosmetics"
+      ],
+      "expectedBrands": [
+        "Maybelline"
+      ],
+      "expectedModels": [
+        "Lash Sensational Sky High"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "Solgar Vitamin D3 5000 IU 100 softgels",
+      "expectedProductTypes": [
+        "vitamins"
+      ],
+      "expectedBrands": [
+        "Solgar"
+      ],
+      "expectedModels": [
+        "Vitamin D3"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "Lavazza Qualità Oro 1 кг, цена 1 200 рублей",
+      "expectedProductTypes": [
+        "coffee"
+      ],
+      "expectedBrands": [
+        "Lavazza"
+      ],
+      "expectedModels": [
+        "Qualità Oro"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "Ahmad Tea Earl Grey 100 пакетиков, до 700 руб",
+      "expectedProductTypes": [
+        "tea"
+      ],
+      "expectedBrands": [
+        "Ahmad Tea"
+      ],
+      "expectedModels": [
+        "Earl Grey"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "Persil Color 3 кг стоит около 900 рублей",
+      "expectedProductTypes": [
+        "detergent"
+      ],
+      "expectedBrands": [
+        "Persil"
+      ],
+      "expectedModels": [
+        "Persil Color"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "Head & Shoulders Clinical Strength 400 ml шампунь",
+      "expectedProductTypes": [
+        "shampoo"
+      ],
+      "expectedBrands": [
+        "Head & Shoulders"
+      ],
+      "expectedModels": [
+        "Clinical Strength"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "кофе 250 г или 1 кг до 2 000 рублей",
+      "expectedProductTypes": [
+        "coffee"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "category"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "корм для кошек 2 kg упаковка, не бюджет 2 тысячи",
+      "expectedProductTypes": [
+        "pet_food"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "category"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "подарочный набор: чай и кофе, максимум 3 500 ₽",
+      "expectedProductTypes": [
+        "gift",
+        "tea",
+        "coffee"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "multi_product"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "духи до 5 000 мл звучит странно; я про цену",
+      "expectedProductTypes": [
+        "perfume"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "category"
+    },
+    {
+      "group": "personal_grocery",
+      "query": "крем SPF 50 объём 50 мл, нужен не жирный",
+      "expectedProductTypes": [
+        "cosmetics"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "use_case"
+    },
+    {
+      "group": "tools_camera",
+      "query": "дрель Makita DHP487Z без аккумулятора",
+      "expectedProductTypes": [
+        "drill"
+      ],
+      "expectedBrands": [
+        "Makita"
+      ],
+      "expectedModels": [
+        "DHP487Z"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "tools_camera",
+      "query": "шуруповёрт Bosch GSR 18V-55 две батареи",
+      "expectedProductTypes": [
+        "drill"
+      ],
+      "expectedBrands": [
+        "Bosch"
+      ],
+      "expectedModels": [
+        "GSR 18V-55"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "tools_camera",
+      "query": "Canon EOS R6 Mark II body до 200к",
+      "expectedProductTypes": [
+        "camera"
+      ],
+      "expectedBrands": [
+        "Canon"
+      ],
+      "expectedModels": [
+        "EOS R6 Mark II"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "tools_camera",
+      "query": "Fujifilm X100VI silver, не X100V",
+      "expectedProductTypes": [
+        "camera"
+      ],
+      "expectedBrands": [
+        "Fujifilm"
+      ],
+      "expectedModels": [
+        "X100VI"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "tools_camera",
+      "query": "Sony FE 24-70mm F2.8 GM II объектив",
+      "expectedProductTypes": [
+        "camera_lens"
+      ],
+      "expectedBrands": [
+        "Sony"
+      ],
+      "expectedModels": [
+        "FE 24-70mm F2.8 GM II"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "tools_camera",
+      "query": "TP-Link Archer AX73 роутер 2.4 и 5 GHz",
+      "expectedProductTypes": [
+        "router"
+      ],
+      "expectedBrands": [
+        "TP-Link"
+      ],
+      "expectedModels": [
+        "Archer AX73"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "tools_camera",
+      "query": "Logitech MX Master 3S графитовая мышь",
+      "expectedProductTypes": [
+        "mouse"
+      ],
+      "expectedBrands": [
+        "Logitech"
+      ],
+      "expectedModels": [
+        "MX Master 3S"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "tools_camera",
+      "query": "Keychron K2 v2 ISO-RU brown switch клавиатура",
+      "expectedProductTypes": [
+        "keyboard"
+      ],
+      "expectedBrands": [
+        "Keychron"
+      ],
+      "expectedModels": [
+        "Keychron K2 v2"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "tools_camera",
+      "query": "Canon PIXMA G3420 модель принтера",
+      "expectedProductTypes": [
+        "printer"
+      ],
+      "expectedBrands": [
+        "Canon"
+      ],
+      "expectedModels": [
+        "PIXMA G3420"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "tools_camera",
+      "query": "Anker 737 24K 140W powerbank 24000 mAh",
+      "expectedProductTypes": [
+        "power_bank"
+      ],
+      "expectedBrands": [
+        "Anker"
+      ],
+      "expectedModels": [
+        "737 24K"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "tools_camera",
+      "query": "Baseus GaN5 Pro 65W USB-C зарядка",
+      "expectedProductTypes": [
+        "charger"
+      ],
+      "expectedBrands": [
+        "Baseus"
+      ],
+      "expectedModels": [
+        "GaN5 Pro"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "tools_camera",
+      "query": "Dyson Supersonic Nural HD16 1600 Вт фен",
+      "expectedProductTypes": [
+        "hair_dryer"
+      ],
+      "expectedBrands": [
+        "Dyson"
+      ],
+      "expectedModels": [
+        "Supersonic Nural HD16"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "tools_camera",
+      "query": "держатель телефона в машину, телефон 6.7 дюйма",
+      "expectedProductTypes": [
+        "car_accessory"
+      ],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "category"
+    },
+    {
+      "group": "tools_camera",
+      "query": "LEGO Technic 42171 Mercedes-AMG F1 W14 E Performance",
+      "expectedProductTypes": [
+        "toy"
+      ],
+      "expectedBrands": [
+        "LEGO"
+      ],
+      "expectedModels": [
+        "Technic 42171"
+      ],
+      "expectedIntent": "exact_product"
+    },
+    {
+      "group": "tools_camera",
+      "query": "батарейка 18650 protected, код INR18650-30Q",
+      "expectedProductTypes": [],
+      "expectedBrands": [],
+      "expectedModels": [],
+      "expectedIntent": "unknown"
+    }
+  ]
+}
