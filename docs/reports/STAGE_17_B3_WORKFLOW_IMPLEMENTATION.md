@@ -13,6 +13,7 @@
 - PR #3 оставался `OPEN`, не мержился.
 - Зафиксированный upstream gitlink и checkout: `ad73bdf87c3ba368a47b9b3ae78bde807cfb955e`.
 - На этом исходном HEAD последние известные проверки PR: CI `51396786639`, Gitleaks `51396786370`, Stage 10 upstream validation `51396786477` — все `success`. Они проверяли исходный HEAD, не артефакты B3.
+- После подготовительного commit `b2aa794a99e0b4873cf77748d70b57bcffb639cb` на те же три PR checks получены `success`: CI `51403907130`, Gitleaks `51403907121`, Stage 10 upstream validation `51403907208`. Последний — существующая офлайн-проверка Stage 10; это не Stage 17-B3 workflow и не проверка Docker isolation. Сам B3 workflow остался незапущенным.
 - В рабочем дереве до B3 были чужие modified/untracked файлы (API/mobile/docs/tests/scripts и mobile export); они оставлены без изменений. Изменение `.dockerignore` относится к B3 и включено только для защиты build context.
 
 ## 2. Реальный блокер первого ручного запуска
