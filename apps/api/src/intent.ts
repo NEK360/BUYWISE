@@ -1,3 +1,5 @@
+import { parseNaturalLanguageBudget } from './search/query-understanding.js';
+
 export type SearchIntent = {
   query: string;
   searchQuery: string;
@@ -66,14 +68,17 @@ export function parseIntent(input: string): SearchIntent {
     .trim();
   const budgetMatch = query.match(/(?:до|не\s+дороже|максимум|бюджет(?:ом)?\s*(?:до|:)?|<=?)\s*([\d\s.,]+)\s*(тыс(?:яч)?|к(?![A-Za-zА-Яа-яЁё0-9])|₽|руб(?:лей|ля|ль)?\.?)(?:\s*(?:руб(?:лей|ля|ль)?\.?|₽))?/i)
     ?? query.match(/([\d\s.,]+)\s*(тыс(?:яч)?|к(?![A-Za-zА-Яа-яЁё0-9]))\s*(?:руб(?:лей|ля|ль)?\.?|₽)?/i);
-  const maxPriceRub = budgetMatch ? parseRubles(`${budgetMatch[1]} ${budgetMatch[2]}`) : null;
+  const legacyBudget = budgetMatch ? parseRubles(`${budgetMatch[1]} ${budgetMatch[2]}`) : null;
+  const structuredBudget = parseNaturalLanguageBudget(query);
+  const maxPriceRub = legacyBudget ?? structuredBudget.value;
 
   const lower = query.toLocaleLowerCase('ru-RU');
   const preferredBrands = Object.entries(BRAND_ALIASES)
     .filter(([, aliases]) => aliases.some((alias) => lower.includes(alias)))
     .map(([brand]) => brand);
   let searchQuery = query;
-  if (budgetMatch?.[0]) searchQuery = searchQuery.replace(budgetMatch[0], ' ');
+  const budgetText = budgetMatch?.[0] ?? structuredBudget.match;
+  if (budgetText) searchQuery = searchQuery.replace(budgetText, ' ');
   searchQuery = searchQuery.replace(/(?:^|\s)(?:желательно|предпочтительно|в идеале|сравни цены|подбери|найди|покажи|самые выгодные предложения)(?=\s|$)/gi, ' ')
     .replace(/[\s,;]+/g, ' ').trim();
 

@@ -153,6 +153,16 @@ test('text pipeline preserves legacy intent fields and adds mode', async () => {
   assert.equal(caller.calls[0]?.name, 'compare_prices');
 });
 
+test('typed query understanding corrects only a high-confidence contextual typo and preserves the text API shape', async () => {
+  const caller = fakeCaller(() => comparePayload);
+  const pipeline = new SearchPipeline(caller, null);
+  const result = await pipeline.executeText({ mode: 'text', query: 'Найди Samsung гелекси S25 до 60 тыс' });
+  assert.equal(caller.calls[0]?.name, 'compare_prices');
+  assert.equal(caller.calls[0]?.args.query, 'Samsung Galaxy S25');
+  assert.deepEqual(result.intent, { maxPriceRub: 60_000, preferredBrands: ['Samsung'] });
+  assert.equal(result.query, 'Найди Samsung гелекси S25 до 60 тыс');
+});
+
 test('text search promotes explicit model and configuration evidence without claiming an exact identity', async () => {
   const payload = {
     query: 'Samsung Galaxy S24 256GB',

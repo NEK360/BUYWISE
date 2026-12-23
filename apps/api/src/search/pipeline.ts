@@ -1,5 +1,6 @@
 import { collectOffers, filterOffers, findField, normalizeOffer, promoteComparableOffer, type JsonObject, type NormalizedOffer } from '../offers.js';
 import { parseIntent } from '../intent.js';
+import { understandQuery } from './query-understanding.js';
 import { classifyOffers, rankOffersByProtectedTerms } from './match.js';
 import { capUpstreamQuery, normalizeProductCode } from './normalize.js';
 import { resolveMarketplaceUrl, unsupportedUrlError } from './link.js';
@@ -199,8 +200,10 @@ export class SearchPipeline {
 
   async executeText(request: TextSearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
     const intent = parseIntent(request.query);
+    const understanding = understandQuery(intent.query, intent.query, intent.searchQuery, null);
+    const retrievalQuery = understanding.retrievalQuery || intent.searchQuery;
     const payload = requireCompareResponse(await this.callCompare('compare_prices', {
-      query: capUpstreamQuery(intent.searchQuery),
+      query: capUpstreamQuery(retrievalQuery),
       per_source_limit: 5,
       ...(request.sources?.length ? { sources: request.sources } : {}),
       in_stock_only: request.inStockOnly === true,
