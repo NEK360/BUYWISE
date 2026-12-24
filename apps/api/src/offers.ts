@@ -236,7 +236,16 @@ function sameListing(left: NormalizedOffer, right: NormalizedOffer): boolean {
 export function promoteComparableOffer(offers: NormalizedOffer[], candidate: NormalizedOffer | null): NormalizedOffer[] {
   if (!candidate) return offers;
   const comparable = { ...candidate, comparable: true };
-  return [comparable, ...offers.filter((offer) => !sameListing(offer, candidate))];
+  const rest = offers.filter((offer) => !sameListing(offer, candidate));
+  if (rest.length === offers.length && !candidate.url && !candidate.productId) {
+    // Without a URL or ID sameListing cannot match the candidate to its own
+    // copy in `offers`. Drop exactly one field-for-field twin, never several.
+    const twin = rest.findIndex((offer) => !offer.url && !offer.productId
+      && offer.source === candidate.source && offer.title === candidate.title && offer.priceRub === candidate.priceRub
+      && offer.seller === candidate.seller && offer.variantId === candidate.variantId);
+    if (twin >= 0) rest.splice(twin, 1);
+  }
+  return [comparable, ...rest];
 }
 
 export function filterOffers(

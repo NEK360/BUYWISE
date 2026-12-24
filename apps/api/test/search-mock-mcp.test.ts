@@ -1,0 +1,128 @@
+import test, { after, before, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { headphones, startMockMcp, structured } from './support/mock-mcp.js';
+import { startApi } from './support/api-server.js';
+
+let mcp: Awaited<ReturnType<typeof startMockMcp>>;
+let api: Awaited<ReturnType<typeof startApi>>;
+
+before(async () => { mcp = await startMockMcp(); api = await startApi(mcp.env); });
+after(async () => { await api?.stop(); await mcp?.stop(); });
+beforeEach(() => mcp.reset());
+
+async function search(base: string, query = 'наушники', sources?: string[]) {
+  const response = await fetch(`${base}/api/search`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, inStockOnly: true, ...(sources ? { sources } : {}) }),
+  });
+  return { status: response.status, body: await response.json() as Record<string, any> };
+}
+
+test('text search calls compare_prices once and returns normalized offers', async () => {
+  const { status, body } = await search(api.base);
+  assert.equal(status, 200);
+  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, in_stock_only: true, sort_by: 'price' } }]);
+  assert.equal(body.offers.length, 3);
+  assert.equal(body.complete, true);
+  const [first] = body.offers;
+  assert.deepEqual(
+    [first.title, first.priceRub, first.currency, first.source, first.url, first.productId, first.seller],
+    ['Наушники беспроводные Fixture One', 1999.5, 'rub', 'fixture-shop-a', 'https://fixture-shop-a.invalid/item/a-100', 'a-100', 'Тестовый продавец'],
+  );
+});
+
+test('POST /api/search forwards only the selected source and omits the legacy source filter', async () => {
+  const selected = await search(api.base, 'наушники', ['wildberries']);
+  assert.equal(selected.status, 200);
+  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['wildberries'], in_stock_only: true, sort_by: 'price' } }]);
+
+  mcp.reset();
+  const legacy = await search(api.base);
+  assert.equal(legacy.status, 200);
+  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, in_stock_only: true, sort_by: 'price' } }]);
+});
+
+test('normalization keeps distinct same-title same-source offers without URLs or native ids', async () => {
+  mcp.state.handler = () => structured({
+    ...headphones(),
+    offers: [
+      { title: 'Наушники Fixture', source: 'fixture-shop-a', price_rub: 1999, currency: 'rub', in_stock: true, seller: 'Продавец А' },
+      { title: 'Наушники Fixture', source: 'fixture-shop-a', price_rub: 2499, currency: 'rub', in_stock: true, seller: 'Продавец Б' },
+    ],
+    cheapest: null,
+    cheapest_comparable: null,
+  });
+  const { status, body } = await search(api.base);
+  assert.equal(status, 200);
+  assert.equal(body.offers.length, 2);
+  assert.equal(new Set(body.offers.map((offer: any) => offer.id)).size, 2);
+  assert.deepEqual(body.offers.map((offer: any) => [offer.title, offer.seller, offer.priceRub]), [
+    ['Наушники Fixture', 'Продавец А', 1999],
+    ['Наушники Fixture', 'Продавец Б', 2499],
+  ]);
+});
+
+test('a comparable offer without URL or identifiers is not listed twice', async () => {
+  mcp.state.handler = () => {
+    const payload = headphones();
+    const bare = { ...payload.offers[0], url: '', product_id: '' };
+    return structured({ ...payload, offers: [bare, ...payload.offers.slice(1)], cheapest: bare, cheapest_comparable: bare });
+  };
+  const { body } = await search(api.base);
+  assert.equal(body.offers.length, 3);
+  assert.equal(body.offers.filter((offer: any) => offer.title === 'Наушники беспроводные Fixture One').length, 1);
+  assert.equal(body.offers[0].comparable, true);
+  assert.equal(body.offers[0].url, null);
+});
+
+test('empty and partially filled answers stay safe', async () => {
+  mcp.state.handler = () => structured({ ...headphones(), offers: [], cheapest: null, cheapest_comparable: null, total_offers: 0 });
+  const empty = await search(api.base);
+  assert.deepEqual([empty.status, empty.body.offers, empty.body.totalOffers], [200, [], 0]);
+
+  mcp.state.handler = () => structured({
+    ...headphones(), cheapest: null, cheapest_comparable: null, complete: false,
+    offers: [null, 'junk', { source: 'x', price_rub: 5 }, { title: 'Только название', in_stock: true }],
+    source_outcomes: [{ source: 'x', status: 'blocked' }],
+  });
+  const partial = await search(api.base);
+  assert.equal(partial.status, 200);
+  assert.equal(partial.body.complete, false);
+  assert.equal(partial.body.offers.length, 1);
+  assert.deepEqual([partial.body.offers[0].priceRub, partial.body.offers[0].url], [null, null]);
+});
+
+test('MCP failures are errors, not empty results, and are not retried', async () => {
+  const cases: Array<[string, Parameters<typeof Object.assign>[0]]> = [
+    ['marketplace_unavailable', () => ({ isError: true, content: [{ type: 'text', text: 'internal detail' }] })],
+    ['invalid_mcp_response', () => structured({ offers: [] })],
+    ['invalid_mcp_response', () => ({ content: [{ type: 'text', text: 'plain diagnostic' }] })],
+  ];
+  for (const [code, handler] of cases) {
+    mcp.reset();
+    mcp.state.handler = handler as typeof mcp.state.handler;
+    const { status, body } = await search(api.base);
+    assert.deepEqual([status, body.code, body.offers], [502, code, undefined]);
+    assert.doesNotMatch(body.error, /internal detail|plain diagnostic/);
+    assert.equal(mcp.calls.length, 1);
+  }
+  mcp.reset();
+  const recovered = await search(api.base);
+  assert.equal(recovered.status, 200);
+  assert.equal(mcp.calls.length, 1);
+});
+
+test('missing or wrong MCP configuration is reported', async () => {
+  for (const [env, status, code] of [
+    [{}, 503, 'mcp_not_configured'],
+    [{ ...mcp.env, MCP_HTTP_AUTH_TOKEN: 'wrong' }, 502, 'marketplace_unavailable'],
+    [{ ...mcp.env, MCP_HTTP_TENANT_ID: 'wrong' }, 502, 'marketplace_unavailable'],
+    [{ ...mcp.env, MCP_URL: 'http://127.0.0.1:1/mcp' }, 502, 'marketplace_unavailable'],
+  ] as const) {
+    const other = await startApi(env);
+    try {
+      const result = await search(other.base);
+      assert.deepEqual([result.status, result.body.code], [status, code]);
+    } finally { await other.stop(); }
+  }
+  assert.equal(mcp.calls.length, 0);
+});
