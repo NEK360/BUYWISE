@@ -1,0 +1,16 @@
+{
+  "source": "result.structured_content from FastMCP Client.call_tool",
+  "tool": "compare_prices",
+  "transport": "stdio / StdioTransport",
+  "call_tool_completed": true,
+  "is_error": false,
+  "structured_content_object": true,
+  "upstream_sha": "ad73bdf87c3ba368a47b9b3ae78bde807cfb955e",
+  "fixture_sha256": "187fc3b22e581fd25ac3afe33308b26bc4f7ab7345d62c53f9a52af8705cdcc7",
+  "python_version": "3.12.16",
+  "uv_version": "uv 0.14.0 (x86_64-unknown-linux-gnu)",
+  "node_version": "v22.24.0",
+  "runner_label": "ubuntu-latest",
+  "runner_os": "ubuntu26",
+  "runner_image_version": "20261214.36.1"
+}

@@ -1,0 +1,86 @@
+services:
+  mcp:
+    image: buywise-stage17-b3-mcp:local
+    build:
+      context: ../..
+      dockerfile: infra/stage17-b3/Dockerfile.mcp
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+    env_file:
+      - ${STAGE17_B3_ENV_FILE:?STAGE17_B3_ENV_FILE must point to a runner-temp file}
+    environment:
+      MCP_TRANSPORT: http
+      MCP_HTTP_HOST: 0.0.0.0
+      MCP_HTTP_PORT: "8000"
+      MCP_HTTP_PATH: /mcp
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      HOME: /tmp
+    networks:
+      - isolated
+
+  api:
+    image: buywise-stage17-b3-api:local
+    build:
+      context: ../..
+      dockerfile: infra/stage17-b3/Dockerfile.api
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+    env_file:
+      - ${STAGE17_B3_ENV_FILE:?STAGE17_B3_ENV_FILE must point to a runner-temp file}
+    environment:
+      NODE_ENV: production
+      API_PORT: "3001"
+      MCP_URL: http://mcp:8000/mcp
+      MCP_MAX_CONCURRENT_CALLS: "1"
+      MCP_QUEUE_TIMEOUT_MS: "1000"
+      HOME: /tmp
+      TMPDIR: /tmp
+    networks:
+      - isolated
+
+  smoke:
+    image: buywise-stage17-b3-api:local
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    user: "1000:1000"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+    env_file:
+      - ${STAGE17_B3_ENV_FILE:?STAGE17_B3_ENV_FILE must point to a runner-temp file}
+    environment:
+      MCP_URL: http://mcp:8000/mcp
+      API_URL: http://api:3001
+      HOME: /tmp
+      TMPDIR: /tmp
+    command:
+      - node
+      - infra/stage17-b3/smoke.mjs
+    networks:
+      - isolated
+
+networks:
+  isolated:
+    name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME must be unique}_isolated
+    internal: true

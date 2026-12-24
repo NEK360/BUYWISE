@@ -1,0 +1,616 @@
+[
+  {
+    "category": "смартфоны",
+    "query": "iPhone 15 Pro Max 256 ГБ до 120 000 рублей",
+    "allowed": "Apple iPhone 15 Pro Max 256 GB",
+    "disallowed": "Apple iPhone 15 Pro Max 128 GB",
+    "budget": 120000,
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "iPhone 15 Pro"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "смартфоны",
+    "query": "Samsung Galaxy S24 256GB до 90 тыс рублей",
+    "allowed": "Samsung Galaxy S24 256GB",
+    "disallowed": "Samsung Galaxy S24 FE 256GB",
+    "budget": 90000,
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "Galaxy S24"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "смартфоны",
+    "query": "Xiaomi Redmi Note 13 Pro 8/256 ГБ",
+    "allowed": "Xiaomi Redmi Note 13 Pro 8/256 GB",
+    "disallowed": "Xiaomi Redmi Note 13 8/128 GB",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "Redmi Note 13"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "смартфоны",
+    "query": "Google Pixel 9 Pro 256 GB",
+    "allowed": "Google Pixel 9 Pro 256 GB",
+    "disallowed": "Google Pixel 9 256 GB",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "Pixel 9 Pro"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "смартфоны",
+    "query": "Huawei Pura 70 512 ГБ",
+    "allowed": "Huawei Pura 70 512 GB",
+    "disallowed": "Huawei Pura 70 Pro 512 GB",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "Pura 70"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "смартфоны",
+    "query": "Honor Magic6 Pro 12/512GB",
+    "allowed": "Honor Magic6 Pro 12/512GB",
+    "disallowed": "Honor Magic6 Lite 12/512GB",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "Magic6 Pro"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "смартфоны",
+    "query": "Sony Xperia 1 VI 256 GB",
+    "allowed": "Sony Xperia 1 VI 256 GB",
+    "disallowed": "Sony Xperia 10 VI 256 GB",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "Xperia 1"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "смартфоны",
+    "query": "OnePlus 12 16/512 ГБ",
+    "allowed": "OnePlus 12 16/512 GB",
+    "disallowed": "OnePlus 12R 16/512 GB",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "OnePlus 12"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "ноутбуки",
+    "query": "Lenovo ThinkPad X1 Carbon Gen 12 32GB",
+    "allowed": "Lenovo ThinkPad X1 Carbon Gen 12 32GB",
+    "disallowed": "Lenovo ThinkPad X1 Carbon Gen 11 32GB",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "ThinkPad X1"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "ноутбуки",
+    "query": "MacBook Air M3 16GB 512GB",
+    "allowed": "Apple MacBook Air M3 16GB 512GB",
+    "disallowed": "Apple MacBook Air M2 16GB 512GB",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "Air M3"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "ноутбуки",
+    "query": "Dell XPS 13 9340 32GB",
+    "allowed": "Dell XPS 13 9340 32GB",
+    "disallowed": "Dell XPS 13 9315 32GB",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "XPS 13"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "ноутбуки",
+    "query": "ASUS ROG Zephyrus G14 RTX 4060",
+    "allowed": "ASUS ROG Zephyrus G14 RTX 4060",
+    "disallowed": "ASUS ROG Zephyrus G14 RTX 4050",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "G14"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "ноутбуки",
+    "query": "Acer Swift Go 14 SFG14-72 16GB",
+    "allowed": "Acer Swift Go 14 SFG14-72 16GB",
+    "disallowed": "Acer Swift Go 14 SFG14-71 16GB",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "SFG14-72"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "ноутбуки",
+    "query": "HP Pavilion 15-eg3000 16GB",
+    "allowed": "HP Pavilion 15-eg3000 16GB",
+    "disallowed": "HP Pavilion 15-eg2000 16GB",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "15-eg3000"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "комплектующие ПК",
+    "query": "видеокарта RTX 4070 SUPER 12GB",
+    "allowed": "NVIDIA GeForce RTX 4070 SUPER 12GB",
+    "disallowed": "NVIDIA GeForce RTX 4070 12GB",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "RTX 4070 SUPER"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "комплектующие ПК",
+    "query": "видеокарта Radeon RX 7800 XT 16GB",
+    "allowed": "AMD Radeon RX 7800 XT 16GB",
+    "disallowed": "AMD Radeon RX 7700 XT 16GB",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "RX 7800 XT"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "комплектующие ПК",
+    "query": "оперативная память DDR5 6000 МГц 32GB",
+    "allowed": "DDR5 6000 MHz 32GB kit",
+    "disallowed": "DDR4 6000 MHz 32GB kit",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "DDR5"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "комплектующие ПК",
+    "query": "SSD WD Black SN850X 2TB NVMe",
+    "allowed": "WD Black SN850X 2TB NVMe SSD",
+    "disallowed": "WD Black SN770 2TB NVMe SSD",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "SN850X"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "комплектующие ПК",
+    "query": "блок питания Corsair RM850x 850W",
+    "allowed": "Corsair RM850x 850W",
+    "disallowed": "Corsair RM750x 750W",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "RM850x"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "комплектующие ПК",
+    "query": "материнская плата MSI MAG B650 Tomahawk WiFi",
+    "allowed": "MSI MAG B650 Tomahawk WiFi",
+    "disallowed": "MSI MAG B550 Tomahawk WiFi",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "B650"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "комплектующие ПК",
+    "query": "игровая консоль PlayStation 5 Slim 1TB",
+    "allowed": "Sony PlayStation 5 Slim 1TB",
+    "disallowed": "Sony PlayStation 5 Digital 825GB",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "PlayStation 5"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "бытовая техника",
+    "query": "стиральная машина Bosch WAN 24200 8 кг",
+    "allowed": "Bosch WAN 24200 8 kg washing machine",
+    "disallowed": "Bosch WAN 24100 8 kg washing machine",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "WAN 24200"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "бытовая техника",
+    "query": "стиральная машина LG F2V5HS0W 7 кг",
+    "allowed": "LG F2V5HS0W 7 kg",
+    "disallowed": "LG F2V5HS0B 7 kg",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "F2V5HS0W"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "бытовая техника",
+    "query": "посудомоечная машина Bosch SMS4EMI06E 60 см",
+    "allowed": "Bosch SMS4EMI06E 60 cm",
+    "disallowed": "Bosch SMS4EMI02E 60 cm",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "SMS4EMI06E"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "бытовая техника",
+    "query": "кофемашина DeLonghi ECAM 290.61.B",
+    "allowed": "DeLonghi ECAM 290.61.B Magnifica Evo",
+    "disallowed": "DeLonghi ECAM 220.60.B",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "ECAM 290"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "бытовая техника",
+    "query": "пылесос Dyson V15 Detect Absolute",
+    "allowed": "Dyson V15 Detect Absolute",
+    "disallowed": "Dyson V12 Detect Slim",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "V15"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "бытовая техника",
+    "query": "холодильник Samsung RB38T676FSA No Frost",
+    "allowed": "Samsung RB38T676FSA No Frost",
+    "disallowed": "Samsung RB37T676FSA No Frost",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "RB38T676FSA"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "бытовая техника",
+    "query": "микроволновая печь Panasonic NN-GD38HS 23 л",
+    "allowed": "Panasonic NN-GD38HS 23 l",
+    "disallowed": "Panasonic NN-GD36HS 23 l",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "NN-GD38HS"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "аудио",
+    "query": "наушники Sony WH-1000XM5",
+    "allowed": "Sony WH-1000XM5 wireless headphones",
+    "disallowed": "Sony WH-1000XM4 wireless headphones",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "WH-1000XM5"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "аудио",
+    "query": "наушники Apple AirPods Pro 2 USB-C",
+    "allowed": "Apple AirPods Pro 2 USB-C",
+    "disallowed": "Apple AirPods 3 USB-C",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "AirPods Pro"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "аудио",
+    "query": "колонка JBL Charge 5 Wi-Fi",
+    "allowed": "JBL Charge 5 Wi-Fi",
+    "disallowed": "JBL Charge 4 Wi-Fi",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "Charge 5"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "аудио",
+    "query": "телевизор LG OLED55C4 55 дюймов",
+    "allowed": "LG OLED55C4 55 inch OLED TV",
+    "disallowed": "LG OLED55B4 55 inch OLED TV",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "OLED55C4"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "аудио",
+    "query": "телевизор Samsung QE65QN90D 65 дюймов",
+    "allowed": "Samsung QE65QN90D 65 inch Neo QLED",
+    "disallowed": "Samsung QE65QN85D 65 inch Neo QLED",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "QE65QN90D"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "аудио",
+    "query": "саундбар Samsung HW-Q990D",
+    "allowed": "Samsung HW-Q990D soundbar",
+    "disallowed": "Samsung HW-Q930D soundbar",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "HW-Q990D"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "аудио",
+    "query": "микрофон Shure SM7B",
+    "allowed": "Shure SM7B dynamic microphone",
+    "disallowed": "Shure MV7 dynamic microphone",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "SM7B"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "фото",
+    "query": "камера Sony Alpha A7 IV body",
+    "allowed": "Sony Alpha A7 IV body",
+    "disallowed": "Sony Alpha A7 III body",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "A7 IV"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "фото",
+    "query": "объектив Canon RF 24-70mm F2.8 L IS USM",
+    "allowed": "Canon RF 24-70mm F2.8 L IS USM",
+    "disallowed": "Canon RF 24-105mm F4 L IS USM",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "RF 24-70mm"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "одежда и обувь",
+    "query": "кроссовки Nike Air Max 270 размер 42",
+    "allowed": "Nike Air Max 270 EU 42",
+    "disallowed": "Nike Air Max 270 EU 41",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "Air Max 270"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "одежда и обувь",
+    "query": "кроссовки Adidas Ultraboost 22 размер 44",
+    "allowed": "Adidas Ultraboost 22 EU 44",
+    "disallowed": "Adidas Ultraboost 22 EU 43",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "Ultraboost 22"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "одежда и обувь",
+    "query": "ботинки Timberland 6-Inch Premium размер 42",
+    "allowed": "Timberland 6-Inch Premium EU 42",
+    "disallowed": "Timberland 6-Inch Premium EU 41",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "6-Inch Premium"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "товары для дома",
+    "query": "лампа Philips Hue White Ambiance E27",
+    "allowed": "Philips Hue White Ambiance E27",
+    "disallowed": "Philips Hue White Ambiance E14",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "E27"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "товары для дома",
+    "query": "роутер TP-Link Archer AX55 Wi-Fi 6",
+    "allowed": "TP-Link Archer AX55 Wi-Fi 6",
+    "disallowed": "TP-Link Archer AX53 Wi-Fi 6",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "AX55"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "товары для дома",
+    "query": "матрас Askona Balance Forma 160x200 см",
+    "allowed": "Askona Balance Forma 160x200 cm",
+    "disallowed": "Askona Balance Forma 140x200 cm",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "160x200"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "ремонт",
+    "query": "перфоратор Makita HR2470 SDS-Plus",
+    "allowed": "Makita HR2470 SDS-Plus",
+    "disallowed": "Makita HR2630 SDS-Plus",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "HR2470"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "ремонт",
+    "query": "шуруповерт Bosch GSR 18V-50 2x2.0Ah",
+    "allowed": "Bosch GSR 18V-50 2x2.0Ah",
+    "disallowed": "Bosch GSR 18V-55 2x2.0Ah",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "18V-50"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "продукты",
+    "query": "кофе Lavazza Qualità Oro 1 кг",
+    "allowed": "Lavazza Qualità Oro 1 kg beans",
+    "disallowed": "Lavazza Qualità Rossa 1 kg beans",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "1 кг"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "продукты",
+    "query": "оливковое масло Borges Extra Virgin 750 мл",
+    "allowed": "Borges Extra Virgin Olive Oil 750 ml",
+    "disallowed": "Borges Extra Virgin Olive Oil 500 ml",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "750 мл"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "аптека",
+    "query": "витамин D3 Solgar 2000 МЕ 120 капсул",
+    "allowed": "Solgar Vitamin D3 2000 IU 120 capsules",
+    "disallowed": "Solgar Vitamin D3 1000 IU 120 capsules",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "2000 МЕ"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "книги",
+    "query": "книга ISBN 978-5-17-123456-7",
+    "allowed": "ISBN 978-5-17-123456-7 hardcover",
+    "disallowed": "ISBN 978-5-17-123457-4 hardcover",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "978-5-17-123456-7"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "игрушки",
+    "query": "LEGO Star Wars 75355 X-Wing",
+    "allowed": "LEGO Star Wars 75355 X-Wing Starfighter",
+    "disallowed": "LEGO Star Wars 75354 Coruscant Guard Gunship",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "75355"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  },
+  {
+    "category": "авто",
+    "query": "шины Michelin Pilot Sport 5 225/45 R18",
+    "allowed": "Michelin Pilot Sport 5 225/45 R18",
+    "disallowed": "Michelin Pilot Sport 5 225/40 R18",
+    "allowedGroup": "unknown",
+    "disallowedGroup": "unknown",
+    "expectedParams": [
+      "225/45 R18"
+    ],
+    "groupReason": "Нет подтверждения идентичности производителя только по лексическому заголовку synthetic fixture."
+  }
+]

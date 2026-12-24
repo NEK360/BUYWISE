@@ -6,6 +6,7 @@
 
 - `apps/web` — адаптивное React/Vite-приложение, статический SPA/PWA build для отдельного сайта; `VITE_API_BASE_URL` задаёт публичный HTTPS API-origin или same-host путь `/api` на этапе сборки (без секрета); пустое значение оставляет same-origin маршруты.
 - `apps/api` — Fastify API, ограничение частоты запросов, CSP/security headers, валидация ввода, соединение с MCP, PostgreSQL и Redis.
+- `apps/mobile` — нативное React Native/Expo-приложение (iOS/Android, без WebView): дизайн-система Palette A в светлой и тёмной темах, Liquid Glass с fallback, все четыре режима поиска через BUYWISE API (текст/фото/ссылка/артикул; доступность решает серверная конфигурация — без MCP/vision-ключа приложение честно показывает ошибку, а не фиктивные результаты), локальные избранное/корзина/история. Архитектура и ограничения: [`docs/architecture/MOBILE_ARCHITECTURE.md`](docs/architecture/MOBILE_ARCHITECTURE.md).
 - `vendor/ru-marketplace-mcp` — закреплённый git submodule исходного MIT-проекта [ru-marketplace-mcp](https://github.com/Vladimir-Human/ru-marketplace-mcp); лицензия и все интеграции/источники остаются в upstream, файлы не копируются и не модифицируются.
 - `docker-compose.yml` — API + MCP + PostgreSQL + Redis; MCP/DB/Redis не публикуют порты на хост, API доступен только через loopback для TLS reverse proxy.
 
@@ -45,6 +46,7 @@ curl -sS http://127.0.0.1:3001/healthz
 curl -sS http://127.0.0.1:3001/api/status
 npm test
 npm run build
+npm run typecheck:mobile # TypeScript мобильного приложения
 ```
 
 `/healthz` — liveness API, `/api/status` — проверка соединений (не проверка доступности каждого магазина). API ограничивает частоту `/api/search` и `/api/basket/compare`. Не публикуйте MCP-порт; используйте TLS reverse proxy перед API, firewall, секреты хостинга и резервное копирование volumes. Если TLS-proxy работает не на loopback, укажите узкий `TRUST_PROXY` (IP/CIDR proxy), не `*`. Список `WEB_ORIGINS` нужен только при cross-origin запросах; не указывайте произвольные сайты.
@@ -54,6 +56,15 @@ npm run build
 Стек готов к самостоятельному развёртыванию на Docker-хосте или платформе, поддерживающей Docker Compose: PostgreSQL 17, Redis 7 с паролем и AOF, upstream MCP-контейнер, Node API/собранный frontend. Compose публикует только API на `127.0.0.1`; подключите существующий reverse proxy к порту (по умолчанию 3001) с HTTPS и публичным доменом. Данные базы и Redis находятся в именованных volumes.
 
 В репозитории не обнаружено настроенного публичного хостинга, DNS, TLS-сертификата или сервера. Публикация публичного домена требует от владельца Docker-хоста/облачного ресурса, DNS и TLS/reverse-proxy; без этих доступов запуск контейнеров локально не создаёт публичный сайт. CI проверяет сборку и тесты, но автоматический production deploy не привязан к неподтверждённой инфраструктуре или секретам.
+
+## Backend на Render Free (подготовка, Stage 4.2)
+
+`Dockerfile.backend` собирает один контейнер «BUYWISE API + upstream MCP»
+(MCP только на loopback, без Chrome/Postgres/Redis), `render.yaml` —
+Blueprint бесплатного сервиса Render в Frankfurt без платёжной карты.
+Деплой не выполнялся: инструкция ручного деплоя владельцем, локальный
+запуск и честные ограничения — в [`deployment/backend/README.md`](deployment/backend/README.md)
+и [`docs/architecture/FREE_BACKEND_HOSTING.md`](docs/architecture/FREE_BACKEND_HOSTING.md).
 
 ## Статический frontend на Hostiman
 
@@ -72,4 +83,4 @@ npm run build
 
 ## Тесты и лицензии
 
-`npm test` — unit-тесты парсинга ограничений и нормализации предложений; `npm run build` — TypeScript API + frontend. Полный тест live-магазинов требует работающего MCP, сетевого выхода с хоста и отдельной проверки каждого источника. Лицензия upstream MIT доступна в `vendor/ru-marketplace-mcp/LICENSE`; см. также `LICENSE-NOTICE.md` и условия магазинов.
+`npm test` — unit-тесты парсинга ограничений и нормализации предложений (api+web), а также 66 тестов мобильного приложения (токены/контраст, группировка, мапперы, хранилище, сторы, экраны); `npm run build` — TypeScript API + frontend. Аудит CI скоуплен на поддеревья api+web; транзитивные рекомендации build-time зависимостей Expo/Jest — см. `MOBILE_ARCHITECTURE.md`. Полный тест live-магазинов требует работающего MCP, сетевого выхода с хоста и отдельной проверки каждого источника. Лицензия upstream MIT доступна в `vendor/ru-marketplace-mcp/LICENSE`; см. также `LICENSE-NOTICE.md` и условия магазинов.

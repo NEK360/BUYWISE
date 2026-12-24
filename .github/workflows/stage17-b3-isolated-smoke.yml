@@ -1,0 +1,150 @@
+name: Stage 17-B3 isolated API-MCP smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_commit:
+        description: Exact 40-character commit SHA reviewed by the workflow operator
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: stage17-b3-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  isolated-smoke:
+    name: Isolated API-MCP protocol smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: {}
+    env:
+      STAGE17_B3_PROJECT: stage17-b3-${{ github.run_id }}-${{ github.run_attempt }}
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Fetch exact reviewed source without actions or credentials
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == 'NEK360/BUYWISE' ]]
+          [[ "$GITHUB_SERVER_URL" == 'https://github.com' ]]
+          git init "$GITHUB_WORKSPACE"
+          git -C "$GITHUB_WORKSPACE" remote add origin https://github.com/NEK360/BUYWISE.git
+          git -C "$GITHUB_WORKSPACE" fetch --depth=1 origin "$GITHUB_REF"
+          git -C "$GITHUB_WORKSPACE" checkout --detach "$GITHUB_SHA"
+          [[ "$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git -C "$GITHUB_WORKSPACE" config -f .gitmodules --get submodule.vendor/ru-marketplace-mcp.path)" == 'vendor/ru-marketplace-mcp' ]]
+          [[ "$(git -C "$GITHUB_WORKSPACE" config -f .gitmodules --get submodule.vendor/ru-marketplace-mcp.url)" == 'https://github.com/NEK360/ru-marketplace-mcp.git' ]]
+          git -C "$GITHUB_WORKSPACE" -c protocol.file.allow=never submodule update --init --recursive --depth 1
+
+      - name: Verify operator review and upstream pin
+        env:
+          REVIEWED_COMMIT: ${{ inputs.reviewed_commit }}
+        run: |
+          set -euo pipefail
+          [[ "$REVIEWED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$REVIEWED_COMMIT" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          expected='ad73bdf87c3ba368a47b9b3ae78bde807cfb955e'
+          actual="$(git -C vendor/ru-marketplace-mcp rev-parse HEAD)"
+          [[ "$actual" == "$expected" ]]
+          submodule_status="$(git submodule status -- vendor/ru-marketplace-mcp)"
+          [[ "$submodule_status" == " $expected vendor/ru-marketplace-mcp" ]]
+          printf 'Reviewed commit and upstream pin verified.\n'
+
+      - name: Run isolated mock and Compose policy tests
+        run: node --test infra/stage17-b3/smoke-policy.test.mjs infra/stage17-b3/validate-compose.test.mjs
+
+      - name: Verify Docker Compose is available
+        run: |
+          set -euo pipefail
+          docker --version
+          docker compose version
+
+      - name: Create private ephemeral test configuration
+        run: |
+          set -euo pipefail
+          project="$STAGE17_B3_PROJECT"
+          [[ "$project" =~ ^stage17-b3-[0-9]+-[0-9]+$ ]]
+          run_dir="$RUNNER_TEMP/$project"
+          install -d -m 700 "$run_dir"
+          env_file="$run_dir/compose.env"
+          python3 - "$project" "$env_file" "$GITHUB_ENV" <<'PY'
+          import os
+          import secrets
+          import sys
+
+          project, env_path, github_env = sys.argv[1:]
+          os.umask(0o077)
+          token = secrets.token_urlsafe(32)
+          tenant = "stage17-b3-" + secrets.token_hex(12)
+          with open(env_path, "x", encoding="utf-8") as stream:
+              stream.write(f"MCP_HTTP_AUTH_TOKEN={token}\n")
+              stream.write(f"MCP_HTTP_TENANT_ID={tenant}\n")
+              stream.write(f"COMPOSE_PROJECT_NAME={project}\n")
+              stream.write(f"STAGE17_B3_ENV_FILE={env_path}\n")
+          with open(github_env, "a", encoding="utf-8") as stream:
+              stream.write(f"STAGE17_B3_ENV_FILE={env_path}\n")
+          PY
+
+      - name: Validate Compose definition before creating containers
+        run: |
+          set -euo pipefail
+          compose=(docker compose --project-name "$STAGE17_B3_PROJECT" --env-file "$STAGE17_B3_ENV_FILE" -f infra/stage17-b3/compose.yml)
+          "${compose[@]}" config --format json > "$RUNNER_TEMP/$STAGE17_B3_PROJECT/compose.json"
+          node infra/stage17-b3/validate-compose.mjs --config "$RUNNER_TEMP/$STAGE17_B3_PROJECT/compose.json"
+
+      - name: Build pinned API and MCP images before starting services
+        run: |
+          set -euo pipefail
+          docker compose --project-name "$STAGE17_B3_PROJECT" --env-file "$STAGE17_B3_ENV_FILE" -f infra/stage17-b3/compose.yml build api mcp
+
+      - name: Create services and prove private network before protocol traffic
+        run: |
+          set -euo pipefail
+          compose=(docker compose --project-name "$STAGE17_B3_PROJECT" --env-file "$STAGE17_B3_ENV_FILE" -f infra/stage17-b3/compose.yml)
+          "${compose[@]}" create api mcp smoke
+          "${compose[@]}" start api mcp
+          node infra/stage17-b3/validate-compose.mjs --runtime \
+            "$STAGE17_B3_PROJECT" infra/stage17-b3/compose.yml "$STAGE17_B3_ENV_FILE"
+
+      - name: Run allowlisted local protocol smoke
+        run: |
+          set -euo pipefail
+          compose=(docker compose --project-name "$STAGE17_B3_PROJECT" --env-file "$STAGE17_B3_ENV_FILE" -f infra/stage17-b3/compose.yml)
+          "${compose[@]}" start smoke
+          smoke_id="$("${compose[@]}" ps --all --quiet smoke)"
+          [[ -n "$smoke_id" ]]
+          for _ in $(seq 1 100); do
+            state="$(docker inspect --format '{{.State.Status}}' "$smoke_id")"
+            if [[ "$state" == 'exited' || "$state" == 'dead' ]]; then break; fi
+            sleep 0.2
+          done
+          state="$(docker inspect --format '{{.State.Status}}' "$smoke_id")"
+          exit_code="$(docker inspect --format '{{.State.ExitCode}}' "$smoke_id")"
+          [[ "$state" == 'exited' && "$exit_code" == '0' ]]
+          printf 'Allowlisted local smoke completed successfully.\n'
+
+      - name: Remove only this run's project and temporary files
+        if: always()
+        run: |
+          set +e
+          if [[ "${STAGE17_B3_PROJECT:-}" =~ ^stage17-b3-[0-9]+-[0-9]+$ ]]; then
+            run_dir="$RUNNER_TEMP/$STAGE17_B3_PROJECT"
+            env_file="$run_dir/compose.env"
+            if [[ -f "$env_file" ]]; then
+              timeout 60s docker compose --project-name "$STAGE17_B3_PROJECT" \
+                --env-file "$env_file" -f infra/stage17-b3/compose.yml \
+                down --volumes --remove-orphans >/dev/null 2>&1
+              cleanup_status=$?
+            else
+              cleanup_status=0
+            fi
+            rm -rf -- "$run_dir"
+            exit "$cleanup_status"
+          fi
+          exit 0

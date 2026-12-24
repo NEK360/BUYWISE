@@ -3,17 +3,31 @@
   "private": true,
   "workspaces": [
     "apps/api",
-    "apps/web"
+    "apps/web",
+    "apps/mobile"
   ],
   "scripts": {
     "dev": "concurrently -k -n api,web -c green,blue \"npm:dev:api\" \"npm:dev:web\"",
     "dev:api": "npm run dev --workspace @buywise/api",
     "dev:web": "npm run dev --workspace @buywise/web",
     "build": "npm run build --workspace @buywise/api && npm run build --workspace @buywise/web",
-    "test": "npm run test --workspace @buywise/api && npm run test --workspace @buywise/web",
-    "start": "node apps/api/dist/index.js"
+    "test": "npm run test --workspace @buywise/api && npm run test --workspace @buywise/web && npm run test --workspace @buywise/mobile",
+    "start": "node apps/api/dist/index.js",
+    "dev:mobile": "npm run start --workspace @buywise/mobile",
+    "typecheck:mobile": "npm run typecheck --workspace @buywise/mobile"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"
+  },
+  "overrides": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-test-renderer": "19.3.0",
+    "plist": "5.2.2",
+    "parse5": "8.1.1",
+    "css-what": "8.1.0",
+    "css-select": "7.0.0",
+    "minimatch": "11.0.21",
+    "glob": "14.0.9"
   }
 }
