@@ -1,9 +1,9 @@
-import { collectOffers, collectOffersWithDiagnostics, filterOffers, findField, normalizeOffer, promoteComparableOffer, type JsonObject, type NormalizedOffer } from '../offers.js';
+import { collectOffers, collectOffersWithDiagnostics, filterOffers, findField, normalizeOffer, offerIntentRejectionReasons, promoteComparableOffer, type JsonObject, type NormalizedOffer } from '../offers.js';
 import { parseIntent } from '../intent.js';
 import { understandQuery } from './query-understanding.js';
 import { classifyOffers, rankOffersByProtectedTerms } from './match.js';
 import { diagnoseProductCategory, matchesProductCategory } from './relevance.js';
-import { diagnosticSource, type OfferDiagnosticRecord, type TextSearchDiagnosticsSink } from './diagnostics.js';
+import type { OfferDiagnosticRecord, TextSearchDiagnosticsSink } from './diagnostics.js';
 import { capUpstreamQuery, normalizeProductCode } from './normalize.js';
 import { resolveMarketplaceUrl, unsupportedUrlError } from './link.js';
 import { validateVisionImage, VisionUnavailableError, type VisionProvider } from './vision.js';
@@ -240,35 +240,57 @@ export class SearchPipeline {
     const productType = understanding.category?.value ?? null;
     const collected = collectOffersWithDiagnostics(payload);
     const intentFiltered = filterOffers(collected.offers, intent.maxPriceRub, intent.preferredBrands);
-    const intentFilteredSet = new Set(intentFiltered);
-    const diagnosticRecords: OfferDiagnosticRecord[] = [...collected.diagnostics];
+    const diagnosticRecords: OfferDiagnosticRecord[] = collected.diagnostics;
+    for (const record of diagnosticRecords) record.category = productType;
+    const diagnosticByIndex = new Map(diagnosticRecords.map((record) => [record.index, record]));
     for (const offer of collected.offers) {
       const rawIndex = collected.rawIndexByOffer.get(offer) ?? 0;
-      const priceCode = offer.priceRub === null ? 'excluded_invalid_price' as const : undefined;
+      const record = diagnosticByIndex.get(rawIndex);
+      if (!record) continue;
+      const intentReasons = offerIntentRejectionReasons(offer, intent.maxPriceRub, intent.preferredBrands);
+      const missingPriceReason = intentReasons.indexOf('budget_price_missing');
+      if (missingPriceReason >= 0 && record.priceOutcome !== 'missing') {
+        intentReasons[missingPriceReason] = record.priceOutcome === 'not_rub' ? 'budget_price_not_rub' : 'budget_price_invalid';
+      }
+      const passedIntent = intentReasons.length === 0;
+      const categoryOutcome = diagnoseProductCategory(offer, productType, understanding.normalizedQuery);
       let code: OfferDiagnosticRecord['code'];
-      if (!intentFilteredSet.has(offer)) {
+      if (!passedIntent) {
         code = 'excluded_intent_filter';
       } else if (offer.inStock === null) {
         code = 'excluded_unknown_stock';
       } else if (offer.inStock === false) {
         code = 'excluded_out_of_stock';
       } else {
-        code = diagnoseProductCategory(offer, productType, understanding.normalizedQuery);
+        code = categoryOutcome;
       }
-      diagnosticRecords.push({
-        source: diagnosticSource(offer.source),
-        index: rawIndex,
-        code,
-        ...(priceCode ? { priceCode } : {}),
-      });
+      record.category = productType;
+      record.stock = offer.inStock;
+      record.priceRub = offer.priceRub;
+      record.stages.intent = passedIntent ? 'accepted' : 'rejected';
+      record.stages.stock = offer.inStock === null ? 'unknown' : offer.inStock ? 'accepted' : 'rejected';
+      record.stages.category = categoryOutcome === 'accepted' ? 'accepted' : 'rejected';
+      record.stages.final = code === 'accepted' ? 'accepted' : 'rejected';
+      record.code = code;
+      record.rejectionReasons = [
+        ...intentReasons,
+        ...(offer.inStock === null ? ['excluded_unknown_stock' as const] : []),
+        ...(offer.inStock === false ? ['excluded_out_of_stock' as const] : []),
+        ...(categoryOutcome === 'accepted' ? [] : [categoryOutcome]),
+      ];
     }
     diagnosticRecords.sort((left, right) => left.index - right.index);
-    onDiagnostics?.({
-      category: productType,
-      rawOfferCount: Array.isArray(findField(payload, 'offers')) ? (findField(payload, 'offers') as unknown[]).length : 0,
-      normalizedOfferCount: collected.offers.length,
-      records: diagnosticRecords,
-    });
+    try {
+      onDiagnostics?.({
+        category: productType,
+        rawOfferCount: Array.isArray(findField(payload, 'offers')) ? (findField(payload, 'offers') as unknown[]).length : 0,
+        normalizedOfferCount: collected.offers.length,
+        recordsTruncated: collected.diagnosticsTruncated,
+        records: diagnosticRecords,
+      });
+    } catch {
+      // Diagnostics are best-effort: a logger/sink failure must never affect search results.
+    }
     const filtered = confirmedInStock(intentFiltered)
       .filter((offer) => matchesProductCategory(offer, productType, understanding.normalizedQuery))
       .map((offer) => attachSourceObservedAt(offer, observed)!);

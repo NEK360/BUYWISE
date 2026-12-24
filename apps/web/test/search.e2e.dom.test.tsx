@@ -93,6 +93,10 @@ test('typed query reaches the API and offers render as cards', async () => {
   assert.equal(card.querySelector('.offer-price-row strong')!.textContent!.replace(/\s/g, ' '), '1 999,50 ₽');
   assert.equal(card.querySelector<HTMLAnchorElement>('a.store-link')!.href, 'https://fixture-shop-a.invalid/item/a-100');
   assert.equal(loading(), false);
+  const history = JSON.parse(dom.window.localStorage.getItem('buywise-history-v1') ?? '[]') as Array<Record<string, unknown>>;
+  assert.deepEqual(Object.keys(history[0] ?? {}).sort(), ['checkedAt', 'id', 'label', 'mode', 'stores', 'submitted'].sort(),
+    'local search history stores only the explicit user-facing history fields');
+  assert.equal(JSON.stringify(history).includes('diagnostic'), false);
 });
 
 test('a repeated search replaces the previous results', async () => {

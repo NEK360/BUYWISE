@@ -91,6 +91,31 @@ test('empty and partially filled answers stay safe', async () => {
   assert.deepEqual([partial.body.offers[0].priceRub, partial.body.offers[0].url], [null, null]);
 });
 
+test('internal search diagnostics cap per-request log records and mark truncation without truncating API results', async () => {
+  const offers = Array.from({ length: 260 }, (_, index) => ({
+    source: 'bounded-log-fixture', title: `Generic fixture product ${index}`, currency: 'rub', price_rub: 100 + index,
+    in_stock: true, url: `https://bounded-log-fixture.invalid/item/${index}`,
+  }));
+  mcp.state.handler = () => structured({
+    ...headphones(), offers, cheapest: offers[0], cheapest_comparable: null, total_offers: offers.length,
+    source_outcomes: [{ source: 'bounded-log-fixture', status: 'ok', offers_returned: offers.length }],
+    sources_queried: ['bounded-log-fixture'], sources_ok: ['bounded-log-fixture'], complete: true,
+  });
+  const boundedApi = await startApi(mcp.env, { captureLogs: true });
+  try {
+    const response = await search(boundedApi.base, 'generic fixture product');
+    assert.equal(response.status, 200);
+    assert.equal(response.body.offers.length, offers.length, 'diagnostic log cap must not alter search results');
+    const logs = await boundedApi.waitForLog('search_offer_diagnostics');
+    const line = logs.split('\n').find((entry) => entry.includes('"event":"search_offer_diagnostics"'));
+    assert.ok(line);
+    const record = JSON.parse(line) as { records: unknown[]; recordsTruncated: number; rawOfferCount: number };
+    assert.equal(record.records.length, 250);
+    assert.equal(record.recordsTruncated, 10);
+    assert.equal(record.rawOfferCount, offers.length);
+  } finally { await boundedApi.stop(); }
+});
+
 test('a Wildberries API refusal remains a blocked source outcome, not a successful no-match claim', async () => {
   mcp.state.handler = () => structured({ ...headphones(), offers: [], cheapest: null, cheapest_comparable: null, total_offers: 0, sources_queried: ['wildberries'], sources_ok: [], complete: false, source_outcomes: [{ source: 'wildberries', status: 'blocked', error_code: 'transport_down', message: 'Wildberries refused HTTP 403', offers_returned: 0 }] });
   const { status, body } = await search(api.base, 'наушники', ['wildberries']);
@@ -117,6 +142,7 @@ test('MCP failures are errors, not empty results, and are not retried', async ()
     const { status, body } = await search(api.base);
     assert.deepEqual([status, body.code, body.offers], [502, code, undefined]);
     assert.doesNotMatch(body.error, /internal detail|plain diagnostic/);
+    assert.equal(Object.keys(body).some((key) => /diagnostic|records|rejection|stage/iu.test(key)), false);
     assert.equal(mcp.calls.length, 1);
   }
   mcp.reset();
@@ -202,7 +228,7 @@ test('the running /api/search route filters irrelevant sneaker mentions before t
 
 test('runtime text search emits per-offer diagnostics that match its filtered response', async () => {
   const positiveTitles = [
-    'Nike Air Max 90',
+    'Nike Air Max 90; runtime-private-secret-unlabeled',
     'New Balance 574',
     'ASICS Gel-Nimbus 26',
     'Puma RS-X',
@@ -212,7 +238,7 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
     'Кроссовки мужские',
   ];
   const excludedTitles = [
-    'Средство для ухода за обувью и кроссовками',
+    'Средство для ухода за обувью и кроссовками; mail search-private@example.invalid; phone +1 555 123 4567; API_KEY=private-key-value; token=private-token-value; sk_live_1234567890abcdefghijklm; eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-segment-value; session_id=private-session-marker; cookie=session=private-cookie-marker; csrf=private-csrf-marker',
     'Стельки для кроссовок',
     'Шнурки для кроссовок',
     'Носки для кроссовок',
@@ -226,7 +252,7 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
     source: 'runtime-fixture-shop', title: `Кроссовки ${title}`, currency: 'rub',
     price_rub: positivePrices[index], in_stock: true,
     url: `https://runtime-fixture.invalid/shoe-${index}`,
-    ...(index === 0 ? { comparable: true, product_id: 'runtime-private-product-id' } : {}),
+    ...(index === 0 ? { comparable: true, product_id: 'runtime-private-product-id', seller: 'private-seller-marker' } : {}),
   }));
   baseOffers.push({
     source: 'runtime-fixture-shop', title: 'Кроссовки без указанной цены', currency: 'rub', in_stock: true,
@@ -269,6 +295,8 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
     assert.equal(response.status, 200);
     assert.equal('diagnostics' in body, false);
     assert.equal('offerDiagnostics' in body, false);
+    assert.equal(Object.keys(body).some((key) => /diagnostic|records|rejection|stage|originalTitle|normalizedTitle/iu.test(key)), false,
+      'internal per-card diagnostics must not be present in the public DTO');
     assert.deepEqual(body.offers.map((offer: any) => offer.title), [
       ...baseOffers.map((offer) => offer.title),
     ]);
@@ -283,23 +311,27 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
     assert.ok(diagnosticLine, 'completed POST /api/search must emit the internal diagnostics log event');
     const logRecord = JSON.parse(diagnosticLine) as Record<string, any>;
     assert.ok(logRecord.reqId !== undefined, 'request-scoped logs provide a request ID for correlation');
-    const decisions = logRecord.records as Array<{ index: number; source: string; code: string; priceCode?: string }>;
+    const decisions = logRecord.records as Array<{ index: number; code: string; stages: Record<string, string>; priceOutcome: string; rejectionReasons: string[] }>;
     assert.equal(decisions.length, offers.length);
-    assert.deepEqual(decisions.map((record) => [record.index, record.code, record.priceCode ?? null]), [
-      ...positiveTitles.map((_, index) => [index, 'accepted', null]),
-      [8, 'accepted', 'excluded_invalid_price'],
-      [9, 'accepted', 'excluded_invalid_price'],
-      [10, 'excluded_unknown_stock', null],
-      [11, 'excluded_out_of_stock', null],
-      ...excludedTitles.map((_, index) => [12 + index, 'excluded_category_negative', null]),
-      [20, 'excluded_duplicate', null],
-      [21, 'excluded_invalid_offer', null],
+    assert.deepEqual(decisions.map((record) => [record.index, record.code]), [
+      ...positiveTitles.map((_, index) => [index, 'accepted']),
+      [8, 'accepted'],
+      [9, 'accepted'],
+      [10, 'excluded_unknown_stock'],
+      [11, 'excluded_out_of_stock'],
+      ...excludedTitles.map((_, index) => [12 + index, 'excluded_category_negative']),
+      [20, 'excluded_duplicate'],
+      [21, 'excluded_invalid_offer'],
     ]);
     assert.equal(logRecord.rawOfferCount, offers.length);
     assert.equal(logRecord.normalizedOfferCount, offers.length - 2);
-    assert.equal(decisions.slice(0, -1).every((record) => record.source === 'runtime-fixture-shop'), true);
-    assert.equal(decisions.at(-1)?.source, 'unknown', 'malformed offers cannot inject unsafe source labels');
-    for (const sensitive of [privateQueryMarker, 'SEARCH33-PRIVATE-TEST-TOKEN', 'runtime-private-product-id', 'runtime-fixture.invalid', ...positiveTitles, ...excludedTitles]) {
+    assert.equal(decisions.every((record) => !('source' in record) && !('originalTitle' in record) && !('normalizedTitle' in record)), true, 'log records exclude untrusted source labels and titles entirely');
+    assert.equal(decisions[0]?.stages.final, 'accepted');
+    assert.equal(decisions[10]?.stages.stock, 'unknown');
+    assert.equal(decisions[10]?.stages.final, 'rejected');
+    assert.deepEqual([decisions[8]?.priceOutcome, decisions[9]?.priceOutcome], ['missing', 'invalid']);
+    assert.deepEqual(decisions[12]?.rejectionReasons, ['excluded_category_negative']);
+    for (const sensitive of [privateQueryMarker, 'SEARCH33-PRIVATE-TEST-TOKEN', 'runtime-private-product-id', 'private-seller-marker', 'runtime-fixture.invalid', 'search-private@example.invalid', '+1 555 123 4567', 'private-key-value', 'private-token-value', 'sk_live_1234567890abcdefghijklm', 'eyJhbGciOiJIUzI1NiJ9', 'signature-segment-value', 'private-session-marker', 'private-cookie-marker', 'private-csrf-marker', 'runtime-private-secret-unlabeled']) {
       assert.equal(logs.includes(sensitive), false, `diagnostic logs must not contain ${sensitive}`);
     }
 

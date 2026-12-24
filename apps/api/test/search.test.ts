@@ -222,9 +222,9 @@ test('unknown categories preserve legacy results and do not fail closed accident
   assert.equal(result.cheapestComparable?.title, offer.title);
 });
 
-test('text offer diagnostics classify each pipeline exclusion without retaining product titles', async () => {
+test('text offer diagnostics explain every card stage with scrubbed titles and no listing identifiers', async () => {
   const offers = [
-    { source: 'diagnostic-shop', title: 'Кроссовки Nike Air Max 90', currency: 'rub', price_rub: 100 },
+    { source: 'diagnostic-shop', title: 'Кроссовки Nike Air Max 90', currency: 'rub', price_rub: 100, url: 'http://diagnostic.example/unsafe' },
     { source: 'diagnostic-shop', title: 'Кроссовки Nike Air Max 90', currency: 'rub', price_rub: 90, in_stock: false },
     { source: 'diagnostic-shop', title: 'USB cable', currency: 'rub', price_rub: 80, in_stock: true },
     { source: 'diagnostic-shop', title: 'Средство для чистки обуви', currency: 'rub', price_rub: 70, in_stock: true },
@@ -245,25 +245,108 @@ test('text offer diagnostics classify each pipeline exclusion without retaining 
     { mode: 'text', query: 'кроссовки' }, undefined, (value) => { diagnostics = value; },
   );
 
-  assert.deepEqual(diagnostics?.records.map(({ index, code, priceCode }) => [index, code, priceCode ?? null]), [
-    [0, 'excluded_unknown_stock', null],
-    [1, 'excluded_out_of_stock', null],
-    [2, 'excluded_category_positive', null],
-    [3, 'excluded_category_negative', null],
-    [4, 'accepted', null],
-    [5, 'excluded_duplicate', null],
-    [6, 'accepted', 'excluded_invalid_price'],
-    [7, 'excluded_invalid_offer', null],
+  assert.deepEqual(diagnostics?.records.map(({ index, code }) => [index, code]), [
+    [0, 'excluded_unknown_stock'],
+    [1, 'excluded_out_of_stock'],
+    [2, 'excluded_category_positive'],
+    [3, 'excluded_category_negative'],
+    [4, 'accepted'],
+    [5, 'excluded_duplicate'],
+    [6, 'accepted'],
+    [7, 'excluded_invalid_offer'],
   ]);
   assert.equal(diagnostics?.rawOfferCount, offers.length);
   assert.equal(diagnostics?.normalizedOfferCount, 6);
-  assert.equal(diagnostics?.records.some((record) => 'title' in record), false);
+  const records = diagnostics?.records ?? [];
+  assert.deepEqual([records[0]?.originalTitle, records[0]?.normalizedTitle, records[0]?.category, records[0]?.stock], [
+    'Кроссовки Nike Air Max 90', 'кроссовки nike air max 90', 'sneakers', null,
+  ]);
+  assert.deepEqual(records[0]?.stages, {
+    title: 'accepted', offer: 'accepted', duplicate: 'accepted', intent: 'accepted',
+    stock: 'unknown', category: 'accepted', price: 'valid_rub', link: 'rejected_non_https_or_credentialed', final: 'rejected',
+  });
+  assert.deepEqual(records[0]?.rejectionReasons, ['excluded_unknown_stock']);
+  assert.equal(records[0]?.linkOutcome, 'rejected_non_https_or_credentialed');
+  assert.equal(records[4]?.linkOutcome, 'valid_https');
+  assert.deepEqual([records[6]?.priceOutcome, records[6]?.stages.price, records[6]?.priceRub, records[6]?.rejectionReasons], ['invalid', 'invalid', null, []]);
+  assert.deepEqual([records[7]?.stages.title, records[7]?.stages.offer, records[7]?.rejectionReasons], ['rejected', 'rejected', ['excluded_invalid_offer']]);
+  assert.equal(records.every((record) => !('url' in record) && !('productId' in record) && !('seller' in record)), true);
   assert.deepEqual(result.offers.map((offer) => offer.title), ['Кроссовки Nike Air Max 90', 'Кроссовки Nike Pegasus 41']);
   assert.equal(result.totalOffers, 2);
   assert.equal(result.cheapest?.priceRub, 100);
   assert.equal(result.cheapestComparable, null);
   assert.equal(result.priceSpreadRub, null);
   assert.equal(result.sourceOutcomes[0]?.offersReturned, offers.length);
+});
+
+test('diagnostics list every independent rejection gate and do not change returned results', async () => {
+  const care = { source: 'shop', title: 'Средство для чистки обуви', in_stock: false, currency: 'rub' };
+  const payload = { ...comparePayload, offers: [care], cheapest: null, cheapest_comparable: null };
+  const withoutDiagnostics = await new SearchPipeline(fakeCaller(() => payload), null)
+    .executeText({ mode: 'text', query: 'кроссовки до 50' });
+  let diagnostics: import('../src/search/diagnostics.ts').TextSearchDiagnostics | undefined;
+  const withDiagnostics = await new SearchPipeline(fakeCaller(() => payload), null)
+    .executeText({ mode: 'text', query: 'кроссовки до 50' }, undefined, (value) => { diagnostics = value; });
+  assert.deepEqual({
+    offers: withDiagnostics.offers,
+    cheapest: withDiagnostics.cheapest,
+    cheapestComparable: withDiagnostics.cheapestComparable,
+    totalOffers: withDiagnostics.totalOffers,
+    sourceOutcomes: withDiagnostics.sourceOutcomes,
+  }, {
+    offers: withoutDiagnostics.offers,
+    cheapest: withoutDiagnostics.cheapest,
+    cheapestComparable: withoutDiagnostics.cheapestComparable,
+    totalOffers: withoutDiagnostics.totalOffers,
+    sourceOutcomes: withoutDiagnostics.sourceOutcomes,
+  });
+  assert.deepEqual(diagnostics?.records[0]?.rejectionReasons, [
+    'budget_price_missing', 'excluded_out_of_stock', 'excluded_category_negative',
+  ]);
+  assert.equal(diagnostics?.records[0]?.stages.intent, 'rejected');
+  assert.equal(diagnostics?.records[0]?.stages.stock, 'rejected');
+  assert.equal(diagnostics?.records[0]?.stages.category, 'rejected');
+  assert.equal(diagnostics?.records[0]?.code, 'excluded_intent_filter', 'code is the documented first failed gate; rejectionReasons preserve all failures');
+});
+
+test('diagnostic sink failure cannot fail or alter a completed search', async () => {
+  const shoe = { source: 'shop', title: 'Кроссовки Nike Air Max 90', currency: 'rub', price_rub: 100, in_stock: true };
+  const payload = { ...comparePayload, offers: [shoe], cheapest: shoe, cheapest_comparable: shoe };
+  const pipeline = new SearchPipeline(fakeCaller(() => payload), null);
+  const normal = await pipeline.executeText({ mode: 'text', query: 'кроссовки' });
+  const withBrokenSink = await pipeline.executeText(
+    { mode: 'text', query: 'кроссовки' }, undefined, () => { throw new Error('diagnostic logger failed'); },
+  );
+  assert.deepEqual({
+    offers: withBrokenSink.offers,
+    cheapest: withBrokenSink.cheapest,
+    cheapestComparable: withBrokenSink.cheapestComparable,
+    totalOffers: withBrokenSink.totalOffers,
+    sourceOutcomes: withBrokenSink.sourceOutcomes,
+  }, {
+    offers: normal.offers,
+    cheapest: normal.cheapest,
+    cheapestComparable: normal.cheapestComparable,
+    totalOffers: normal.totalOffers,
+    sourceOutcomes: normal.sourceOutcomes,
+  });
+});
+
+test('unsafe or absent links are diagnosed without becoming offer-exclusion reasons', async () => {
+  const offers = [
+    { source: 'shop', title: 'Quizzical widget QZXV', currency: 'rub', price_rub: 100, in_stock: true, url: 'http://shop.example/item/unsafe' },
+    { source: 'shop', title: 'Quizzical widget QZXV alternate', currency: 'rub', price_rub: 110, in_stock: true },
+  ];
+  const payload = { ...comparePayload, offers, cheapest: null, cheapest_comparable: null };
+  let diagnostics: import('../src/search/diagnostics.ts').TextSearchDiagnostics | undefined;
+  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText(
+    { mode: 'text', query: 'quizzical widget qzxv' }, undefined, (value) => { diagnostics = value; },
+  );
+  assert.equal(result.offers.length, 2);
+  assert.deepEqual(result.offers.map((offer) => offer.url), [null, null]);
+  assert.equal(diagnostics?.records[0]?.linkOutcome, 'rejected_non_https_or_credentialed');
+  assert.equal(diagnostics?.records[1]?.linkOutcome, 'missing');
+  assert.deepEqual(diagnostics?.records.map((record) => record.rejectionReasons), [[], []]);
 });
 
 test('categories without an explicit relevance rule preserve their existing result path', async () => {

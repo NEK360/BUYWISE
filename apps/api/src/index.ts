@@ -230,7 +230,8 @@ app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }
         category: diagnostics.category,
         rawOfferCount: diagnostics.rawOfferCount,
         normalizedOfferCount: diagnostics.normalizedOfferCount,
-        records: diagnostics.records,
+        records: diagnostics.records.map(({ source: _source, originalTitle: _originalTitle, normalizedTitle: _normalizedTitle, ...record }) => record),
+        recordsTruncated: diagnostics.recordsTruncated,
       }, 'Text search offer filtering diagnostics');
     });
     return reply.send(result);

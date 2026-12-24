@@ -1,4 +1,4 @@
-import { diagnosticSource, type OfferDiagnosticRecord } from './search/diagnostics.js';
+import { MAX_SEARCH_DIAGNOSTIC_RECORDS, diagnosticNormalizedTitle, diagnosticSource, diagnosticTitle, type OfferDiagnosticRecord, type OfferIntentRejectionReason } from './search/diagnostics.js';
 
 export type JsonObject = Record<string, unknown>;
 
@@ -208,22 +208,50 @@ export interface CollectedOffers {
   /** Raw array position for each normalized offer; kept out of API DTOs. */
   rawIndexByOffer: Map<NormalizedOffer, number>;
   diagnostics: OfferDiagnosticRecord[];
+  diagnosticsTruncated: number;
 }
 
 export function collectOffersWithDiagnostics(payload: unknown): CollectedOffers {
   const root = asObject(payload);
-  if (!root) return { offers: [], rawIndexByOffer: new Map(), diagnostics: [] };
+  if (!root) return { offers: [], rawIndexByOffer: new Map(), diagnostics: [], diagnosticsTruncated: 0 };
   const items = Array.isArray(root.offers) ? root.offers : [];
   const offers: NormalizedOffer[] = [];
   const rawIndexByOffer = new Map<NormalizedOffer, number>();
   const diagnostics: OfferDiagnosticRecord[] = [];
   const seen = new Set<string>();
+  const pushDiagnostic = (record: OfferDiagnosticRecord): void => {
+    if (diagnostics.length < MAX_SEARCH_DIAGNOSTIC_RECORDS) diagnostics.push(record);
+  };
   items.forEach((item, index) => {
+    const raw = asObject(item);
+    const rawTitle = raw ? str(raw.title, raw.name, raw.product_title, raw.product_name, raw.name_with_variant) : null;
+    const originalTitle = diagnosticTitle(rawTitle);
+    const normalizedTitle = diagnosticNormalizedTitle(rawTitle);
+    const rawSource = raw ? str(raw.source, raw.marketplace, raw.store, raw.source_name) : null;
+    const rawCurrency = raw ? str(raw.currency) : null;
+    const rawPriceKind = raw ? str(raw.price_kind, raw.priceKind) : null;
+    const rawPriceValues = raw ? rawPriceKind !== null && rawPriceKind.toLowerCase() !== 'regular'
+      ? [raw.price_rub, raw.everyday_price_rub]
+      : [raw.price_rub, raw.everyday_price_rub, raw.price, raw.current_price_rub] : [];
+    const hasReportedPrice = !rawPriceValues.every((value) => value === undefined || value === null || value === '');
+    const priceOutcome: OfferDiagnosticRecord['priceOutcome'] = !hasReportedPrice ? 'missing'
+      : rawCurrency && !rubleCurrency(rawCurrency) ? 'not_rub'
+        : !rubleCurrency(rawCurrency) ? 'invalid'
+          : rawPriceValues.some((value) => price(value) !== null) ? 'valid_rub' : 'invalid';
+    const rawLink = raw ? str(raw.url, raw.product_url, raw.link, raw.href) : null;
+    const linkOutcome: OfferDiagnosticRecord['linkOutcome'] = !rawLink ? 'missing' : httpsOnly(rawLink) ? 'valid_https' : 'rejected_non_https_or_credentialed';
+    const stock = raw ? (typeof raw.in_stock === 'boolean' ? raw.in_stock : typeof raw.available === 'boolean' ? raw.available : typeof raw.stock === 'boolean' ? raw.stock : null) : null;
+    const baseRecord = (source: unknown, code: OfferDiagnosticRecord['code'], stages: OfferDiagnosticRecord['stages']): OfferDiagnosticRecord => ({
+      source: diagnosticSource(source), index, originalTitle, normalizedTitle, category: null, stock,
+      priceRub: null, priceOutcome, linkOutcome,
+      stages, code, rejectionReasons: code === 'accepted' ? [] : [code],
+    });
     const offer = normalizeOffer(item, index);
     if (!offer) {
-      const raw = asObject(item);
-      const rawSource = raw ? str(raw.source, raw.marketplace, raw.store, raw.source_name) : null;
-      diagnostics.push({ source: diagnosticSource(rawSource), index, code: 'excluded_invalid_offer' });
+      pushDiagnostic(baseRecord(rawSource, 'excluded_invalid_offer', {
+        title: rawTitle ? 'accepted' : 'rejected', offer: 'rejected', duplicate: 'not_evaluated',
+        intent: 'not_evaluated', stock: 'not_evaluated', category: 'not_evaluated', price: priceOutcome, link: linkOutcome, final: 'rejected',
+      }));
       return;
     }
     const source = offer.source.toLocaleLowerCase('ru-RU');
@@ -238,15 +266,28 @@ export function collectOffersWithDiagnostics(payload: unknown): CollectedOffers 
     if (listing !== null) {
       const key = `${source}|${listing}`;
       if (seen.has(key)) {
-        diagnostics.push({ source: diagnosticSource(offer.source), index, code: 'excluded_duplicate' });
+        pushDiagnostic({
+          ...baseRecord(offer.source, 'excluded_duplicate', {
+            title: 'accepted', offer: 'accepted', duplicate: 'rejected', intent: 'not_evaluated',
+            stock: 'not_evaluated', category: 'not_evaluated', price: priceOutcome, link: linkOutcome, final: 'rejected',
+          }),
+          priceRub: offer.priceRub,
+        });
         return;
       }
       seen.add(key);
     }
     offers.push(offer);
     rawIndexByOffer.set(offer, index);
+    pushDiagnostic({
+      ...baseRecord(offer.source, 'accepted', {
+        title: 'accepted', offer: 'accepted', duplicate: 'accepted', intent: 'not_evaluated',
+        stock: 'not_evaluated', category: 'not_evaluated', price: priceOutcome, link: linkOutcome, final: 'not_evaluated',
+      }),
+      priceRub: offer.priceRub,
+    });
   });
-  return { offers, rawIndexByOffer, diagnostics };
+  return { offers, rawIndexByOffer, diagnostics, diagnosticsTruncated: Math.max(0, items.length - diagnostics.length) };
 }
 
 export function collectOffers(payload: unknown): NormalizedOffer[] {
@@ -276,24 +317,40 @@ export function promoteComparableOffer(offers: NormalizedOffer[], candidate: Nor
   return [comparable, ...rest];
 }
 
+const PREFERRED_BRAND_TOKENS: Record<string, string[]> = {
+  Apple: ['apple', 'iphone', 'айфон'], Samsung: ['samsung', 'самсунг', 'galaxy', 'галакси'],
+  Xiaomi: ['xiaomi', 'сяоми', 'ксиоми', 'redmi', 'poco'], Huawei: ['huawei', 'хуавей'],
+  Honor: ['honor', 'хонор'], Google: ['google', 'pixel', 'пиксель'], Sony: ['sony', 'сони'],
+  Lenovo: ['lenovo', 'леново'], ASUS: ['asus', 'асус'], Bosch: ['bosch', 'бош'], LG: ['lg'],
+};
+
+/** Explain the existing intent gates without recording the requested values. */
+export function offerIntentRejectionReasons(
+  offer: NormalizedOffer,
+  maxPriceRub: number | null,
+  preferredBrands: string[],
+): OfferIntentRejectionReason[] {
+  const reasons: OfferIntentRejectionReason[] = [];
+  if (maxPriceRub !== null) {
+    if (offer.priceRub === null) reasons.push('budget_price_missing');
+    else if (offer.priceRub > maxPriceRub) reasons.push('budget_exceeded');
+  }
+  if (preferredBrands.length) {
+    const title = offer.title.toLocaleLowerCase('ru-RU');
+    const matchesPreferredBrand = preferredBrands.some((brand) =>
+      (PREFERRED_BRAND_TOKENS[brand] ?? [brand.toLowerCase()]).some((token) => title.includes(token)),
+    );
+    if (!matchesPreferredBrand) reasons.push('preferred_brand_mismatch');
+  }
+  return reasons;
+}
+
 export function filterOffers(
   offers: NormalizedOffer[],
   maxPriceRub: number | null,
   preferredBrands: string[],
 ): NormalizedOffer[] {
-  const brandTokens: Record<string, string[]> = {
-    Apple: ['apple', 'iphone', 'айфон'], Samsung: ['samsung', 'самсунг', 'galaxy', 'галакси'],
-    Xiaomi: ['xiaomi', 'сяоми', 'ксиоми', 'redmi', 'poco'], Huawei: ['huawei', 'хуавей'],
-    Honor: ['honor', 'хонор'], Google: ['google', 'pixel', 'пиксель'], Sony: ['sony', 'сони'],
-    Lenovo: ['lenovo', 'леново'], ASUS: ['asus', 'асус'], Bosch: ['bosch', 'бош'], LG: ['lg'],
-  };
-  return offers.filter((offer) => {
-    if (maxPriceRub !== null && offer.priceRub !== null && offer.priceRub > maxPriceRub) return false;
-    if (maxPriceRub !== null && offer.priceRub === null) return false;
-    if (!preferredBrands.length) return true;
-    const title = offer.title.toLocaleLowerCase('ru-RU');
-    return preferredBrands.some((brand) => (brandTokens[brand] ?? [brand.toLowerCase()]).some((token) => title.includes(token)));
-  });
+  return offers.filter((offer) => offerIntentRejectionReasons(offer, maxPriceRub, preferredBrands).length === 0);
 }
 
 export function findField(payload: unknown, ...keys: string[]): unknown {
