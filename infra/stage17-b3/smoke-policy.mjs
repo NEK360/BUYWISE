@@ -7,6 +7,7 @@ export const ALLOWED_MCP_METHODS = Object.freeze([
 export const ALLOWED_API_PATHS = Object.freeze([
   '/healthz',
   '/api/status',
+  '/api/marketplaces',
 ]);
 
 export const REQUIRED_LISTED_TOOLS = Object.freeze([

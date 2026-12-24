@@ -35,15 +35,20 @@ after(async () => {
 
 test('protocol and API policy are exact allowlists', () => {
   assert.deepEqual(ALLOWED_MCP_METHODS, ['initialize', 'notifications/initialized', 'tools/list']);
-  assert.deepEqual(ALLOWED_API_PATHS, ['/healthz', '/api/status']);
+  assert.deepEqual(ALLOWED_API_PATHS, ['/healthz', '/api/status', '/api/marketplaces']);
   for (const method of ALLOWED_MCP_METHODS) assert.doesNotThrow(() => assertAllowedMcpMethod(method));
   for (const method of ['tools/call', 'prompts/list', 'resources/list', 'unknown/method']) {
     assert.throws(() => assertAllowedMcpMethod(method));
   }
   for (const pathname of ALLOWED_API_PATHS) assert.doesNotThrow(() => assertAllowedApiPath(pathname));
-  for (const pathname of ['/api/marketplaces', '/api/search', '/compare_sources', '/']) {
+  for (const pathname of [
+    '/api/search', '/api/search/jobs', '/api/basket/compare', '/api/offers/verify',
+    '/api/marketplaces/', '/api/marketplaces/compare_sources', '/api/marketplaces?source=wildberries',
+    '/api/marketplaces%2fsearch', '//evil.example/api/marketplaces', '/compare_sources', '/',
+  ]) {
     assert.throws(() => assertAllowedApiPath(pathname));
   }
+  assert.throws(() => assertAllowedMcpMethod('tools/call'));
   assert.throws(() => assertToolInvocationDisabled(), /disabled/);
 });
 
