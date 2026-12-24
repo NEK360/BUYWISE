@@ -2,16 +2,16 @@ import type { NormalizedOffer } from '../offers.js';
 
 type CategoryRule = { positive: RegExp; negative: RegExp };
 
-const NON_PRODUCT_MENTION = /(?:обзор\p{L}*|reviews?|инструкц\p{L}*|руководств\p{L}*|manuals?|guides?|презентац\p{L}*|макет\p{L}*|фото\p{L}*|photos?|изображен\p{L}*|постер\p{L}*|плакат\p{L}*|wallpapers?|digital\s+(?:file|download|item|goods|key)|pdf|\b(?:book|books|isbn|ebook|kindle|steam|dlc|activation|inventor|founder|author|biograph(?:y|ies)|memoirs?)\b|history\s+of|книг\p{L}*|изобретател\p{L}*|истори\p{L}*|основател\p{L}*|биограф\p{L}*|мемуар\p{L}*|автор\p{L}*|издател\p{L}*|isbn|страниц\p{L}*|код\s+(?:активац\p{L}*|доступ\p{L}*)|активационн\p{L}*\s+код|activation\s+code|(?:игров\p{L}*|game|gaming|virtual)\s+(?:item|goods|предмет\p{L}*|товар\p{L}*|ключ\p{L}*|код\p{L}*|аккаунт\p{L}*|валют\p{L}*)|цифров\p{L}*\s+(?:товар\p{L}*|предмет\p{L}*|ключ\p{L}*|код\p{L}*|file|item|goods)|виртуальн\p{L}*\s+(?:товар\p{L}*|предмет\p{L}*|ключ\p{L}*))/iu;
+const NON_PRODUCT_MENTION = /(?:обзор\p{L}*|reviews?|инструкц\p{L}*|руководств\p{L}*|manuals?|guides?|презентац\p{L}*|макет\p{L}*|фото\p{L}*|photos?|изображен\p{L}*|постер\p{L}*|плакат\p{L}*|wallpapers?|digital\s+(?:file|download|item|goods|key)|pdf|\b(?:book|books|isbn|ebook|kindle|steam|dlc|activation|inventor|founder|author|biograph(?:y|ies)|memoirs?)\b|history\s+of|книг\p{L}*|изобретател\p{L}*|истори\p{L}*|основател\p{L}*|биограф\p{L}*|мемуар\p{L}*|автор\p{L}*|издател\p{L}*|isbn|страниц\p{L}*|код\s+(?:активац\p{L}*|доступ\p{L}*)|активационн\p{L}*\s+код|activation\s+code|(?:игров\p{L}*|game|gaming|virtual)\s+(?:item|goods|предмет\p{L}*|товар\p{L}*|ключ\p{L}*|код\p{L}*|аккаунт\p{L}*|валют\p{L}*)|цифров\p{L}*\s+(?:товар\p{L}*|предмет\p{L}*|ключ\p{L}*|код\p{L}*|file|item|goods)|виртуальн\p{L}*\s+(?:товар\p{L}*|предмет\p{L}*|ключ\p{L}*|код\p{L}*))/iu;
 
-const SNEAKER_NON_PRODUCT = /(?:гель\s+(?:для\s+)?стирк|порошок\s+(?:для\s+)?стирк|дезодорант|освежител|очистител|пропитк|спре[йяи]\p{L}*|sprays?|аэрозол\p{L}*|водоотталкивающ\p{L}*|water[- ]repellent|shoe\s+care|shoe\s+clean(?:er|ing)|shoe\s+polish|shoe\s+protector|color\s+(?:enhancer|freshener|reviver)|colour\s+(?:enhancer|freshener|reviver)|усилител\p{L}*\s+(?:яркост\p{L}*\s+)?цвет\p{L}*|крем\s+для\s+обув|щетк\s+для\s+обув|адаптер|адаптерная\s+панел|патч\s+панел|запчаст|аксессуар|сумк|\bbag\b|\binsoles?\b|\blaces?\b|\bsocks?\b|шнурк|стельк|шип(?:ы|ов)?|накладк|нос(?:ок|ки|ков)|steam\s*(?:ключ|аккаунт|предмет|item|key)|цифров(?:ой|ая|ое|ые)|игров(?:ой|ая|ое|ые)\s+(?:ключ|предмет|аккаунт|товар|код)|(?:game|gaming)\s+(?:item|skin|cosmetic|key|account|code|currency)|\bfighter\b|grow\s+(?:a|the)\s+[\p{L}]+\s+fighter|\bwild\s+cat\b(?=[^\n]*(?:\+\s*(?:подарок|gift)|steam|game|игров\p{L}*)))/iu;
+const SNEAKER_NON_PRODUCT = /(?:(?:средств\p{L}*\s+(?:для\s+)?(?:чистк\p{L}*|очистк\p{L}*)|(?:чистк\p{L}*|очистк\p{L}*))\s+(?:обув\p{L}*|кроссов\p{L}*)|уход\p{L}*\s+за\s+(?:обув\p{L}*|кроссов\p{L}*)|гель\s+(?:для\s+)?стирк|порошок\s+(?:для\s+)?стирк|дезодорант|освежител|очистител|пропитк|спре[йяи]\p{L}*|sprays?|аэрозол\p{L}*|водоотталкивающ\p{L}*|water[- ]repellent|shoe\s+care|shoe\s+clean(?:er|ing)|shoe\s+polish|shoe\s+protector|color\s+(?:enhancer|freshener|reviver)|colour\s+(?:enhancer|freshener|reviver)|усилител\p{L}*\s+(?:яркост\p{L}*\s+)?цвет\p{L}*|крем\s+для\s+обув|щетк\s+для\s+обув|адаптер|адаптерная\s+панел|патч\s+панел|запчаст|аксессуар|сумк|\bbag\b|\binsoles?\b|\blaces?\b|\bsocks?\b|шнурк|стельк|шип(?:ы|ов)?|накладк|нос(?:ок|ки|ков)|steam\s*(?:ключ|аккаунт|предмет|item|key)|цифров(?:ой|ая|ое|ые)|игров(?:ой|ая|ое|ые)\s+(?:ключ|предмет|аккаунт|товар|код)|(?:game|gaming)\s+(?:item|skin|cosmetic|key|account|code|currency)|\bfighter\b|grow\s+(?:a|the)\s+[\p{L}]+\s+fighter|\bwild\s+cat\b(?=[^\n]*(?:\+\s*(?:подарок|gift)|steam|game|игров\p{L}*)))/iu;
 
 // Deliberately small, explicit rules for categories where query understanding
 // has a stable product type. A known category requires product evidence, not a
 // stray mention in an accessory title. Unknown categories remain unfiltered.
 const CATEGORY_RULES: Record<string, CategoryRule> = {
   sneakers: {
-    positive: /(?:^|[^\p{L}\p{N}])(?:кроссов\p{L}*|сникерс\p{L}*|sneakers?|trainers?|обув(?:ь|и|ью)|туфл\p{L}*|ботинк\p{L}*|кед\p{L}*|nike\s+(?:air\s+max|air\s+force|dunk|pegasus|vomero|invincible|structure)\s+[a-z0-9-]+|adidas\s+(?:ultraboost|superstar|gazelle|samba|campus|forum)\s*[a-z0-9-]*)(?=$|[^\p{L}\p{N}])/iu,
+    positive: /(?:^|[^\p{L}\p{N}])(?:кроссов\p{L}*|сникерс\p{L}*|sneakers?|trainers?|обув(?:ь|и|ью)|туфл\p{L}*|ботинк\p{L}*|кед\p{L}*|running\s+shoes?|new\s+balance\s+[a-z0-9-]*\d[a-z0-9-]*|asics\s+(?:gel[- ]?)?(?:nimbus|kayano|cumulus)(?:\s+[a-z0-9-]+)?|puma\s+rs[- ]?x(?:\s+[a-z0-9-]+)?|nike\s+(?:air\s+max|air\s+force|dunk|pegasus|vomero|invincible|structure)\s+[a-z0-9-]+|adidas\s+(?:ultraboost|superstar|gazelle|samba|campus|forum)\s*[a-z0-9-]*)(?=$|[^\p{L}\p{N}])/iu,
     negative: SNEAKER_NON_PRODUCT,
   },
   tshirt: {
@@ -40,14 +40,11 @@ const CATEGORY_RULES: Record<string, CategoryRule> = {
   },
 };
 
-/**
- * Conservative product relevance check. Query context distinguishes a face
- * cream from cosmetics generally; other categories use their canonical type.
- * Cards with only accessory/context words fail positive evidence. Categories
- * without an explicit rule intentionally retain legacy behavior.
- */
-export function matchesProductCategory(offer: NormalizedOffer, productType: string | null, query = ''): boolean {
-  if (!productType) return true;
+export type ProductCategoryDecision = 'accepted' | 'excluded_category_positive' | 'excluded_category_negative';
+
+/** Internal explanation for the existing category predicate; it does not broaden it. */
+export function diagnoseProductCategory(offer: NormalizedOffer, productType: string | null, query = ''): ProductCategoryDecision {
+  if (!productType) return 'accepted';
   const text = [
     offer.title,
     offer.brand ?? '',
@@ -59,15 +56,27 @@ export function matchesProductCategory(offer: NormalizedOffer, productType: stri
   // The query-understanding taxonomy currently calls face cream "cosmetics";
   // narrow only when the user's request explicitly asks for a face cream.
   const faceCreamRequested = productType === 'cosmetics' && /(?:крем\s+для\s+лица|face\s+cream)/iu.test(query);
-  if (productType === 'cosmetics' && !faceCreamRequested) return true;
+  if (productType === 'cosmetics' && !faceCreamRequested) return 'accepted';
   const rule = CATEGORY_RULES[productType];
-  if (!rule) return true;
-  if (NON_PRODUCT_MENTION.test(text)) return false;
+  if (!rule) return 'accepted';
+  if (NON_PRODUCT_MENTION.test(text)) return 'excluded_category_negative';
 
   if (faceCreamRequested) {
     const faceCream = /(?:крем\p{L}*\s+(?:для\s+лица|лицевой)|face\s+creams?|facial\s+creams?|face\s+moisturi[sz](?:er|ing)(?:\s+cream)?|facial\s+moisturi[sz](?:er|ing)(?:\s+cream)?)/iu;
     const nonFaceCream = /(?:крем\p{L}*\s+(?:для\s+(?:рук|тела|ног)|для\s+загара)|гель\p{L}*|сыворотк\p{L}*|маск\p{L}*|лосьон\p{L}*|тоник\p{L}*|тональн\p{L}*|скраб\p{L}*)/iu;
-    return faceCream.test(text) && !nonFaceCream.test(text);
+    if (!faceCream.test(text)) return 'excluded_category_positive';
+    return nonFaceCream.test(text) ? 'excluded_category_negative' : 'accepted';
   }
-  return rule.positive.test(text) && !rule.negative.test(text);
+  if (!rule.positive.test(text)) return 'excluded_category_positive';
+  return rule.negative.test(text) ? 'excluded_category_negative' : 'accepted';
+}
+
+/**
+ * Conservative product relevance check. Query context distinguishes a face
+ * cream from cosmetics generally; other categories use their canonical type.
+ * Cards with only accessory/context words fail positive evidence. Categories
+ * without an explicit rule intentionally retain legacy behavior.
+ */
+export function matchesProductCategory(offer: NormalizedOffer, productType: string | null, query = ''): boolean {
+  return diagnoseProductCategory(offer, productType, query) === 'accepted';
 }

@@ -111,9 +111,14 @@ test('text relevance matrix keeps target products and removes accessory, adjacen
     {
       query: 'кроссовки',
       relevant: ['Мужские кроссовки Adidas Ultraboost', 'Кроссовки повседневные текстильные', 'Женские беговые кроссовки'],
-      incomplete: ['Кроссовки Nike Air Max 90', 'adidas Ultraboost 22', 'Кроссовки'],
+      incomplete: [
+        'Кроссовки Nike Air Max 90', 'adidas Ultraboost 22', 'Кроссовки',
+        'New Balance 574', 'ASICS Gel-Nimbus 26', 'Puma RS-X', "Men's Running Shoes", 'Nike Pegasus 41',
+        'BB5476-100 Nike Air Force 1',
+      ],
       related: [
         'Гель для стирки кроссовок', 'Дезодорант для обуви', 'Аксессуар для кроссовок', 'Запчасти для подошвы',
+        'Средство для чистки обуви', 'Чистка кроссовок и спортивной обуви',
         'Nike Air Max shoe laces', 'Sneaker cleaning spray and water-repellent shoe protector',
         'Спрей для кроссовок водоотталкивающий Salton Sport Ultra',
         'Усилитель яркости цвета для кроссовок Salton Sport Fresh Color',
@@ -217,6 +222,50 @@ test('unknown categories preserve legacy results and do not fail closed accident
   assert.equal(result.cheapestComparable?.title, offer.title);
 });
 
+test('text offer diagnostics classify each pipeline exclusion without retaining product titles', async () => {
+  const offers = [
+    { source: 'diagnostic-shop', title: 'Кроссовки Nike Air Max 90', currency: 'rub', price_rub: 100 },
+    { source: 'diagnostic-shop', title: 'Кроссовки Nike Air Max 90', currency: 'rub', price_rub: 90, in_stock: false },
+    { source: 'diagnostic-shop', title: 'USB cable', currency: 'rub', price_rub: 80, in_stock: true },
+    { source: 'diagnostic-shop', title: 'Средство для чистки обуви', currency: 'rub', price_rub: 70, in_stock: true },
+    { source: 'diagnostic-shop', title: 'Кроссовки Nike Air Max 90', currency: 'rub', price_rub: 100, in_stock: true, url: 'https://diagnostic.example/shoe' },
+    { source: 'diagnostic-shop', title: 'Кроссовки Nike Air Max 90', currency: 'rub', price_rub: 100, in_stock: true, url: 'https://diagnostic.example/shoe' },
+    { source: 'diagnostic-shop', title: 'Кроссовки Nike Pegasus 41', currency: 'rub', price_rub: '1.2K', in_stock: true, url: 'https://diagnostic.example/pegasus' },
+    { source: 'diagnostic-shop', price_rub: 50, in_stock: true },
+  ];
+  const payload = {
+    ...comparePayload,
+    offers,
+    cheapest: offers[0],
+    cheapest_comparable: offers[3],
+    source_outcomes: [{ source: 'diagnostic-shop', status: 'ok', offers_returned: offers.length }],
+  };
+  let diagnostics: import('../src/search/diagnostics.ts').TextSearchDiagnostics | undefined;
+  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText(
+    { mode: 'text', query: 'кроссовки' }, undefined, (value) => { diagnostics = value; },
+  );
+
+  assert.deepEqual(diagnostics?.records.map(({ index, code, priceCode }) => [index, code, priceCode ?? null]), [
+    [0, 'excluded_unknown_stock', null],
+    [1, 'excluded_out_of_stock', null],
+    [2, 'excluded_category_positive', null],
+    [3, 'excluded_category_negative', null],
+    [4, 'accepted', null],
+    [5, 'excluded_duplicate', null],
+    [6, 'accepted', 'excluded_invalid_price'],
+    [7, 'excluded_invalid_offer', null],
+  ]);
+  assert.equal(diagnostics?.rawOfferCount, offers.length);
+  assert.equal(diagnostics?.normalizedOfferCount, 6);
+  assert.equal(diagnostics?.records.some((record) => 'title' in record), false);
+  assert.deepEqual(result.offers.map((offer) => offer.title), ['Кроссовки Nike Air Max 90', 'Кроссовки Nike Pegasus 41']);
+  assert.equal(result.totalOffers, 2);
+  assert.equal(result.cheapest?.priceRub, 100);
+  assert.equal(result.cheapestComparable, null);
+  assert.equal(result.priceSpreadRub, null);
+  assert.equal(result.sourceOutcomes[0]?.offersReturned, offers.length);
+});
+
 test('categories without an explicit relevance rule preserve their existing result path', async () => {
   const payload = {
     ...comparePayload,
@@ -232,6 +281,28 @@ test('categories without an explicit relevance rule preserve their existing resu
   assert.deepEqual(result.offers.map((offer) => offer.title), [
     'Наушники Sony WH-1000XM5', 'Кроссовки Nike Air Max', 'Гель для стирки обуви',
   ]);
+});
+
+test('preserves Wildberries API failure outcomes instead of disguising them as successful empty coverage', async () => {
+  const apiFailures = [
+    { source: 'wildberries', status: 'error', error_code: 'http_401', message: 'Unauthorized' },
+    { source: 'wildberries', status: 'blocked', error_code: 'http_403', message: 'Forbidden' },
+    { source: 'wildberries', status: 'error', error_code: 'http_498', message: 'Token expired' },
+    { source: 'wildberries', status: 'rate_limited', error_code: 'http_429', retry_after_s: 30 },
+    { source: 'wildberries', status: 'timeout', error_code: 'timeout', retryable: true },
+    { source: 'wildberries', status: 'parser_drift', error_code: 'html_instead_of_json' },
+    { source: 'wildberries', status: 'unavailable', error_code: 'network_error' },
+  ];
+  for (const outcome of apiFailures) {
+    const payload = { ...comparePayload, offers: [], cheapest: null, cheapest_comparable: null, source_outcomes: [outcome] };
+    const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText({ mode: 'text', query: 'кроссовки' });
+    assert.equal(result.offers.length, 0);
+    assert.equal(result.cheapestComparable, null);
+    assert.equal(result.sourceOutcomes[0]?.source, 'wildberries');
+    assert.equal(result.sourceOutcomes[0]?.status, outcome.status);
+    assert.equal(result.sourceOutcomes[0]?.errorCode, outcome.error_code);
+    assert.equal(result.complete, false);
+  }
 });
 
 test('normalizes product codes without inventing identifiers', () => {
@@ -328,7 +399,7 @@ test('text pipeline preserves legacy intent fields and adds mode', async () => {
   assert.equal(result.totalOffers, 2, 'phone cases are filtered from the smartphone category result count');
   assert.equal(result.sourcesQueried.length, 3);
   assert.equal(result.sourcesOk.length, 2);
-  assert.equal(result.priceSpreadRub, null, 'a ranking-only comparable is not proof of an exact-model price spread');
+  assert.equal(result.priceSpreadRub, null, 'an upstream comparable ranking does not prove two exact product identities');
   assert.equal(result.serverVersion, '3.1.1');
   assert.equal(caller.calls[0]?.name, 'compare_prices');
   assert.equal(caller.calls[0]?.args.in_stock_only, true);

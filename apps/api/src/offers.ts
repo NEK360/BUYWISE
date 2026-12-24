@@ -1,3 +1,5 @@
+import { diagnosticSource, type OfferDiagnosticRecord } from './search/diagnostics.js';
+
 export type JsonObject = Record<string, unknown>;
 
 export type ProductIdentityInfo = {
@@ -201,13 +203,29 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
   };
 }
 
-export function collectOffers(payload: unknown): NormalizedOffer[] {
+export interface CollectedOffers {
+  offers: NormalizedOffer[];
+  /** Raw array position for each normalized offer; kept out of API DTOs. */
+  rawIndexByOffer: Map<NormalizedOffer, number>;
+  diagnostics: OfferDiagnosticRecord[];
+}
+
+export function collectOffersWithDiagnostics(payload: unknown): CollectedOffers {
   const root = asObject(payload);
-  if (!root) return [];
+  if (!root) return { offers: [], rawIndexByOffer: new Map(), diagnostics: [] };
   const items = Array.isArray(root.offers) ? root.offers : [];
-  const normalized = items.map((offer, index) => normalizeOffer(offer, index)).filter((offer): offer is NormalizedOffer => offer !== null);
+  const offers: NormalizedOffer[] = [];
+  const rawIndexByOffer = new Map<NormalizedOffer, number>();
+  const diagnostics: OfferDiagnosticRecord[] = [];
   const seen = new Set<string>();
-  return normalized.filter((offer) => {
+  items.forEach((item, index) => {
+    const offer = normalizeOffer(item, index);
+    if (!offer) {
+      const raw = asObject(item);
+      const rawSource = raw ? str(raw.source, raw.marketplace, raw.store, raw.source_name) : null;
+      diagnostics.push({ source: diagnosticSource(rawSource), index, code: 'excluded_invalid_offer' });
+      return;
+    }
     const source = offer.source.toLocaleLowerCase('ru-RU');
     // Only collapse duplicates when the source supplies a listing URL or a
     // stable product/variant identifier. Equal titles and prices alone do not
@@ -217,12 +235,22 @@ export function collectOffers(payload: unknown): NormalizedOffer[] {
       : offer.productId
         ? `id:${offer.productId}|${offer.variantId ?? ''}|${offer.priceRub ?? ''}`
         : null;
-    if (listing === null) return true;
-    const key = `${source}|${listing}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
+    if (listing !== null) {
+      const key = `${source}|${listing}`;
+      if (seen.has(key)) {
+        diagnostics.push({ source: diagnosticSource(offer.source), index, code: 'excluded_duplicate' });
+        return;
+      }
+      seen.add(key);
+    }
+    offers.push(offer);
+    rawIndexByOffer.set(offer, index);
   });
+  return { offers, rawIndexByOffer, diagnostics };
+}
+
+export function collectOffers(payload: unknown): NormalizedOffer[] {
+  return collectOffersWithDiagnostics(payload).offers;
 }
 
 function sameListing(left: NormalizedOffer, right: NormalizedOffer): boolean {

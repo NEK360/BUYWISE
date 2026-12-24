@@ -1,8 +1,9 @@
-import { collectOffers, filterOffers, findField, normalizeOffer, promoteComparableOffer, type JsonObject, type NormalizedOffer } from '../offers.js';
+import { collectOffers, collectOffersWithDiagnostics, filterOffers, findField, normalizeOffer, promoteComparableOffer, type JsonObject, type NormalizedOffer } from '../offers.js';
 import { parseIntent } from '../intent.js';
 import { understandQuery } from './query-understanding.js';
 import { classifyOffers, rankOffersByProtectedTerms } from './match.js';
-import { matchesProductCategory } from './relevance.js';
+import { diagnoseProductCategory, matchesProductCategory } from './relevance.js';
+import { diagnosticSource, type OfferDiagnosticRecord, type TextSearchDiagnosticsSink } from './diagnostics.js';
 import { capUpstreamQuery, normalizeProductCode } from './normalize.js';
 import { resolveMarketplaceUrl, unsupportedUrlError } from './link.js';
 import { validateVisionImage, VisionUnavailableError, type VisionProvider } from './vision.js';
@@ -219,7 +220,11 @@ export class SearchPipeline {
     }
   }
 
-  async executeText(request: TextSearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
+  async executeText(
+    request: TextSearchRequest,
+    signal?: AbortSignal,
+    onDiagnostics?: TextSearchDiagnosticsSink,
+  ): Promise<SearchResponse> {
     const intent = parseIntent(request.query);
     const understanding = understandQuery(intent.query, intent.query, intent.searchQuery, null);
     const retrievalQuery = understanding.retrievalQuery || intent.searchQuery;
@@ -233,7 +238,38 @@ export class SearchPipeline {
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const observed = sourceObservedAt(sourceOutcomes);
     const productType = understanding.category?.value ?? null;
-    const filtered = confirmedInStock(filterOffers(collectOffers(payload), intent.maxPriceRub, intent.preferredBrands))
+    const collected = collectOffersWithDiagnostics(payload);
+    const intentFiltered = filterOffers(collected.offers, intent.maxPriceRub, intent.preferredBrands);
+    const intentFilteredSet = new Set(intentFiltered);
+    const diagnosticRecords: OfferDiagnosticRecord[] = [...collected.diagnostics];
+    for (const offer of collected.offers) {
+      const rawIndex = collected.rawIndexByOffer.get(offer) ?? 0;
+      const priceCode = offer.priceRub === null ? 'excluded_invalid_price' as const : undefined;
+      let code: OfferDiagnosticRecord['code'];
+      if (!intentFilteredSet.has(offer)) {
+        code = 'excluded_intent_filter';
+      } else if (offer.inStock === null) {
+        code = 'excluded_unknown_stock';
+      } else if (offer.inStock === false) {
+        code = 'excluded_out_of_stock';
+      } else {
+        code = diagnoseProductCategory(offer, productType, understanding.normalizedQuery);
+      }
+      diagnosticRecords.push({
+        source: diagnosticSource(offer.source),
+        index: rawIndex,
+        code,
+        ...(priceCode ? { priceCode } : {}),
+      });
+    }
+    diagnosticRecords.sort((left, right) => left.index - right.index);
+    onDiagnostics?.({
+      category: productType,
+      rawOfferCount: Array.isArray(findField(payload, 'offers')) ? (findField(payload, 'offers') as unknown[]).length : 0,
+      normalizedOfferCount: collected.offers.length,
+      records: diagnosticRecords,
+    });
+    const filtered = confirmedInStock(intentFiltered)
       .filter((offer) => matchesProductCategory(offer, productType, understanding.normalizedQuery))
       .map((offer) => attachSourceObservedAt(offer, observed)!);
     const rawCheapestComparable = attachSourceObservedAt(normalizeOffer(findField(payload, 'cheapest_comparable')), observed);

@@ -141,7 +141,6 @@ test('missing or wrong MCP configuration is reported', async () => {
   assert.equal(mcp.calls.length, 0);
 });
 
- 
 test('the running /api/search route filters irrelevant sneaker mentions before totals and winner fields', async () => {
   const titles = [
     'Grow a Chicken Fighter Speedy Sneakers / Быстрые кроссовки',
@@ -173,6 +172,7 @@ test('the running /api/search route filters irrelevant sneaker mentions before t
   try {
     const { status, body } = await search(relevanceApi.base, 'кроссовки');
     assert.equal(status, 200);
+    assert.equal('diagnostics' in body, false, 'internal exclusion codes stay out of the user API response');
     const expected = titles.slice(6);
     assert.deepEqual(body.offers.map((offer: any) => offer.title), expected);
     assert.equal(body.totalOffers, expected.length);
@@ -198,4 +198,150 @@ test('the running /api/search route filters irrelevant sneaker mentions before t
     assert.equal(empty.body.cheapestComparable, null);
     assert.deepEqual(empty.body.sourceOutcomes.map((outcome: any) => [outcome.status, outcome.offersReturned]), [['ok', nonProducts.length]]);
   } finally { await emptyApi.stop(); }
+});
+
+test('runtime text search emits per-offer diagnostics that match its filtered response', async () => {
+  const positiveTitles = [
+    'Nike Air Max 90',
+    'New Balance 574',
+    'ASICS Gel-Nimbus 26',
+    'Puma RS-X',
+    'Adidas Ultraboost',
+    'Nike Pegasus 41',
+    'Men’s Running Shoes',
+    'Кроссовки мужские',
+  ];
+  const excludedTitles = [
+    'Средство для ухода за обувью и кроссовками',
+    'Стельки для кроссовок',
+    'Шнурки для кроссовок',
+    'Носки для кроссовок',
+    'Обувной аксессуар для кроссовок',
+    'Игровой предмет: Speedy Sneakers',
+    'Цифровой товар: код активации Кроссовки',
+    'Книга: история кроссовок',
+  ];
+  const positivePrices = [12_000, 10_000, 13_000, 9_000, 14_000, 8_500, 7_000, 6_500];
+  const baseOffers = positiveTitles.map((title, index) => ({
+    source: 'runtime-fixture-shop', title: `Кроссовки ${title}`, currency: 'rub',
+    price_rub: positivePrices[index], in_stock: true,
+    url: `https://runtime-fixture.invalid/shoe-${index}`,
+    ...(index === 0 ? { comparable: true, product_id: 'runtime-private-product-id' } : {}),
+  }));
+  baseOffers.push({
+    source: 'runtime-fixture-shop', title: 'Кроссовки без указанной цены', currency: 'rub', in_stock: true,
+    url: 'https://runtime-fixture.invalid/no-price',
+  } as typeof baseOffers[number]);
+  baseOffers.push({
+    source: 'runtime-fixture-shop', title: 'Кроссовки с некорректной ценой', currency: 'rub',
+    price_rub: '1.2K', in_stock: true, url: 'https://runtime-fixture.invalid/bad-price',
+  } as typeof baseOffers[number]);
+  const duplicate = { ...baseOffers[0] };
+  const offers: unknown[] = [
+    ...baseOffers,
+    { source: 'runtime-fixture-shop', title: 'Кроссовки: неизвестный остаток', currency: 'rub', price_rub: 100, in_stock: null },
+    { source: 'runtime-fixture-shop', title: 'Кроссовки: нет в наличии', currency: 'rub', price_rub: 200, in_stock: false },
+    ...excludedTitles.map((title, index) => ({
+      source: 'runtime-fixture-shop', title, currency: 'rub', price_rub: index + 1, in_stock: true,
+    })),
+    duplicate,
+    null,
+  ];
+  mcp.state.handler = () => structured({
+    ...headphones(), offers, cheapest: offers[17], cheapest_comparable: baseOffers[0],
+    total_offers: offers.length,
+    source_outcomes: [{ source: 'runtime-fixture-shop', status: 'ok', offers_returned: offers.length }],
+    sources_queried: ['runtime-fixture-shop'], sources_ok: ['runtime-fixture-shop'], complete: true,
+  });
+
+  const runtimeApi = await startApi(mcp.env, { captureLogs: true });
+  try {
+    const privateQueryMarker = 'SEARCH33-PRIVATE-QUERY-MARKER';
+    const response = await fetch(`${runtimeApi.base}/api/search`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer SEARCH33-PRIVATE-TEST-TOKEN',
+      },
+      body: JSON.stringify({ query: `кроссовки ${privateQueryMarker}`, inStockOnly: true }),
+    });
+    const body = await response.json() as Record<string, any>;
+    assert.equal(response.status, 200);
+    assert.equal('diagnostics' in body, false);
+    assert.equal('offerDiagnostics' in body, false);
+    assert.deepEqual(body.offers.map((offer: any) => offer.title), [
+      ...baseOffers.map((offer) => offer.title),
+    ]);
+    assert.equal(body.totalOffers, baseOffers.length);
+    assert.equal(body.cheapest?.title, baseOffers[7]?.title);
+    assert.equal(body.cheapest?.priceRub, 6_500);
+    assert.equal(body.cheapestComparable?.title, baseOffers[0]?.title);
+    assert.equal(body.priceSpreadRub, null, 'text search offers are unknown matchKind; only exact matches can contribute spread');
+
+    const logs = await runtimeApi.waitForLog('search_offer_diagnostics');
+    const diagnosticLine = logs.split('\n').find((line) => line.includes('"event":"search_offer_diagnostics"'));
+    assert.ok(diagnosticLine, 'completed POST /api/search must emit the internal diagnostics log event');
+    const logRecord = JSON.parse(diagnosticLine) as Record<string, any>;
+    assert.ok(logRecord.reqId !== undefined, 'request-scoped logs provide a request ID for correlation');
+    const decisions = logRecord.records as Array<{ index: number; source: string; code: string; priceCode?: string }>;
+    assert.equal(decisions.length, offers.length);
+    assert.deepEqual(decisions.map((record) => [record.index, record.code, record.priceCode ?? null]), [
+      ...positiveTitles.map((_, index) => [index, 'accepted', null]),
+      [8, 'accepted', 'excluded_invalid_price'],
+      [9, 'accepted', 'excluded_invalid_price'],
+      [10, 'excluded_unknown_stock', null],
+      [11, 'excluded_out_of_stock', null],
+      ...excludedTitles.map((_, index) => [12 + index, 'excluded_category_negative', null]),
+      [20, 'excluded_duplicate', null],
+      [21, 'excluded_invalid_offer', null],
+    ]);
+    assert.equal(logRecord.rawOfferCount, offers.length);
+    assert.equal(logRecord.normalizedOfferCount, offers.length - 2);
+    assert.equal(decisions.slice(0, -1).every((record) => record.source === 'runtime-fixture-shop'), true);
+    assert.equal(decisions.at(-1)?.source, 'unknown', 'malformed offers cannot inject unsafe source labels');
+    for (const sensitive of [privateQueryMarker, 'SEARCH33-PRIVATE-TEST-TOKEN', 'runtime-private-product-id', 'runtime-fixture.invalid', ...positiveTitles, ...excludedTitles]) {
+      assert.equal(logs.includes(sensitive), false, `diagnostic logs must not contain ${sensitive}`);
+    }
+
+    const otherCategoryCases = [
+      ['смартфон', 'Смартфон Samsung Galaxy S24', 'Чехол для смартфона Samsung Galaxy S24'],
+      ['ноутбук', 'Ноутбук Lenovo ThinkPad X1', 'Сумка для ноутбука Lenovo ThinkPad'],
+      ['шины', 'Автомобильные шины Michelin Pilot Sport 4 225/45 R17', 'Наклейка на шину Michelin'],
+      ['футболка', 'Футболка Nike Cotton', 'Принт на футболке'],
+      ['стиральная машина', 'Стиральная машина Bosch WAN282', 'Средство для стиральной машины'],
+    ];
+    for (const [query, relevantTitle, irrelevantTitle] of otherCategoryCases) {
+      assert.ok(query && relevantTitle && irrelevantTitle);
+      const categoryOffers = [relevantTitle, irrelevantTitle].map((title, index) => ({
+        source: 'category-regression-fixture', title, currency: 'rub', price_rub: 100 + index, in_stock: true,
+        url: `https://category-fixture.invalid/${index}`,
+      }));
+      mcp.state.handler = () => structured({
+        ...headphones(), offers: categoryOffers, cheapest: categoryOffers[0], cheapest_comparable: null,
+        total_offers: categoryOffers.length,
+        source_outcomes: [{ source: 'category-regression-fixture', status: 'ok', offers_returned: categoryOffers.length }],
+      });
+      const categoryResult = await search(runtimeApi.base, query);
+      assert.equal(categoryResult.status, 200, `${query} route status`);
+      assert.deepEqual(categoryResult.body.offers.map((offer: any) => offer.title), [relevantTitle], `${query} preserves product and filters accessory`);
+    }
+  } finally { await runtimeApi.stop(); }
+
+  // Text search deliberately does not assert exact model identity. Exercise the
+  // SKU route separately to verify exact-only spread with two exact listings.
+  mcp.reset();
+  const skuOffers = [
+    { source: 'runtime-exact-a', title: 'Кроссовки Model One', product_id: '123456789', price_rub: 12_000, currency: 'rub', in_stock: true, url: 'https://runtime-exact.invalid/a' },
+    { source: 'runtime-exact-b', title: 'Кроссовки Model One', product_id: '123456789', price_rub: 13_000, currency: 'rub', in_stock: true, url: 'https://runtime-exact.invalid/b' },
+    { source: 'runtime-other-model', title: 'Кроссовки Model Two', product_id: '987654321', price_rub: 100, currency: 'rub', in_stock: true, url: 'https://runtime-exact.invalid/other' },
+  ];
+  mcp.state.handler = () => structured({ ...headphones(), offers: skuOffers, cheapest: skuOffers[2], cheapest_comparable: skuOffers[0] });
+  const skuResponse = await fetch(`${api.base}/api/search/code`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: '123456789' }),
+  });
+  const skuBody = await skuResponse.json() as Record<string, any>;
+  assert.equal(skuResponse.status, 200);
+  assert.equal(skuBody.priceSpreadRub, 1_000, 'the non-exact 100 ₽ model must not affect spread between exact matches');
+  assert.deepEqual(skuBody.offers.filter((offer: any) => offer.matchKind === 'exact').map((offer: any) => offer.priceRub), [12_000, 13_000]);
 });

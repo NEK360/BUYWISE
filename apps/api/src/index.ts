@@ -224,6 +224,14 @@ app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }
       mode: 'text',
       query,
       ...parseCommonOptions(request.body as Record<string, unknown>),
+    }, undefined, (diagnostics) => {
+      request.log.info({
+        event: 'search_offer_diagnostics',
+        category: diagnostics.category,
+        rawOfferCount: diagnostics.rawOfferCount,
+        normalizedOfferCount: diagnostics.normalizedOfferCount,
+        records: diagnostics.records,
+      }, 'Text search offer filtering diagnostics');
     });
     return reply.send(result);
   } catch (error) {

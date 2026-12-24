@@ -16,18 +16,28 @@ async function freePort(): Promise<number> {
   });
 }
 
-export async function startApi(env: Record<string, string>) {
+export async function startApi(env: Record<string, string>, options: { captureLogs?: boolean } = {}) {
   const port = await freePort();
+  const captureLogs = options.captureLogs === true;
+  const stdio = captureLogs ? ['ignore', 'pipe', 'pipe'] as const : 'ignore';
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
     cwd: apiDir,
     // Ambient service configuration is blanked so tests can never reach a real backend.
     env: {
       ...process.env,
       MCP_URL: '', MCP_HTTP_AUTH_TOKEN: '', MCP_HTTP_TENANT_ID: '', DATABASE_URL: '', REDIS_URL: '',
-      ...env, API_PORT: String(port), LOG_LEVEL: 'silent',
+      ...env, API_PORT: String(port), LOG_LEVEL: captureLogs ? 'info' : 'silent',
     },
-    stdio: 'ignore',
+    stdio,
   });
+  let logs = '';
+  const appendLog = (chunk: Buffer | string) => {
+    logs = (logs + chunk.toString()).slice(-256_000);
+  };
+  if (captureLogs) {
+    child.stdout?.on('data', appendLog);
+    child.stderr?.on('data', appendLog);
+  }
   const base = `http://127.0.0.1:${port}`;
   const stop = async () => {
     if (child.exitCode !== null) return;
@@ -35,10 +45,18 @@ export async function startApi(env: Record<string, string>) {
     child.kill('SIGKILL');
     await exited;
   };
+  const waitForLog = async (fragment: string, timeoutMs = 3_000): Promise<string> => {
+    const deadline = Date.now() + timeoutMs;
+    while (!logs.includes(fragment) && Date.now() < deadline && child.exitCode === null) {
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    if (!logs.includes(fragment)) throw new Error(`API log did not contain ${fragment}`);
+    return logs;
+  };
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline && child.exitCode === null) {
     try {
-      if ((await fetch(`${base}/healthz`)).ok) return { base, stop };
+      if ((await fetch(`${base}/healthz`)).ok) return { base, stop, waitForLog, get logs() { return logs; } };
     } catch { /* not listening yet */ }
     await new Promise((done) => setTimeout(done, 100));
   }
