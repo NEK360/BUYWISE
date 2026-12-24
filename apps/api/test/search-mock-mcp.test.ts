@@ -91,6 +91,20 @@ test('empty and partially filled answers stay safe', async () => {
   assert.deepEqual([partial.body.offers[0].priceRub, partial.body.offers[0].url], [null, null]);
 });
 
+test('a Wildberries API refusal remains a blocked source outcome, not a successful no-match claim', async () => {
+  mcp.state.handler = () => structured({ ...headphones(), offers: [], cheapest: null, cheapest_comparable: null, total_offers: 0, sources_queried: ['wildberries'], sources_ok: [], complete: false, source_outcomes: [{ source: 'wildberries', status: 'blocked', error_code: 'transport_down', message: 'Wildberries refused HTTP 403', offers_returned: 0 }] });
+  const { status, body } = await search(api.base, 'наушники', ['wildberries']);
+  assert.equal(status, 200);
+  assert.deepEqual(body.offers, []);
+  assert.equal(body.complete, false);
+  assert.deepEqual(body.sourcesQueried, ['wildberries']);
+  assert.deepEqual(body.sourcesOk, []);
+  assert.equal(body.sourceOutcomes[0]?.status, 'blocked');
+  assert.equal(body.sourceOutcomes[0]?.errorCode, 'transport_down');
+  assert.equal(body.sourceOutcomes[0]?.offersReturned, 0);
+  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['wildberries'], in_stock_only: true, sort_by: 'price' } }]);
+});
+
 test('MCP failures are errors, not empty results, and are not retried', async () => {
   const cases: Array<[string, Parameters<typeof Object.assign>[0]]> = [
     ['marketplace_unavailable', () => ({ isError: true, content: [{ type: 'text', text: 'internal detail' }] })],

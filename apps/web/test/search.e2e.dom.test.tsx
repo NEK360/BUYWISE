@@ -119,6 +119,18 @@ test('an empty answer is shown as empty', async () => {
   assert.equal(alertText(), '');
 });
 
+test('a blocked Wildberries source is explained instead of being presented as product absence', async () => {
+  mcp.state.handler = () => structured({ ...headphones(), offers: [], cheapest: null, cheapest_comparable: null, total_offers: 0, sources_queried: ['wildberries'], sources_ok: [], complete: false, source_outcomes: [{ source: 'wildberries', status: 'blocked', error_code: 'transport_down', message: 'Wildberries refused HTTP 403', offers_returned: 0 }] });
+  await search('наушники');
+  assert.equal(cards().length, 0);
+  const outcomes = document.querySelector('.source-outcomes')?.textContent ?? '';
+  assert.match(outcomes, /wildberries/);
+  assert.match(outcomes, /transport_down/);
+  assert.match(outcomes, /Заблокирован/);
+  const warning = document.querySelector('.results-section .notice-warning')?.textContent ?? '';
+  assert.match(warning, /Пустая выдача не означает, что товара нет в магазинах/);
+});
+
 test('an MCP failure shows a clear error and removes old cards', async () => {
   await search('наушники');
   assert.equal(cards().length, 3);
