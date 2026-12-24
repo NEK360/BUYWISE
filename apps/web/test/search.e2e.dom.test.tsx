@@ -115,7 +115,7 @@ test('an empty answer is shown as empty', async () => {
   mcp.state.handler = () => structured({ ...headphones(), offers: [], cheapest: null, cheapest_comparable: null, total_offers: 0 });
   await search('ничего');
   assert.equal(cards().length, 0);
-  assert.match(document.querySelector('#results')!.textContent!, /Источники не вернули предложений/);
+  assert.match(document.querySelector('#results')!.textContent!, /Подходящих предложений не найдено/);
   assert.equal(alertText(), '');
 });
 
@@ -129,6 +129,28 @@ test('a blocked Wildberries source is explained instead of being presented as pr
   assert.match(outcomes, /Заблокирован/);
   const warning = document.querySelector('.results-section .notice-warning')?.textContent ?? '';
   assert.match(warning, /Пустая выдача не означает, что товара нет в магазинах/);
+});
+
+test('does not display the minimum offer price as comparable when API returns null', async () => {
+  const cheapOffer = { source: 'fixture-shop-z', title: 'Наушники без подтверждённого comparable', price_rub: 99, in_stock: true };
+  mcp.state.handler = () => structured({ ...headphones(), offers: [cheapOffer], cheapest: cheapOffer, cheapest_comparable: null });
+  await search('наушники');
+  assert.equal(cards().length, 1);
+  assert.equal(document.querySelector('.result-price-card strong')?.textContent, '—');
+  assert.match(document.querySelector('.result-price-card')?.textContent ?? '', /Сопоставимая цена не подтверждена/);
+});
+
+test('distinguishes no relevant matches from sources that returned no cards', async () => {
+  const accessory = { source: 'fixture-shoes', title: 'Аксессуар для кроссовок', price_rub: 120, in_stock: true };
+  mcp.state.handler = () => structured({
+    ...headphones(), offers: [accessory], cheapest: accessory, cheapest_comparable: accessory,
+    total_offers: 1, source_outcomes: [{ source: 'fixture-shoes', status: 'ok', offers_returned: 1 }],
+    sources_queried: ['fixture-shoes'], sources_ok: ['fixture-shoes'], complete: true,
+  });
+  await search('кроссовки');
+  assert.equal(cards().length, 0);
+  assert.match(document.querySelector('#results')?.textContent ?? '', /Подходящих предложений не найдено/);
+  assert.match(document.querySelector('#results')?.textContent ?? '', /не прошла фильтры доступности и релевантности/);
 });
 
 test('an MCP failure shows a clear error and removes old cards', async () => {

@@ -136,6 +136,7 @@ const PRODUCT_RULES: PhraseRule[] = [
   { value: 'washing_machine', aliases: ['стиральная машина', 'стиралка', 'washing machine'] },
   { value: 'television', aliases: ['телевизор', 'тв', 'tv', 'телик', 'television'] },
   { value: 'jacket', aliases: ['куртка', 'куртку', 'пуховик', 'jacket'] },
+  { value: 'tshirt', aliases: ['футболка', 'футболки', 'футболку', 'футболок', 't-shirt', 'tshirt', 'tee'] },
   { value: 'sneakers', aliases: ['кроссовки', 'кроссовок', 'sneakers', 'trainers'] },
   { value: 'shoes', aliases: ['обувь', 'обуви', 'ботинки', 'сапоги', 'shoes', 'boots'] },
   { value: 'sportswear', aliases: ['спортивный костюм', 'спортивный комплект', 'tracksuit'] },

@@ -1,0 +1,71 @@
+import type { NormalizedOffer } from '../offers.js';
+
+type CategoryRule = { positive: RegExp; negative: RegExp };
+
+const NON_PRODUCT_MENTION = /(?:обзор\p{L}*|review|инструкц\p{L}*|руководств\p{L}*|manual|презентац\p{L}*|макет\p{L}*|фото\p{L}*|photo|изображен\p{L}*|постер\p{L}*|плакат\p{L}*|wallpaper|digital\s+(?:file|download)|pdf)/iu;
+
+// Deliberately small, explicit rules for categories where query understanding
+// has a stable product type. A known category requires product evidence, not a
+// stray mention in an accessory title. Unknown categories remain unfiltered.
+const CATEGORY_RULES: Record<string, CategoryRule> = {
+  sneakers: {
+    positive: /(?:^|[^\p{L}\p{N}])(?:кроссов\p{L}*|сникерс\p{L}*|sneakers?|trainers?|обув(?:ь|и|ью)|туфл\p{L}*|ботинк\p{L}*|кед\p{L}*|nike\s+(?:air\s+max|air\s+force|dunk|pegasus|vomero|invincible|structure)\s+[a-z0-9-]+|adidas\s+(?:ultraboost|superstar|gazelle|samba|campus|forum)\s*[a-z0-9-]*)(?=$|[^\p{L}\p{N}])/iu,
+    negative: /(?:гель\s+(?:для\s+)?стирк|порошок\s+(?:для\s+)?стирк|дезодорант|освежител|очистител|пропитк|крем\s+для\s+обув|щетк\s+для\s+обув|адаптер|адаптерная\s+панел|патч\s+панел|запчаст|аксессуар|сумк|\bbag\b|\binsoles?\b|\blaces?\b|\bsocks?\b|шнурк|стельк|шип(?:ы|ов)?|накладк|нос(?:ок|ки|ков)|steam\s*(?:ключ|аккаунт|предмет|item|key)|цифров(?:ой|ая|ое|ые)|игров(?:ой|ая|ое|ые)\s+(?:ключ|предмет|аккаунт))/iu,
+  },
+  tshirt: {
+    positive: /(?:^|[^\p{L}\p{N}])(?:футболк\p{L}*|t[ -]?shirts?|tees?)(?=$|[^\p{L}\p{N}])/iu,
+    negative: /(?:вешалк|средств\p{L}*\s+для\s+стирк|гель\s+(?:для\s+)?стирк|порошок\s+(?:для\s+)?стирк|капсул\p{L}*\s+для\s+стирк|запчаст|ткан\p{L}*\s+для\s+пошив|принт\s+(?:на|для)\s+футболк|наклейк\p{L}*\s+(?:на|для)\s+футболк)/iu,
+  },
+  smartphone: {
+    positive: /(?:^|[^\p{L}\p{N}])(?:смартфон\p{L}*|мобильн\p{L}+\s+телефон\p{L}*|телефон\p{L}*|iphone|айфон|(?:samsung\s+)?galaxy\s+[a-z]?\d+|redmi\s+(?:note\s*)?\d+|poco\s+[a-z]?\d+|oneplus\s+\d+|pixel\s+\d+|xperia\s+\d+|huawei\s+(?:p|mate|nova|pura)\s*\d+|honor\s+(?:magic|x|v)\s*\d+|xiaomi\s+\d{1,2}(?:\s+t)?)(?=$|[^\p{L}\p{N}])/iu,
+    negative: /(?:чехол|case\b|защитн\p{L}*\s+(?:стекл|пленк)|стекло\s+(?:для|на)\s+(?:смартфон|телефон|iphone|айфон)|пленк\p{L}*\s+(?:для|на)\s+(?:смартфон|телефон|iphone|айфон)|зарядн\p{L}*|зарядк\p{L}*|адаптер\s+питан|держател\p{L}*|аккумулятор\p{L}*|батаре\p{L}*|кабел\p{L}*|запчаст\p{L}*|ремонт\p{L}*|цифров\p{L}*|обои\s+(?:для|на)\s+(?:смартфон|телефон|iphone|айфон)|steam\s*(?:ключ|аккаунт|предмет|item|key))/iu,
+  },
+  laptop: {
+    positive: /(?:^|[^\p{L}\p{N}])(?:ноутбук\p{L}*|лэптоп\p{L}*|laptops?|notebooks?|macbooks?|макбук\p{L}*|thinkpad\p{L}*|ideapad\p{L}*|matebook\p{L}*|zenbook\p{L}*|vivobook\p{L}*|xps|aspire|pavilion|latitude|elitebook|legion|surface\s+laptop|chromebook|msi\s+(?:katana|stealth|modern|prestige|cyborg|raider)\b|asus\s+rog\s+(?:zephyrus|strix|flow)\b|acer\s+(?:nitro|predator)\s+\d)/iu,
+    negative: /(?:сумк\p{L}*|рюкзак\p{L}*|чехол\p{L}*|мыш\p{L}*|клавиатур\p{L}*|док\s*станц|подставк\p{L}*|зарядн\p{L}*|блок\s+питан|запчаст\p{L}*|ремонт\p{L}*|матриц\p{L}*|аккумулятор\p{L}*)/iu,
+  },
+  washing_machine: {
+    positive: /(?:^|[^\p{L}\p{N}])(?:стиральн\p{L}+\s+машин\p{L}*|стиралк\p{L}*|washing\s+machines?|(?:samsung\s+)?ww\d{2}[a-z0-9-]*|lg\s+f\d[a-z0-9-]*|bosch\s+(?:wan|wgg|wga)\d[a-z0-9-]*|electrolux\s+ewf\d[a-z0-9-]*|beko\s+wue\d[a-z0-9-]*|miele\s+w\d{3,}[a-z0-9-]*)(?=$|[^\p{L}\p{N}])/iu,
+    negative: /(?:порошок|гель\p{L}*|капсул\p{L}*|очистител\p{L}*|средств\p{L}*\s+для\s+(?:стирк|стиральн\p{L}*\s+машин)|кондиционер\p{L}*\s+для\s+белья|фильтр\p{L}*|насос\p{L}*|манжет\p{L}*|ремень\p{L}*|запчаст\p{L}*|подставк\p{L}*|чехол\p{L}*)/iu,
+  },
+  cosmetics: {
+    positive: /(?:крем\p{L}*\s+(?:для\s+лица|лицевой)|face\s+creams?)/iu,
+    negative: /(?:крем\p{L}*\s+(?:для\s+(?:рук|тела|ног)|для\s+загара)|гель\p{L}*|сыворотк\p{L}*|маск\p{L}*|лосьон\p{L}*|тоник\p{L}*|тональн\p{L}*|скраб\p{L}*|помад\p{L}*|набор\p{L}*\s+косметик)/iu,
+  },
+  tire: {
+    positive: /(?:^|[^\p{L}\p{N}])(?:автомобильн\p{L}*\s+шин\p{L}*|шин(?:а|ы|у|ой|е|ам|ами|ах)|покрышк\p{L}*|tires?|tyres?|(?:michelin\s+(?:pilot\s+sport|primacy|crossclimate|x-ice|energy|alpin)|nokian\s+(?:hakkapeliitta|nordman|hakka)|continental\s+(?:contipremiumcontact|contisportcontact|wintercontact|allseasoncontact|icecontact)|bridgestone\s+(?:turanza|potenza|blizzak|ecopia)|goodyear\s+(?:eagle|ultragrip|efficientgrip)|pirelli\s+(?:p\s*zero|cinturato|scorpion|sottozero)|hankook\s+(?:ventus|kinergy|winter\s+i.?cept)|yokohama\s+(?:bluearth|geolandar|iceguard))\s+[a-z0-9-]*\s*\d{3}\s*\/\s*\d{2}\s*[rR]\s*\d{2})(?=$|[^\p{L}\p{N}])/iu,
+    negative: /(?:наклейк\p{L}*|sticker\p{L}*|диск\p{L}*|колпак\p{L}*|герметик\p{L}*|ремкомплект\p{L}*|ремонт\p{L}*\s+(?:шин|покрыш)|камер\p{L}*|насос\p{L}*|датчик\p{L}*\s+давлен|цеп\p{L}*\s+противоскольжен|болт\p{L}*\s+(?:для\s+)?колес)/iu,
+  },
+};
+
+/**
+ * Conservative product relevance check. Query context distinguishes a face
+ * cream from cosmetics generally; other categories use their canonical type.
+ * Cards with only accessory/context words fail positive evidence. Categories
+ * without an explicit rule intentionally retain legacy behavior.
+ */
+export function matchesProductCategory(offer: NormalizedOffer, productType: string | null, query = ''): boolean {
+  if (!productType) return true;
+  const text = [
+    offer.title,
+    offer.brand ?? '',
+    offer.identity?.brand ?? '',
+    offer.identity?.model ?? '',
+    offer.identity?.mpn ?? '',
+    offer.article ?? '',
+  ].join(' ').toLocaleLowerCase('ru-RU').replace(/ё/g, 'е');
+  // The query-understanding taxonomy currently calls face cream "cosmetics";
+  // narrow only when the user's request explicitly asks for a face cream.
+  const faceCreamRequested = productType === 'cosmetics' && /(?:крем\s+для\s+лица|face\s+cream)/iu.test(query);
+  if (productType === 'cosmetics' && !faceCreamRequested) return true;
+  const rule = CATEGORY_RULES[productType];
+  if (!rule) return true;
+  if (NON_PRODUCT_MENTION.test(text)) return false;
+
+  if (faceCreamRequested) {
+    const faceCream = /(?:крем\p{L}*\s+(?:для\s+лица|лицевой)|face\s+creams?|facial\s+creams?|face\s+moisturi[sz](?:er|ing)(?:\s+cream)?|facial\s+moisturi[sz](?:er|ing)(?:\s+cream)?)/iu;
+    const nonFaceCream = /(?:крем\p{L}*\s+(?:для\s+(?:рук|тела|ног)|для\s+загара)|гель\p{L}*|сыворотк\p{L}*|маск\p{L}*|лосьон\p{L}*|тоник\p{L}*|тональн\p{L}*|скраб\p{L}*)/iu;
+    return faceCream.test(text) && !nonFaceCream.test(text);
+  }
+  return rule.positive.test(text) && !rule.negative.test(text);
+}

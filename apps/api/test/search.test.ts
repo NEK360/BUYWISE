@@ -60,6 +60,168 @@ const comparePayload = {
   warnings: [],
 };
 
+test('text category relevance excludes non-footwear sneaker results and never trusts a mismatched comparable', async () => {
+  const offers = [
+    { source: 'shop', title: 'Кроссовки Nike Air Max для бега', price_rub: 7990, currency: 'rub', in_stock: true, url: 'https://shop.example/shoes/1' },
+    { source: 'shop', title: 'Гель для стирки кроссовок и спортивной обуви', price_rub: 299, currency: 'rub', in_stock: true, url: 'https://shop.example/care/1' },
+    { source: 'shop', title: 'Дезодорант для обуви', price_rub: 199, currency: 'rub', in_stock: true, url: 'https://shop.example/care/2' },
+    { source: 'shop', title: 'Адаптерная панель Lanmaster', price_rub: 500, currency: 'rub', in_stock: true, url: 'https://shop.example/network/1' },
+    { source: 'shop', title: 'Цифровой предмет Steam для игры', price_rub: 50, currency: 'rub', in_stock: true, url: 'https://shop.example/digital/1' },
+    { source: 'shop', title: 'Аксессуар для кроссовок, комплект', price_rub: 150, currency: 'rub', in_stock: true, url: 'https://shop.example/accessory/1' },
+    { source: 'shop', title: 'Запчасти и накладки для подошвы кроссовок', price_rub: 100, currency: 'rub', in_stock: true, url: 'https://shop.example/parts/1' },
+    { source: 'shop', title: 'Nike Air Max 90', price_rub: 6990, currency: 'rub', in_stock: true, url: 'https://shop.example/unclear/1' },
+  ];
+  const payload = {
+    ...comparePayload,
+    offers,
+    cheapest: offers[4],
+    cheapest_comparable: offers[1],
+    total_offers: offers.length,
+  };
+  const pipeline = new SearchPipeline(fakeCaller(() => payload), null);
+  const result = await pipeline.executeText({ mode: 'text', query: 'кроссовки' });
+  assert.deepEqual(result.offers.map((offer) => offer.title), ['Кроссовки Nike Air Max для бега', 'Nike Air Max 90']);
+  assert.equal(result.cheapest?.title, 'Nike Air Max 90', 'a known sneaker model is not lost for lacking the word "кроссовки"');
+  assert.equal(result.cheapestComparable, null, 'a cheap care product cannot become the comparable recommendation');
+
+  const withValidComparable = new SearchPipeline(fakeCaller(() => ({ ...payload, cheapest_comparable: offers[0] })), null);
+  const valid = await withValidComparable.executeText({ mode: 'text', query: 'кроссовки' });
+  assert.equal(valid.cheapestComparable?.title, offers[0]?.title);
+  assert.equal(valid.cheapestComparable?.priceRub, 7990);
+  assert.equal(valid.offers[0]?.comparable, true);
+
+  const listedShoe = { source: 'shop', title: 'Кроссовки Nike Air Max 90', price_rub: 5000, currency: 'rub', in_stock: true };
+  const unlistedSamePriceShoe = { source: 'shop', title: 'Кроссовки Nike Pegasus 41', price_rub: 5000, currency: 'rub', in_stock: true };
+  const separateWinner = await new SearchPipeline(fakeCaller(() => ({
+    ...payload, offers: [listedShoe], cheapest_comparable: unlistedSamePriceShoe,
+  })), null).executeText({ mode: 'text', query: 'кроссовки Nike Air Max 90' });
+  assert.equal(separateWinner.cheapestComparable, null, 'same source and price do not identify the same no-URL listing');
+
+  const identifiedListed = { source: 'shop', product_id: 'shoe-42', title: 'Nike Air Max 90', price_rub: 5000, currency: 'rub', in_stock: true, url: 'https://shop.example/item/shoe-42?offer=1' };
+  const identifiedComparable = { ...identifiedListed, url: 'https://shop.example/products/shoe-42' };
+  const sameProductDifferentUrl = await new SearchPipeline(fakeCaller(() => ({
+    ...payload, offers: [identifiedListed], cheapest_comparable: identifiedComparable,
+  })), null).executeText({ mode: 'text', query: 'кроссовки Nike Air Max 90' });
+  assert.equal(sameProductDifferentUrl.cheapestComparable?.title, identifiedListed.title,
+    'same-source, same-product-id listings remain associated when canonical URLs differ');
+});
+
+test('text relevance matrix keeps target products and removes accessory, adjacent-category, and word-only cards', async () => {
+  const matrix = [
+    {
+      query: 'кроссовки',
+      relevant: ['Мужские кроссовки Nike Air Max для бега'],
+      incomplete: ['Nike Air Max 90', 'adidas Ultraboost 22'],
+      related: ['Гель для стирки кроссовок', 'Дезодорант для обуви', 'Аксессуар для кроссовок', 'Запчасти для подошвы', 'Nike Air Max shoe laces'],
+      unrelated: ['Адаптерная панель Lanmaster', 'Цифровой предмет Steam для игры', 'Обувной шкаф'],
+      ambiguous: ['Nike', 'Adidas', 'Фото Nike Air Max 90'],
+    },
+    {
+      query: 'футболка мужская',
+      relevant: ['Футболка мужская хлопковая базовая'],
+      incomplete: ['Classic cotton tee 180 gsm', "Men's oversized T-shirt, 220 gsm"],
+      related: ['Принт на футболку, цифровой файл', 'Вешалка для футболок', 'Гель для стирки футболок'],
+      unrelated: ['Куртка мужская'],
+      ambiguous: ['Nike', 'Футбольный постер'],
+    },
+    {
+      query: 'смартфон',
+      relevant: ['Смартфон Samsung Galaxy S25'],
+      incomplete: ['Apple iPhone 16 Pro Max 256GB', 'Samsung Galaxy A55 5G', 'Xiaomi 14 Ultra 512GB'],
+      related: ['Чехол-книжка для Samsung Galaxy S25', 'Защитное стекло для iPhone', 'Зарядное устройство для смартфона', 'Автомобильный держатель телефона'],
+      unrelated: ['Цифровые обои для смартфона', 'Планшет Samsung Galaxy Tab S9'],
+      ambiguous: ['Samsung', 'Galaxy'],
+    },
+    {
+      query: 'ноутбук',
+      relevant: ['Ноутбук Lenovo ThinkPad X1 Carbon'],
+      incomplete: ['ASUS ROG Zephyrus G14 2024', 'Lenovo ThinkPad X1 Carbon Gen 12'],
+      related: ['Рюкзак Lenovo ThinkPad', 'Мышь для ноутбука', 'Сумка для ноутбука', 'Клавиатура ноутбука запчасть'],
+      unrelated: ['Монитор ASUS ROG'],
+      ambiguous: ['Lenovo', 'ASUS ROG'],
+    },
+    {
+      query: 'стиральная машина',
+      relevant: ['Стиральная машина Bosch Serie 6'],
+      incomplete: ['Samsung WW90T554CAX 9 kg', 'LG F2V5GS0W 9 kg'],
+      related: ['Порошок для стиральной машины', 'Гель для стирки белья', 'Очиститель для стиральной машины', 'Насос запчасть стиральной машины'],
+      unrelated: ['Микроволновая печь Bosch Serie 6'],
+      ambiguous: ['Bosch', 'Samsung WW series review'],
+    },
+    {
+      query: 'крем для лица',
+      relevant: ['Увлажняющий крем для лица с SPF 50'],
+      incomplete: ['CeraVe Facial Moisturising Cream 50 ml'],
+      related: ['Крем для рук', 'Сыворотка для лица', 'Гель для умывания лица'],
+      unrelated: ['Порошок для стирки'],
+      ambiguous: ['CeraVe', 'Крем SPF 50'],
+    },
+    {
+      query: 'автомобильные шины',
+      relevant: ['Шины Michelin Pilot Sport 4 225/45 R17'],
+      incomplete: ['Nokian Hakkapeliitta 10 205/55 R16', 'Michelin Primacy 4 205/55 R16 91V'],
+      related: ['Диски для автомобиля R17', 'Колпаки колёсные', 'Герметик для шин', 'Ремкомплект для шин', 'Michelin Primacy 4 sticker 205/55 R16'],
+      unrelated: ['Стиральная машина Bosch Serie 6'],
+      ambiguous: ['Michelin', '225/45 R17', 'Michelin 225/45 R17'],
+    },
+  ];
+
+  for (const entry of matrix) {
+    const allTitles = [...entry.unrelated, ...entry.related, ...entry.ambiguous, ...entry.relevant, ...entry.incomplete];
+    const offers = allTitles.map((title, index) => ({
+      source: 'matrix-shop', title, price_rub: index === 0 ? 1 : 5_000 + index * 100,
+      currency: 'rub', in_stock: true, url: `https://matrix.example/${encodeURIComponent(title)}`,
+    }));
+    const payload = {
+      ...comparePayload,
+      offers,
+      cheapest: offers[0],
+      cheapest_comparable: offers[0],
+      total_offers: offers.length,
+      source_outcomes: [{ source: 'matrix-shop', status: 'ok', offers_returned: offers.length }],
+      sources_queried: ['matrix-shop'],
+      sources_ok: ['matrix-shop'],
+      complete: true,
+    };
+    const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText({ mode: 'text', query: entry.query });
+    const expectedTitles = [...entry.relevant, ...entry.incomplete];
+    assert.deepEqual(result.offers.map((offer) => offer.title), expectedTitles, `relevance for ${entry.query}`);
+    assert.equal(result.totalOffers, expectedTitles.length, `filtered count for ${entry.query}`);
+    assert.equal(result.cheapest?.title, entry.relevant[0], `cheapest must come from retained offers for ${entry.query}`);
+    assert.equal(result.priceSpreadRub, null, `distinct ${entry.query} models are not an exact-identity price spread`);
+    assert.equal(result.cheapestComparable, null, `unrelated upstream winner must not become comparable for ${entry.query}`);
+    assert.equal(result.sourceOutcomes[0]?.status, 'ok', 'a successful source remains successful when its cards do not match');
+    assert.equal(result.sourceOutcomes[0]?.offersReturned, offers.length, 'source-level raw count remains provenance, not relevance count');
+    assert.equal(result.complete, true);
+  }
+});
+
+test('unknown categories preserve legacy results and do not fail closed accidentally', async () => {
+  const offer = { source: 'shop', title: 'Случайная карточка без категории', price_rub: 1234, currency: 'rub', in_stock: true };
+  const payload = { ...comparePayload, offers: [offer], cheapest: offer, cheapest_comparable: offer, total_offers: 1 };
+  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText({ mode: 'text', query: 'редкая загадочная вещь' });
+  assert.equal(result.offers.length, 1);
+  assert.equal(result.cheapest?.title, offer.title);
+  assert.equal(result.cheapestComparable?.title, offer.title);
+});
+
+test('categories without an explicit relevance rule preserve their existing result path', async () => {
+  const payload = {
+    ...comparePayload,
+    offers: [
+      { source: 'shop', title: 'Наушники Sony WH-1000XM5', price_rub: 29990, currency: 'rub', in_stock: true },
+      { source: 'shop', title: 'Кроссовки Nike Air Max', price_rub: 7990, currency: 'rub', in_stock: true },
+      { source: 'shop', title: 'Гель для стирки обуви', price_rub: 299, currency: 'rub', in_stock: true },
+    ],
+    cheapest: null,
+    cheapest_comparable: null,
+  };
+  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText({ mode: 'text', query: 'наушники' });
+  assert.deepEqual(result.offers.map((offer) => offer.title), [
+    'Наушники Sony WH-1000XM5', 'Кроссовки Nike Air Max', 'Гель для стирки обуви',
+  ]);
+});
+
 test('normalizes product codes without inventing identifiers', () => {
   assert.equal(normalizeProductCode(' 123456789 '), '123456789');
   assert.equal(normalizeProductCode('ABC-123'), 'ABC-123');
@@ -151,10 +313,10 @@ test('text pipeline preserves legacy intent fields and adds mode', async () => {
   assert.equal(result.sourceOutcomes[2]?.requiresUserAction, true);
   assert.equal(result.sourceOutcomes[2]?.retryableNow, false);
   assert.equal(result.offers.find((offer) => offer.source === 'wildberries')?.observedAt, '2026-12-22T10:00:01Z');
-  assert.equal(result.totalOffers, 3);
+  assert.equal(result.totalOffers, 2, 'phone cases are filtered from the smartphone category result count');
   assert.equal(result.sourcesQueried.length, 3);
   assert.equal(result.sourcesOk.length, 2);
-  assert.equal(result.priceSpreadRub, 2_000);
+  assert.equal(result.priceSpreadRub, null, 'a ranking-only comparable is not proof of an exact-model price spread');
   assert.equal(result.serverVersion, '3.1.1');
   assert.equal(caller.calls[0]?.name, 'compare_prices');
   assert.equal(caller.calls[0]?.args.in_stock_only, true);
@@ -218,6 +380,29 @@ test('rejects malformed MCP success payload instead of converting it to a succes
   );
 });
 
+test('SKU winner fields must come from in-stock listings returned for the code', async () => {
+  const listed = { source: 'store', product_id: '123456789', title: 'Товар с запрошенным артикулом', currency: 'rub', price_rub: 200, url: 'https://store.example/item/123456789', in_stock: true };
+  const unlisted = { source: 'other-store', product_id: '987654321', title: 'Посторонняя дешёвая карточка', currency: 'rub', price_rub: 1, url: 'https://other.example/item/987654321', in_stock: true };
+  const payload = { ...comparePayload, offers: [listed], cheapest: unlisted, cheapest_comparable: unlisted };
+  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeCode({ mode: 'sku', code: '123456789' });
+  assert.deepEqual(result.offers.map((offer) => offer.title), [listed.title]);
+  assert.equal(result.cheapest?.title, listed.title);
+  assert.equal(result.cheapestComparable, null);
+});
+
+test('price spread uses only exact SKU-identified offers and excludes other models', async () => {
+  const exactA = { source: 'store-a', product_id: '123456789', title: 'Model One 128GB', price_rub: 20_000, currency: 'rub', in_stock: true, url: 'https://a.example/item/123456789' };
+  const exactB = { source: 'store-b', product_id: '123456789', title: 'Model One 128 GB', price_rub: 21_000, currency: 'rub', in_stock: true, url: 'https://b.example/item/123456789' };
+  const differentModel = { source: 'store-c', product_id: '987654321', title: 'Model Two 128GB', price_rub: 100, currency: 'rub', in_stock: true, url: 'https://c.example/item/987654321' };
+  const payload = {
+    ...comparePayload, offers: [exactA, exactB, differentModel],
+    cheapest: differentModel, cheapest_comparable: exactA,
+  };
+  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeCode({ mode: 'sku', code: '123456789' });
+  assert.equal(result.priceSpreadRub, 1_000, 'the cheap other-model listing must not widen the exact-model spread');
+  assert.equal(result.offers.filter((offer) => offer.matchKind === 'exact').length, 2);
+});
+
 test('code pipeline classifies by code and routes storeHint to sources', async () => {
   const caller = fakeCaller(() => comparePayload);
   const pipeline = new SearchPipeline(caller, null);
@@ -274,7 +459,21 @@ test('link pipeline maps source card, comparable set and savings', async () => {
   assert.equal(result.cheapestComparable?.source, 'wildberries');
   assert.equal(result.offers.find((o) => o.source === 'wildberries')?.matchKind, 'unknown');
   assert.equal(result.offers.find((o) => o.source === 'wildberries')?.comparable, true);
-  assert.equal(result.offers.find((o) => o.source === 'dns')?.matchKind, 'unknown');
+  assert.equal(result.offers.some((offer) => offer.title.includes('Чехол')), false, 'the phone case is not a smartphone alternative');
+
+  const accessory = { source: 'wildberries', title: 'Чехол для iPhone 15', currency: 'rub', price_rub: 100, url: 'https://www.wildberries.ru/catalog/case/detail.aspx', in_stock: true };
+  const accessoryOnly = {
+    ...urlPayload,
+    best_alternative: accessory,
+    cheaper_comparable_offers: [accessory],
+    savings_rub: 54_890,
+    comparison: { ...urlPayload.comparison, offers: [accessory] },
+  };
+  const accessoryResult = await new SearchPipeline(fakeCaller(() => accessoryOnly), null).executeLink({ mode: 'link', url: 'https://www.ozon.ru/product/iphone-15-123456789/' });
+  assert.equal(accessoryResult.offers.length, 0);
+  assert.equal(accessoryResult.cheapest, null);
+  assert.equal(accessoryResult.cheapestComparable, null);
+  assert.equal(accessoryResult.savingsRub, null);
   await assert.rejects(
     pipeline.executeLink({ mode: 'link', url: 'https://example.com/item/1' }),
     (e: unknown) => e instanceof SearchPipelineError && e.code === 'unsupported_marketplace_url',
@@ -303,6 +502,8 @@ test('photo pipeline fails fast without a vision provider and succeeds with one'
   );
   assert.equal(result.mode, 'photo');
   assert.equal(result.recognizedProduct?.title, 'iPhone 15 128GB');
+  assert.equal(result.offers.some((offer) => offer.title.includes('Чехол')), false);
+  assert.equal(result.cheapest?.title.includes('Чехол'), false);
   assert.deepEqual(stages, ['identifying', 'comparing']);
   assert.match(String(caller.calls.at(-1)?.args.query), /Apple/);
 });

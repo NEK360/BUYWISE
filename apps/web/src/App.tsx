@@ -169,9 +169,9 @@ function App() {
     : status.services.compare === 'ready' ? 'API доступен'
       : status.services.compare === 'not_configured' ? 'API доступен · источники не настроены'
         : 'API доступен · источники временно ограничены';
-  const displayedPrice = result?.cheapestComparable
-    ? result.cheapestComparable.priceRub
-    : offers.reduce<number | null>((best, offer) => offer.priceRub !== null && (best === null || offer.priceRub < best) ? offer.priceRub : best, null);
+  // Never label an arbitrary minimum as the best comparable price. The API
+  // returns this field only when relevance and comparability were both checked.
+  const displayedPrice = result?.cheapestComparable?.priceRub ?? null;
   const flatCart = cart.reduce((sum, item) => sum + item.quantity, 0);
   const cartSubtotal = cart.reduce((sum, item) => sum + (item.offer.priceRub === null ? 0 : item.offer.priceRub * item.quantity), 0);
   const cartHasUnknownPrice = cart.some((item) => item.offer.priceRub === null);
@@ -506,13 +506,14 @@ function ResultsView({ result, offers, exact, similar, alternatives, others, has
   onAddCart: (offer: Offer) => void; cart: CartItem[]; onDetail: (offer: Offer) => void;
 }) {
   const totalStores = result.sourceOutcomes.length;
+  const sourcesHadOffers = result.sourceOutcomes.some((outcome) => typeof outcome.offersReturned === 'number' && outcome.offersReturned > 0);
   const groupMode = result.offers.some((offer) => offer.matchKind !== null && offer.matchKind !== undefined);
   return <section className="results-section" id="results" aria-live="polite">
     <div className="results-heading-row">
       <div><button className="back-link" onClick={() => document.getElementById('product-search')?.focus()}><ArrowLeft size={15} />Изменить запрос</button><div className="eyebrow">РЕЗУЛЬТАТЫ ПОИСКА</div><h2>{result.query || result.recognizedProduct?.title || 'Результаты'}</h2>
         <p>{result.complete ? 'Источники завершили ответ' : 'Выдача может быть неполной'} · проверено {dateText(result.checkedAt)}</p>
       </div>
-      <div className="result-price-card"><span>{result.cheapestComparable ? 'Лучшая сопоставимая цена' : 'Минимум среди ответов'}</span><strong>{rub(displayedPrice)}</strong>{result.cheapestComparable ? <small>Сопоставимость по правилам источника не подтверждает точную модель или комплектность</small> : <small>Сопоставимость не подтверждена</small>}</div>
+      <div className="result-price-card"><span>{result.cheapestComparable ? 'Лучшая сопоставимая цена' : 'Сопоставимая цена не подтверждена'}</span><strong>{rub(displayedPrice)}</strong>{result.cheapestComparable ? <small>Сопоставимость по правилам источника не подтверждает точную модель или комплектность</small> : <small>Сопоставимость не подтверждена</small>}</div>
     </div>
     {result.mode === 'photo' && result.recognizedProduct && <div className="recognized-note"><Camera size={16} /><span>Распознано сервисом: <b>{result.recognizedProduct.title}</b>{result.recognizedProduct.confidence ? ` · уверенность ${result.recognizedProduct.confidence}` : ''}</span></div>}
     {result.sourceCard && <div className="source-card-note"><Link2 size={16} /><span>Карточка источника: {result.sourceCard.title} · {result.sourceCard.priceRub != null ? rub(result.sourceCard.priceRub) : result.sourceCard.priceNative != null && result.sourceCard.currency ? `${nativeAmount(result.sourceCard.priceNative)} ${result.sourceCard.currency.toUpperCase()} (не сравнивается с ₽)` : 'цена не подтверждена'}{typeof result.savingsRub === 'number' ? ` · разница ${rub(result.savingsRub)}` : ''}</span></div>}
@@ -542,7 +543,7 @@ function ResultsView({ result, offers, exact, similar, alternatives, others, has
     {totalStores > 0 && respondedStores === 0 && <div className="notice notice-warning" role="status"><CircleAlert size={17} /><p>Ни один источник не подтвердил успешный ответ. Пустая выдача не означает, что товара нет в магазинах.</p></div>}
     {result.warnings.length > 0 && <div className="notice notice-warning" role="status"><CircleAlert size={17} /><div>{result.warnings.map((warning, index) => <p key={`${index}-${warning}`}>{warning}</p>)}</div></div>}
     {result.offers.length > 0 && !result.cheapestComparable && <div className="notice notice-info"><ShieldCheck size={17} /><p>Сервис не подтвердил точное совпадение. Сравните комплектацию и состояние у продавца перед покупкой.</p></div>}
-    {offers.length === 0 ? <EmptyState icon={<PackageSearch size={24} />} title={result.offers.length ? 'По этим условиям ничего не найдено' : 'Источники не вернули предложений'} description={result.offers.length ? 'Измените фильтры, чтобы снова увидеть доступные результаты.' : 'Это честный пустой результат: BUYWISE не добавляет демонстрационные товары.'} /> : <div className="result-groups">
+    {offers.length === 0 ? <EmptyState icon={<PackageSearch size={24} />} title={result.offers.length ? 'По этим условиям ничего не найдено' : sourcesHadOffers ? 'Подходящих предложений не найдено' : 'Источники не вернули предложений'} description={result.offers.length ? 'Измените фильтры, чтобы снова увидеть доступные результаты.' : sourcesHadOffers ? 'Источники вернули карточки, но ни одна не прошла фильтры доступности и релевантности.' : 'Пустой результат: BUYWISE не добавляет демонстрационные товары.'} /> : <div className="result-groups">
       {groupMode ? <>
         {exact.length > 0 && <OfferGroup title="Точные совпадения" note="Классифицированы сервисом как точные" offers={exact} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} />}
         {similar.length > 0 && <OfferGroup title="Похожие товары" note="Группа присутствует в ответе сервиса" offers={similar} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} />}
