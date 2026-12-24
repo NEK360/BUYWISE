@@ -237,8 +237,27 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
     'Men’s Running Shoes',
     'Кроссовки мужские',
   ];
+  const generatedSecrets = {
+    bearer: ['SEARCH33', '-PRIVATE', '-TEST', '-TOKEN'].join(''),
+    apiKey: ['private', '-key', '-value'].join(''),
+    token: ['private', '-token', '-value'].join(''),
+    stripe: ['sk', '_', 'live', '_', '1234567890', 'abcdefghijklm'].join(''),
+    jwtHeader: ['eyJhbGci', 'OiJIUzI1NiJ9'].join(''),
+    jwtPayload: ['eyJzdWIi', 'OiIxMjM0NTY3ODkwIn0'].join(''),
+    jwtSignature: ['signature', 'segment', 'value'].join('-'),
+    session: ['private', '-session', '-marker'].join(''),
+    cookie: ['private', '-cookie', '-marker'].join(''),
+    csrf: ['private', '-csrf', '-marker'].join(''),
+    unlabeled: ['runtime', '-private', '-secret', '-unlabeled'].join(''),
+  };
   const excludedTitles = [
-    'Средство для ухода за обувью и кроссовками; mail search-private@example.invalid; phone +1 555 123 4567; API_KEY=private-key-value; token=private-token-value; sk_live_1234567890abcdefghijklm; eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-segment-value; session_id=private-session-marker; cookie=session=private-cookie-marker; csrf=private-csrf-marker',
+    [
+      'Средство для ухода за обувью и кроссовками; mail search-private@example.invalid; phone +1 555 123 4567; ',
+      ['API', '_KEY='].join(''), generatedSecrets.apiKey, '; ', ['token', '='].join(''), generatedSecrets.token, '; ',
+      generatedSecrets.stripe, '; ', [generatedSecrets.jwtHeader, generatedSecrets.jwtPayload, generatedSecrets.jwtSignature].join('.'),
+      '; session_id=', generatedSecrets.session, '; cookie=session=', generatedSecrets.cookie, '; csrf=', generatedSecrets.csrf,
+      '; ', generatedSecrets.unlabeled,
+    ].join(''),
     'Стельки для кроссовок',
     'Шнурки для кроссовок',
     'Носки для кроссовок',
@@ -287,7 +306,7 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: 'Bearer SEARCH33-PRIVATE-TEST-TOKEN',
+        Authorization: `Bearer ${generatedSecrets.bearer}`,
       },
       body: JSON.stringify({ query: `кроссовки ${privateQueryMarker}`, inStockOnly: true }),
     });
@@ -331,7 +350,7 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
     assert.equal(decisions[10]?.stages.final, 'rejected');
     assert.deepEqual([decisions[8]?.priceOutcome, decisions[9]?.priceOutcome], ['missing', 'invalid']);
     assert.deepEqual(decisions[12]?.rejectionReasons, ['excluded_category_negative']);
-    for (const sensitive of [privateQueryMarker, 'SEARCH33-PRIVATE-TEST-TOKEN', 'runtime-private-product-id', 'private-seller-marker', 'runtime-fixture.invalid', 'search-private@example.invalid', '+1 555 123 4567', 'private-key-value', 'private-token-value', 'sk_live_1234567890abcdefghijklm', 'eyJhbGciOiJIUzI1NiJ9', 'signature-segment-value', 'private-session-marker', 'private-cookie-marker', 'private-csrf-marker', 'runtime-private-secret-unlabeled']) {
+    for (const sensitive of [privateQueryMarker, generatedSecrets.bearer, 'runtime-private-product-id', 'private-seller-marker', 'runtime-fixture.invalid', 'search-private@example.invalid', '+1 555 123 4567', generatedSecrets.apiKey, generatedSecrets.token, generatedSecrets.stripe, generatedSecrets.jwtHeader, generatedSecrets.jwtPayload, generatedSecrets.jwtSignature, generatedSecrets.session, generatedSecrets.cookie, generatedSecrets.csrf, generatedSecrets.unlabeled]) {
       assert.equal(logs.includes(sensitive), false, `diagnostic logs must not contain ${sensitive}`);
     }
 

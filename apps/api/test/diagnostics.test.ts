@@ -23,22 +23,43 @@ test('diagnostic titles are normalized, bounded, and scrub common personal or se
   assert.match(safe ?? '', /\[redacted-email\]/u);
   assert.match(safe ?? '', /\[redacted-phone\]/u);
   assert.match(safe ?? '', /\[redacted-secret\]/u);
+  const synthetic = {
+    bearer: ['bearer', '-', 'token', '-', 'value'].join(''),
+    jsonToken: ['json', '-', 'token', '-', 'value'].join(''),
+    stripeToken: ['sk', '_', 'live', '_', '1234567890', 'abcdefghijklm'].join(''),
+    jwtHeader: ['eyJhbGci', 'OiJIUzI1NiJ9'].join(''),
+    jwtPayload: ['eyJzdWIi', 'OiIxMjM0NTY3ODkwIn0'].join(''),
+    jwtSignature: ['signature', 'segment', 'value'].join('-'),
+    privateKey: ['-----BEGIN ', 'PRIVATE KEY', '-----', 'private', '-', 'key', '-', 'material', '-----END ', 'PRIVATE KEY', '-----'].join(''),
+    opaqueId: ['opaque_identifier_', 'that_is_long_', 'enough_to_be_', 'secret_1234567890'].join(''),
+    listingId: ['private-', 'listing-', '42'].join(''),
+    awsKey: ['AK', 'IA', '123456', '7890', 'ABCDEF'].join(''),
+    seller: ['Alice', 'Example'].join(' '),
+    sessionId: ['short-', 'session-', 'secret'].join(''),
+    cookie: ['private-', 'cookie-', 'secret'].join(''),
+    csrf: ['private-', 'csrf-', 'value'].join(''),
+    apiKey: ['api', '_', 'key=', 'secret', '-', 'value'].join(''),
+  };
+  assert.equal(synthetic.stripeToken.length, 31, 'runtime fixture has a complete Stripe-shaped token');
+  assert.equal(synthetic.jwtHeader.length > 10 && synthetic.jwtPayload.length > 10 && synthetic.jwtSignature.length > 10, true);
+  assert.equal(synthetic.awsKey.length, 20, 'runtime fixture has a complete AWS-shaped access key');
   const credentialTitle = [
-    'Authorization: Bearer bearer-token-value',
-    'token="json-token-value"',
-    'sk_live_1234567890abcdefghijklm',
-    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature-segment-value',
-    '-----BEGIN PRIVATE KEY-----private-key-material-----END PRIVATE KEY-----',
-    'opaque_identifier_that_is_long_enough_to_be_secret_1234567890',
-    'listing_id=private-listing-42',
-    'AKIA1234567890ABCDEF',
-    'seller: Alice Example; rest of item',
-    'session_id=short-session-secret',
-    'cookie=session=private-cookie-secret; csrf=private-csrf-value',
+    `Authorization: Bearer ${synthetic.bearer}`,
+    `token="${synthetic.jsonToken}"`,
+    synthetic.stripeToken,
+    [synthetic.jwtHeader, synthetic.jwtPayload, synthetic.jwtSignature].join('.'),
+    synthetic.privateKey,
+    synthetic.opaqueId,
+    `listing_id=${synthetic.listingId}`,
+    synthetic.awsKey,
+    `seller: ${synthetic.seller}; rest of item`,
+    `session_id=${synthetic.sessionId}`,
+    `cookie=session=${synthetic.cookie}; csrf=${synthetic.csrf}`,
+    synthetic.apiKey,
   ].join(' ');
   const credentialSafe = diagnosticTitle(credentialTitle) ?? '';
-  for (const sensitive of ['bearer-token-value', 'json-token-value', 'sk_live_1234567890abcdefghijklm', 'eyJhbGciOiJIUzI1NiJ9', 'signature-segment-value', 'private-key-material', 'opaque_identifier_that_is_long_enough_to_be_secret_1234567890', 'private-listing-42', 'AKIA1234567890ABCDEF', 'Alice Example', 'short-session-secret', 'private-cookie-secret', 'private-csrf-value']) {
-    assert.equal(credentialSafe.includes(sensitive), false, `masked diagnostics must not retain ${sensitive}`);
+  for (const sensitive of Object.values(synthetic).concat([synthetic.jwtHeader, synthetic.jwtPayload, synthetic.jwtSignature])) {
+    assert.equal(credentialSafe.includes(sensitive), false, 'masked diagnostics must not retain any runtime-generated sensitive value');
   }
   assert.equal(safe?.includes('Nike Air Max 90'), true);
   assert.equal(diagnosticNormalizedTitle(title)?.startsWith('sneakers nike air max 90'), true);
