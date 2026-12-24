@@ -162,6 +162,10 @@ test('synthetic DOM end-to-end: compare, duplicate quantity guard, error recover
     await act(async () => { compareButton(dom.window.document).click(); await turn(); await turn(); });
     assert.match(dom.window.document.body.textContent ?? '', /fixture API failure/);
     assert.match(dom.window.localStorage.getItem('buywise-cart-v2') ?? '', /Тестовый кофе/);
+    compareResponse = async () => jsonResponse({ error: 'Too many requests', code: 'rate_limit_exceeded' }, 429);
+    await act(async () => { compareButton(dom.window.document).click(); await turn(); await turn(); });
+    assert.match(dom.window.document.body.textContent ?? '', /Слишком много запросов на сравнение корзины/i);
+    assert.match(dom.window.localStorage.getItem('buywise-cart-v2') ?? '', /Тестовый кофе/);
     compareResponse = async () => { throw new DOMException('Request timed out', 'TimeoutError'); };
     await act(async () => { compareButton(dom.window.document).click(); await turn(); await turn(); });
     assert.match(dom.window.document.body.textContent ?? '', /не ответил вовремя/i);
@@ -181,7 +185,7 @@ test('synthetic DOM end-to-end: compare, duplicate quantity guard, error recover
     let resolveDelayed!: (response: Response) => void;
     compareResponse = () => new Promise<Response>((resolve) => { resolveDelayed = resolve; });
     await act(async () => { compareButton(dom.window.document).click(); compareButton(dom.window.document).click(); await turn(); });
-    assert.equal(requests.length, 7, 'rapid repeated clicks must not create concurrent duplicate requests');
+    assert.equal(requests.length, 8, 'rapid repeated clicks must not create concurrent duplicate requests');
     assert.equal(compareButton(dom.window.document).disabled, true, 'loading state disables the compare control');
     const quantityControl = dom.window.document.querySelector<HTMLButtonElement>(`button[aria-label="Увеличить количество ${itemA.title}"]`);
     assert.ok(quantityControl);

@@ -5,9 +5,10 @@ import {
   PackageSearch, Plus, Search, Settings2, ShoppingBag, SlidersHorizontal, Sparkles, Star, Store,
   Sun, Moon, Monitor, Trash2, UserRound, X, Link2, Hash, RotateCcw, ShieldCheck,
 } from 'lucide-react';
-import { apiFetch, readApiJson } from './api';
+import { apiFetch, readApiJson, searchFailureMessage } from './api';
 import { getBasketCompareIssue, presentBasketResult } from './basketPresentation';
 import { buildSearchApiRequest } from './searchApi';
+import { offerKey } from './offerIdentity';
 import { applyResultFilters, groupResultOffers } from './results';
 import {
   loadCart, loadCity, loadFavorites, loadHistory, loadPreferredSources, loadThemeMode,
@@ -24,7 +25,8 @@ const suggestions = [
   'Кофемашина для дома',
 ];
 const currency = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
-const rub = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? '—' : `${currency.format(value)} ₽`;
+const currencyWithKopecks = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const rub = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? '—' : `${(Number.isInteger(value) ? currency : currencyWithKopecks).format(value)} ₽`;
 const nativeAmount = (value: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value);
 const safeUrl = (value: string | null | undefined) => {
   if (!value) return null;
@@ -36,7 +38,6 @@ const dateText = (value?: string | null) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(date);
 };
-const offerKey = (offer: Offer) => `${offer.source}|${offer.url ?? offer.title}`.toLocaleLowerCase();
 const emptyFilters = (): ResultFilters => ({ minPrice: '', maxPrice: '', inStockOnly: true, sort: 'relevance', stores: [] });
 const parseViewHash = (): ViewKey => {
   const value = window.location.hash.slice(1);
@@ -139,6 +140,11 @@ function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [filtersOpen, selectedOffer]);
 
+  // Runs after React has rendered the section; scrolling right after setResult finds nothing.
+  useEffect(() => {
+    if (result) document.getElementById('results')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }, [result]);
+
   const offers = result?.offers ?? [];
   const knownStores = useMemo(() => Array.from(new Set([
     ...offers.map((offer) => offer.source),
@@ -204,6 +210,8 @@ function App() {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request.payload),
       });
       const data = await readApiJson<SearchResult & { error?: string; message?: string }>(response, 'Сервис поиска сейчас недоступен.');
+      // The rate limiter answers in English, so 429 gets its own text.
+      if (response.status === 429) throw new Error('Слишком много запросов подряд. Подождите минуту и повторите поиск.');
       if (!response.ok) throw new Error(data.error ?? data.message ?? 'Не удалось выполнить поиск.');
       if (!Array.isArray(data.offers)) throw new Error('Сервис вернул ответ без списка предложений.');
       const normalized: SearchResult = {
@@ -226,9 +234,8 @@ function App() {
         stores: normalized.sourceOutcomes.map((outcome) => outcome.source).filter(Boolean),
       }, current));
       setView('home');
-      document.getElementById('results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (cause) {
-      setError(cause instanceof TypeError ? 'Нет связи с сервером BUYWISE. Проверьте подключение и попробуйте позже.' : cause instanceof Error ? cause.message : 'Поиск не выполнен.');
+      setError(searchFailureMessage(cause));
     } finally { setLoading(false); }
   }
 
@@ -318,6 +325,9 @@ function App() {
         body: JSON.stringify({ items: titles, ...(preferredSources.length ? { sources: preferredSources } : {}) }),
         signal: controller.signal,
       });
+      if (response.status === 429) {
+        throw new Error('Слишком много запросов на сравнение корзины. Подождите минуту и попробуйте снова. Корзина сохранена.');
+      }
       const data = await readApiJson<{ result?: unknown; error?: string }>(response, 'Сервис сравнения корзины недоступен.');
       if (!response.ok || !data.result || typeof data.result !== 'object' || Array.isArray(data.result)) {
         throw new Error(typeof data.error === 'string' ? data.error : 'Сервис вернул некорректный ответ сравнения.');
@@ -552,7 +562,7 @@ function OfferGroup({ title, note, offers, favorites, cart, onDetail, onFavorite
   title: string; note: string; offers: Offer[]; favorites: Offer[]; cart: CartItem[];
   onDetail: (offer: Offer) => void; onFavorite: (offer: Offer) => void; onAddCart: (offer: Offer) => void;
 }) {
-  return <section className="offer-group"><div className="group-heading"><div><h3>{title}</h3><p>{note}</p></div><span className="group-count">{offers.length}</span></div><div className="offer-grid">{offers.map((offer) => <OfferCard key={offerKey(offer)} offer={offer} favorite={favorites.some((item) => offerKey(item) === offerKey(offer))} cartItem={cart.find((item) => offerKey(item.offer) === offerKey(offer))} onDetail={() => onDetail(offer)} onFavorite={() => onFavorite(offer)} onAddCart={() => onAddCart(offer)} />)}</div></section>;
+  return <section className="offer-group"><div className="group-heading"><div><h3>{title}</h3><p>{note}</p></div><span className="group-count">{offers.length}</span></div><div className="offer-grid">{offers.map((offer) => <OfferCard key={offer.id || offerKey(offer)} offer={offer} favorite={favorites.some((item) => offerKey(item) === offerKey(offer))} cartItem={cart.find((item) => offerKey(item.offer) === offerKey(offer))} onDetail={() => onDetail(offer)} onFavorite={() => onFavorite(offer)} onAddCart={() => onAddCart(offer)} />)}</div></section>;
 }
 
 function OfferCard({ offer, favorite, cartItem, onDetail, onFavorite, onAddCart }: {

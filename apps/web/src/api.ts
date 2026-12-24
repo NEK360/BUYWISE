@@ -64,3 +64,10 @@ export async function apiFetch(path: string, init?: RequestInit): Promise<Respon
     callerSignal?.removeEventListener('abort', abortFromCaller);
   }
 }
+
+/** User-facing text for a failed search; never leaks raw browser/abort messages. */
+export function searchFailureMessage(cause: unknown): string {
+  if (cause instanceof TypeError) return 'Нет связи с сервером BUYWISE. Проверьте подключение и попробуйте позже.';
+  if (cause instanceof Error && cause.name === 'TimeoutError') return 'Сервис поиска не ответил вовремя. Попробуйте ещё раз.';
+  return cause instanceof Error ? cause.message : 'Поиск не выполнен.';
+}

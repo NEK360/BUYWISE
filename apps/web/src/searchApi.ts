@@ -17,7 +17,7 @@ export interface SearchApiRequest {
 export function buildSearchApiRequest(input: SearchInput): SearchApiRequest {
   const value = input.value.trim();
   let endpoint: string;
-  let payload: Record<string, string | string[]>;
+  let payload: SearchApiRequest['payload'];
   switch (input.mode) {
     case 'text':
       endpoint = '/api/search';
