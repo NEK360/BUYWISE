@@ -110,24 +110,36 @@ test('text relevance matrix keeps target products and removes accessory, adjacen
   const matrix = [
     {
       query: 'кроссовки',
-      relevant: ['Мужские кроссовки Nike Air Max для бега'],
-      incomplete: ['Nike Air Max 90', 'adidas Ultraboost 22'],
-      related: ['Гель для стирки кроссовок', 'Дезодорант для обуви', 'Аксессуар для кроссовок', 'Запчасти для подошвы', 'Nike Air Max shoe laces'],
-      unrelated: ['Адаптерная панель Lanmaster', 'Цифровой предмет Steam для игры', 'Обувной шкаф'],
+      relevant: ['Мужские кроссовки Adidas Ultraboost', 'Кроссовки повседневные текстильные', 'Женские беговые кроссовки'],
+      incomplete: ['Кроссовки Nike Air Max 90', 'adidas Ultraboost 22', 'Кроссовки'],
+      related: [
+        'Гель для стирки кроссовок', 'Дезодорант для обуви', 'Аксессуар для кроссовок', 'Запчасти для подошвы',
+        'Nike Air Max shoe laces', 'Sneaker cleaning spray and water-repellent shoe protector',
+        'Спрей для кроссовок водоотталкивающий Salton Sport Ultra',
+        'Усилитель яркости цвета для кроссовок Salton Sport Fresh Color',
+      ],
+      unrelated: [
+        'Адаптерная панель Lanmaster', 'Цифровой предмет Steam для игры', 'Обувной шкаф',
+        'Grow a Chicken Fighter Speedy Sneakers / Быстрые кроссовки',
+        'Джо Фостер — Изобретатель кроссовок. История основателя Reebok',
+        'Код активации Кроссовки Сахарная вата Steam', 'WILD CAT КРОССОВКИ + ПОДАРОК',
+        'The inventor of sneakers: history of the Reebok founder (book)',
+        'Steam activation code for sneaker skin', 'Game cosmetic: Speedy Sneakers',
+      ],
       ambiguous: ['Nike', 'Adidas', 'Фото Nike Air Max 90'],
     },
     {
       query: 'футболка мужская',
       relevant: ['Футболка мужская хлопковая базовая'],
       incomplete: ['Classic cotton tee 180 gsm', "Men's oversized T-shirt, 220 gsm"],
-      related: ['Принт на футболку, цифровой файл', 'Вешалка для футболок', 'Гель для стирки футболок'],
+      related: ['Принт на футболку, цифровой файл', 'Наклейки для футболок', 'Вешалка для футболок', 'Гель для стирки футболок'],
       unrelated: ['Куртка мужская'],
       ambiguous: ['Nike', 'Футбольный постер'],
     },
     {
       query: 'смартфон',
       relevant: ['Смартфон Samsung Galaxy S25'],
-      incomplete: ['Apple iPhone 16 Pro Max 256GB', 'Samsung Galaxy A55 5G', 'Xiaomi 14 Ultra 512GB'],
+      incomplete: ['Apple iPhone 16 Pro Max 256GB', 'Samsung Galaxy A55 5G', 'Xiaomi 14 Ultra 512GB', 'Игровой смартфон Samsung Galaxy S25'],
       related: ['Чехол-книжка для Samsung Galaxy S25', 'Защитное стекло для iPhone', 'Зарядное устройство для смартфона', 'Автомобильный держатель телефона'],
       unrelated: ['Цифровые обои для смартфона', 'Планшет Samsung Galaxy Tab S9'],
       ambiguous: ['Samsung', 'Galaxy'],
@@ -135,7 +147,7 @@ test('text relevance matrix keeps target products and removes accessory, adjacen
     {
       query: 'ноутбук',
       relevant: ['Ноутбук Lenovo ThinkPad X1 Carbon'],
-      incomplete: ['ASUS ROG Zephyrus G14 2024', 'Lenovo ThinkPad X1 Carbon Gen 12'],
+      incomplete: ['ASUS ROG Zephyrus G14 2024', 'Lenovo ThinkPad X1 Carbon Gen 12', 'Игровой ноутбук ASUS ROG Zephyrus G14', 'Gaming laptop ASUS ROG Zephyrus G14'],
       related: ['Рюкзак Lenovo ThinkPad', 'Мышь для ноутбука', 'Сумка для ноутбука', 'Клавиатура ноутбука запчасть'],
       unrelated: ['Монитор ASUS ROG'],
       ambiguous: ['Lenovo', 'ASUS ROG'],
@@ -188,7 +200,7 @@ test('text relevance matrix keeps target products and removes accessory, adjacen
     assert.deepEqual(result.offers.map((offer) => offer.title), expectedTitles, `relevance for ${entry.query}`);
     assert.equal(result.totalOffers, expectedTitles.length, `filtered count for ${entry.query}`);
     assert.equal(result.cheapest?.title, entry.relevant[0], `cheapest must come from retained offers for ${entry.query}`);
-    assert.equal(result.priceSpreadRub, null, `distinct ${entry.query} models are not an exact-identity price spread`);
+    assert.equal(result.priceSpreadRub, null, `different ${entry.query} models are not exact-identity price points`);
     assert.equal(result.cheapestComparable, null, `unrelated upstream winner must not become comparable for ${entry.query}`);
     assert.equal(result.sourceOutcomes[0]?.status, 'ok', 'a successful source remains successful when its cards do not match');
     assert.equal(result.sourceOutcomes[0]?.offersReturned, offers.length, 'source-level raw count remains provenance, not relevance count');

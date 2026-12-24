@@ -2,7 +2,9 @@ import type { NormalizedOffer } from '../offers.js';
 
 type CategoryRule = { positive: RegExp; negative: RegExp };
 
-const NON_PRODUCT_MENTION = /(?:обзор\p{L}*|review|инструкц\p{L}*|руководств\p{L}*|manual|презентац\p{L}*|макет\p{L}*|фото\p{L}*|photo|изображен\p{L}*|постер\p{L}*|плакат\p{L}*|wallpaper|digital\s+(?:file|download)|pdf)/iu;
+const NON_PRODUCT_MENTION = /(?:обзор\p{L}*|reviews?|инструкц\p{L}*|руководств\p{L}*|manuals?|guides?|презентац\p{L}*|макет\p{L}*|фото\p{L}*|photos?|изображен\p{L}*|постер\p{L}*|плакат\p{L}*|wallpapers?|digital\s+(?:file|download|item|goods|key)|pdf|\b(?:book|books|isbn|ebook|kindle|steam|dlc|activation|inventor|founder|author|biograph(?:y|ies)|memoirs?)\b|history\s+of|книг\p{L}*|изобретател\p{L}*|истори\p{L}*|основател\p{L}*|биограф\p{L}*|мемуар\p{L}*|автор\p{L}*|издател\p{L}*|isbn|страниц\p{L}*|код\s+(?:активац\p{L}*|доступ\p{L}*)|активационн\p{L}*\s+код|activation\s+code|(?:игров\p{L}*|game|gaming|virtual)\s+(?:item|goods|предмет\p{L}*|товар\p{L}*|ключ\p{L}*|код\p{L}*|аккаунт\p{L}*|валют\p{L}*)|цифров\p{L}*\s+(?:товар\p{L}*|предмет\p{L}*|ключ\p{L}*|код\p{L}*|file|item|goods)|виртуальн\p{L}*\s+(?:товар\p{L}*|предмет\p{L}*|ключ\p{L}*))/iu;
+
+const SNEAKER_NON_PRODUCT = /(?:гель\s+(?:для\s+)?стирк|порошок\s+(?:для\s+)?стирк|дезодорант|освежител|очистител|пропитк|спре[йяи]\p{L}*|sprays?|аэрозол\p{L}*|водоотталкивающ\p{L}*|water[- ]repellent|shoe\s+care|shoe\s+clean(?:er|ing)|shoe\s+polish|shoe\s+protector|color\s+(?:enhancer|freshener|reviver)|colour\s+(?:enhancer|freshener|reviver)|усилител\p{L}*\s+(?:яркост\p{L}*\s+)?цвет\p{L}*|крем\s+для\s+обув|щетк\s+для\s+обув|адаптер|адаптерная\s+панел|патч\s+панел|запчаст|аксессуар|сумк|\bbag\b|\binsoles?\b|\blaces?\b|\bsocks?\b|шнурк|стельк|шип(?:ы|ов)?|накладк|нос(?:ок|ки|ков)|steam\s*(?:ключ|аккаунт|предмет|item|key)|цифров(?:ой|ая|ое|ые)|игров(?:ой|ая|ое|ые)\s+(?:ключ|предмет|аккаунт|товар|код)|(?:game|gaming)\s+(?:item|skin|cosmetic|key|account|code|currency)|\bfighter\b|grow\s+(?:a|the)\s+[\p{L}]+\s+fighter|\bwild\s+cat\b(?=[^\n]*(?:\+\s*(?:подарок|gift)|steam|game|игров\p{L}*)))/iu;
 
 // Deliberately small, explicit rules for categories where query understanding
 // has a stable product type. A known category requires product evidence, not a
@@ -10,7 +12,7 @@ const NON_PRODUCT_MENTION = /(?:обзор\p{L}*|review|инструкц\p{L}*|�
 const CATEGORY_RULES: Record<string, CategoryRule> = {
   sneakers: {
     positive: /(?:^|[^\p{L}\p{N}])(?:кроссов\p{L}*|сникерс\p{L}*|sneakers?|trainers?|обув(?:ь|и|ью)|туфл\p{L}*|ботинк\p{L}*|кед\p{L}*|nike\s+(?:air\s+max|air\s+force|dunk|pegasus|vomero|invincible|structure)\s+[a-z0-9-]+|adidas\s+(?:ultraboost|superstar|gazelle|samba|campus|forum)\s*[a-z0-9-]*)(?=$|[^\p{L}\p{N}])/iu,
-    negative: /(?:гель\s+(?:для\s+)?стирк|порошок\s+(?:для\s+)?стирк|дезодорант|освежител|очистител|пропитк|крем\s+для\s+обув|щетк\s+для\s+обув|адаптер|адаптерная\s+панел|патч\s+панел|запчаст|аксессуар|сумк|\bbag\b|\binsoles?\b|\blaces?\b|\bsocks?\b|шнурк|стельк|шип(?:ы|ов)?|накладк|нос(?:ок|ки|ков)|steam\s*(?:ключ|аккаунт|предмет|item|key)|цифров(?:ой|ая|ое|ые)|игров(?:ой|ая|ое|ые)\s+(?:ключ|предмет|аккаунт))/iu,
+    negative: SNEAKER_NON_PRODUCT,
   },
   tshirt: {
     positive: /(?:^|[^\p{L}\p{N}])(?:футболк\p{L}*|t[ -]?shirts?|tees?)(?=$|[^\p{L}\p{N}])/iu,

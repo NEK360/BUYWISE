@@ -140,3 +140,62 @@ test('missing or wrong MCP configuration is reported', async () => {
   }
   assert.equal(mcp.calls.length, 0);
 });
+
+ 
+test('the running /api/search route filters irrelevant sneaker mentions before totals and winner fields', async () => {
+  const titles = [
+    'Grow a Chicken Fighter Speedy Sneakers / Быстрые кроссовки',
+    'Джо Фостер — Изобретатель кроссовок. История основателя Reebok',
+    'Код активации Кроссовки Сахарная вата Steam',
+    'WILD CAT КРОССОВКИ + ПОДАРОК',
+    'Спрей для кроссовок водоотталкивающий Salton Sport Ultra',
+    'Усилитель яркости цвета для кроссовок Salton Sport Fresh Color',
+    'Кроссовки Nike Air Max 90',
+    'Мужские кроссовки Adidas Ultraboost',
+    'Кроссовки повседневные текстильные',
+    'Женские беговые кроссовки',
+    'Кроссовки для бега Asics Gel-Nimbus 26',
+    'Кроссовки',
+  ];
+  const offers = titles.map((title, index) => ({
+    source: 'fixture-sneaker-shop', title, price_rub: index < 6 ? index + 1 : 8000 + (index - 6) * 500,
+    currency: 'rub', in_stock: true, url: `https://fixture-sneaker-shop.invalid/${index}`,
+  }));
+  mcp.state.handler = () => structured({
+    ...headphones(), offers, cheapest: offers[0], cheapest_comparable: offers[1], total_offers: offers.length,
+    source_outcomes: [{ source: 'fixture-sneaker-shop', status: 'ok', offers_returned: offers.length }],
+    sources_queried: ['fixture-sneaker-shop'], sources_ok: ['fixture-sneaker-shop'], complete: true,
+  });
+
+  // Use isolated API rate-limit state so this route contract remains independent
+  // of test ordering and unrelated source-outcome requests in this suite.
+  const relevanceApi = await startApi(mcp.env);
+  try {
+    const { status, body } = await search(relevanceApi.base, 'кроссовки');
+    assert.equal(status, 200);
+    const expected = titles.slice(6);
+    assert.deepEqual(body.offers.map((offer: any) => offer.title), expected);
+    assert.equal(body.totalOffers, expected.length);
+    assert.equal(body.cheapest?.title, expected[0], 'a cheaper book/game/care card cannot become cheapest');
+    assert.equal(body.cheapestComparable, null, 'an irrelevant upstream comparable cannot bypass the filter');
+    assert.equal(body.priceSpreadRub, null, 'different shoe models are not reported as exact price spread');
+    assert.deepEqual(body.sourceOutcomes.map((outcome: any) => [outcome.status, outcome.offersReturned]), [['ok', offers.length]]);
+  } finally { await relevanceApi.stop(); }
+
+  const nonProducts = offers.slice(0, 6);
+  mcp.state.handler = () => structured({
+    ...headphones(), offers: nonProducts, cheapest: nonProducts[0], cheapest_comparable: nonProducts[1],
+    total_offers: nonProducts.length,
+    source_outcomes: [{ source: 'fixture-sneaker-shop', status: 'ok', offers_returned: nonProducts.length }],
+  });
+  const emptyApi = await startApi(mcp.env);
+  try {
+    const empty = await search(emptyApi.base, 'кроссовки');
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.body.offers, []);
+    assert.equal(empty.body.totalOffers, 0);
+    assert.equal(empty.body.cheapest, null);
+    assert.equal(empty.body.cheapestComparable, null);
+    assert.deepEqual(empty.body.sourceOutcomes.map((outcome: any) => [outcome.status, outcome.offersReturned]), [['ok', nonProducts.length]]);
+  } finally { await emptyApi.stop(); }
+});
