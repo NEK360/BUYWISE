@@ -46,7 +46,8 @@ id = "jwt"
   condition = "AND"
   regexTarget = "line"
   paths = ['''^apps/api/test/diagnostics\.test\.ts$''', '''^apps/api/test/search-mock-mcp\.test\.ts$''']
-  regexes = ['''eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.signaturetoken12345''']
+  regexes = ['''eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.signaturetoken12345''',
+    '''eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.signature-segment-value''']
 
 [[rules]]
 id = "stripe-access-token"
