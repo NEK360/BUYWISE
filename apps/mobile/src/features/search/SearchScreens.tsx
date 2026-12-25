@@ -435,8 +435,8 @@ export function PhotoSearchScreen() {
               })}
             >
               <Icon name="imageOff" size={34} color={theme.colors.accent} />
-              <Text style={theme.typography.title3}>Выбрать из галереи</Text>
-              <Text style={theme.typography.caption}>JPEG или PNG со снимком товара</Text>
+              <Text style={theme.typography.title3}>Выбрать фото</Text>
+              <Text style={theme.typography.caption}>Откроется галерея устройства</Text>
             </Pressable>
           </View>
         )}
