@@ -237,7 +237,7 @@ export class SearchPipeline {
    * deliberately non-fatal: a missing photo must never remove a valid offer.
    */
   private async enrichSourceCards(offers: NormalizedOffer[], signal?: AbortSignal): Promise<void> {
-    const limits: Record<string, number> = { avito: 2, nix: 2 };
+    const limits: Record<string, number> = { avito: 1, nix: 2 };
     const selected = new Map<string, NormalizedOffer[]>();
     for (const offer of offers) {
       const source = offer.source.toLocaleLowerCase('en-US');
@@ -255,7 +255,7 @@ export class SearchPipeline {
         ? { item_id_or_url: identifier, photos: 1 }
         : { good_id_or_url: identifier };
       try {
-        const card = await this.caller.callTool(tool, args, 15_000, signal);
+        const card = await this.caller.callTool(tool, args, source === 'avito' ? 35_000 : 15_000, signal);
         if (!card || typeof card !== 'object' || Array.isArray(card)) return;
         const record = card as Record<string, unknown>;
         if (source === 'avito') {
