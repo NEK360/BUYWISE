@@ -55,7 +55,7 @@ jobs:
             echo "Invalid upstream base SHA: $expected" >&2
             exit 1
           fi
-          required="0a11ddc38c513d78179f3bce347ae8c97e626b5b"
+          required="479f1ac8a97ca6b6b74fb1c445a2aca458272dde"
           gitlink="$(git ls-tree HEAD -- vendor/ru-marketplace-mcp | awk '$1 == "160000" {print $3}')"
           if [[ "$expected" != "$required" || "$gitlink" != "$required" ]]; then
             echo "Pinned upstream revision mismatch (file=$expected gitlink=$gitlink required=$required)" >&2
