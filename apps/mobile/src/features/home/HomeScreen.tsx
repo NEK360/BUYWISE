@@ -5,7 +5,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/ThemeProvider';
 import { Logo } from '../../components/Logo';
 import { SearchBar } from '../../components/SearchBar';
-import { SearchMethodButton } from '../../components/SearchMethodButton';
 import { ProductTile } from '../../components/ProductCard';
 import { SkeletonCard } from '../../components/Skeleton';
 import { Icon, type IconName } from '../../components/Icon';
@@ -137,12 +136,6 @@ export function HomeScreen() {
             </Pressable>
           </View>
         </View>
-
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, paddingTop: spacing.md, paddingBottom: 2 }}>
-          {SEARCH_MODES.map((mode, index) => (
-            <SearchMethodButton key={mode.label} icon={mode.icon} label={mode.label} selected={index === 0} onPress={() => router.push(mode.route as never)} />
-          ))}
-        </ScrollView>
 
         <View style={{ marginTop: spacing.xl }}>
           <Text style={typography.title3}>Популярные запросы</Text>
