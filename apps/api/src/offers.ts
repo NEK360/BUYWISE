@@ -164,7 +164,7 @@ export function collectImageUrls(...values: unknown[]): string[] {
       }
       if (parsed.protocol !== 'https:') return;
       if (/\.(?:mp4|webm|mov|m3u8)(?:$|[?#])/i.test(parsed.pathname + parsed.search)) return;
-      if (/(?:^|\/)(?:blank|placeholder|no[-_]?image|spacer|transparent)(?:[._/-]|$)/i.test(parsed.pathname)) return;
+      if (/(?:^|\/)(?:blank|placeholder|no[-_]?image|spacer)(?:[._/]|$)/i.test(parsed.pathname)) return;
       unique.add(parsed.toString());
     } catch {
       // Invalid, relative, or unsupported image values are not exposed.
