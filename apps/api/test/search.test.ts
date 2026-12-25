@@ -1096,3 +1096,45 @@ test('text relevance keeps headphone listings and excludes headphone accessories
   assert.equal(result.cheapestComparable, null, 'an ear-pad offer cannot become the comparable winner');
   assert.equal(result.totalOffers, 4);
 });
+
+test('offer normalization extracts safe nested product images across marketplace payload shapes', () => {
+  const [offer] = collectOffers({
+    offers: [{
+      source: 'ozon',
+      title: 'Наушники Sony WH-1000XM5',
+      price_rub: 29990,
+      currency: 'rub',
+      in_stock: true,
+      image_url: '',
+      tileImage: { items: [{ type: 'image', image: { link: 'https://cdn.ozon.ru/photo/main.webp' } }] },
+      images: [
+        { url: 'https://cdn.ozon.ru/photo/second.webp' },
+        { src: 'https://cdn.ozon.ru/photo/third.webp' },
+        { href: 'https://cdn.ozon.ru/photo/main.webp' },
+      ],
+      seller_page: 'https://shop.example/seller',
+      description: 'Дополнительная информация https://shop.example/not-a-photo',
+    }],
+  });
+  assert.equal(offer?.imageUrl, 'https://cdn.ozon.ru/photo/main.webp');
+  assert.deepEqual(offer?.images, [
+    'https://cdn.ozon.ru/photo/main.webp',
+    'https://cdn.ozon.ru/photo/second.webp',
+    'https://cdn.ozon.ru/photo/third.webp',
+  ]);
+});
+
+test('image normalization upgrades only the verified Yandex image CDN and rejects unsafe or video URLs', () => {
+  const [offer] = collectOffers({
+    offers: [{
+      source: 'yandex_market',
+      title: 'Кофемашина',
+      image: { url: 'http://avatars.mds.yandex.net/get-mpic/123/orig' },
+      pictures: [{ original: '//avatars.mds.yandex.net/get-mpic/456/orig' }],
+      thumbnail: 'http://untrusted.example/photo.jpg',
+      gallery: ['https://cdn.example/video.mp4'],
+    }],
+  });
+  assert.equal(offer?.imageUrl, 'https://avatars.mds.yandex.net/get-mpic/123/orig');
+  assert.deepEqual(offer?.images, ['https://avatars.mds.yandex.net/get-mpic/123/orig', 'https://avatars.mds.yandex.net/get-mpic/456/orig']);
+});
