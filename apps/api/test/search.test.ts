@@ -1194,8 +1194,12 @@ test('image URL extraction skips non-empty placeholders and keeps later product 
       { url: 'https://cdn.shop.example/images/no-image.png' },
       { url: 'https://cdn.shop.example/images/spacer.gif' },
       { url: 'https://cdn.shop.example/products/main.webp' },
+      { url: 'https://cdn.shop.example/products/transparent-bottle.jpg' },
     ],
-  }), ['https://cdn.shop.example/products/main.webp']);
+  }), [
+    'https://cdn.shop.example/products/main.webp',
+    'https://cdn.shop.example/products/transparent-bottle.jpg',
+  ]);
 });
 
 test('reserved Avito listings are not treated as purchasable after card enrichment', async () => {
