@@ -1289,7 +1289,7 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
           </label>
           <div className="cart-selection-summary">
             <strong>Выбрано {selectedItems.length} из {total}</strong>
-            <small>{rub(selectedSubtotal)} по сохранённым ценам{selectedHasUnknownPrice ? ' · есть товары без цены' : ''}</small>
+            <small>{rub(selectedSubtotal)} по сохранённым ценам{selectedHasUnknownPrice ? ' · есть товары без цены' : ''}{selectedItems.length < 2 ? ' · отметьте минимум 2 товара' : ''}</small>
           </div>
           <button type="button" className="primary-button cart-top-compare" onClick={startComparison} disabled={selectedItems.length < 2 || basketLoading}>
             {basketLoading ? <><LoaderCircle className="spin" size={16} />Сравниваем…</> : <>Сравнить выбранные <ArrowRight size={16} /></>}
