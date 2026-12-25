@@ -200,7 +200,7 @@ function CartLineRow({ line, width }: { line: CartItem; width: number }) {
               })}
             >
               <Icon name="external" size={15} color={colors.onAccent} />
-              <Text style={[typography.buttonSm, { color: colors.onAccent }]}>Купить</Text>
+              <Text style={[typography.buttonMd, { color: colors.onAccent }]}>Купить</Text>
             </Pressable>
           ) : null}
         </View>
