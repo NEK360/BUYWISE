@@ -583,6 +583,7 @@
    actually have enough room for readable cards. */
 @media(min-width:1760px){
   :root{--page-width:1640px}
+  .header-inner{width:min(var(--page-width),calc(100% - 64px))}
   .page-home .discovery-offer-grid{grid-template-columns:repeat(7,minmax(0,1fr));gap:13px}
 }
 @media(min-width:2050px){
