@@ -47,6 +47,7 @@ export function ProductCard({ offer, onPressDetails, index = 0 }: CardProps) {
   const { toggleFavorite, addToCart, isFav } = useOfferActions(offer);
   const { colors, typography, spacing, radii, shadows } = theme;
   const storeUrl = httpsUrlOrNull(offer.url ?? undefined);
+  const openDetails = () => { useShopStore.getState().addViewedOffer(offer); onPressDetails?.(offer); };
 
   return (
     <Animated.View
@@ -72,7 +73,7 @@ export function ProductCard({ offer, onPressDetails, index = 0 }: CardProps) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={offer.title}
-          onPress={() => onPressDetails?.(offer)}
+          onPress={openDetails}
           style={({ pressed }) => ({ opacity: pressed ? 0.75 : 1, marginTop: 4 })}
         >
           <Text style={typography.cardTitle} numberOfLines={2}>
@@ -135,38 +136,116 @@ export function ProductCard({ offer, onPressDetails, index = 0 }: CardProps) {
   );
 }
 
-/** Vertical tile for home collections (2-column browsing). */
-export function ProductTile({ offer, onPressDetails, index = 0, width, onSimilar }: CardProps & { width?: number; onSimilar?: (offer: Offer) => void }) {
+/** Responsive WB-inspired product tile used in discovery, favorites and viewed history. */
+export function ProductTile({
+  offer, onPressDetails, index = 0, width, onSimilar,
+}: CardProps & { width?: number; onSimilar?: (offer: Offer) => void }) {
   const theme = useTheme();
   const reduceMotion = useReduceMotion();
   const { toggleFavorite, addToCart, isFav } = useOfferActions(offer);
   const { colors, typography, spacing, radii, shadows } = theme;
   const storeUrl = httpsUrlOrNull(offer.url ?? undefined);
   const imageSize = width ?? 190;
+  const openDetails = () => {
+    useShopStore.getState().addViewedOffer(offer);
+    onPressDetails?.(offer);
+  };
+
   return (
-    <Animated.View entering={cardEntering(index, reduceMotion)} style={[shadows.card, { flex: 1, width: '100%', minWidth: 0, borderRadius: radii.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, overflow: 'visible' }]}>
-      <View style={{ position: 'relative', width: '100%' }}>
-        <ProductGallery images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []} storeUrl={storeUrl} width={imageSize} height={imageSize} radius={radii.lg} />
-        <Pressable accessibilityRole="button" accessibilityLabel={isFav ? 'Убрать из избранного' : 'В избранное'} accessibilityState={{ selected: isFav }} onPress={() => toggleFavorite(offer)} hitSlop={6} style={({ pressed }) => ({ position: 'absolute', top: 7, right: 7, width: 38, height: 38, borderRadius: 19, backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#181818', alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.82 : 1 })}>
-          <View style={{ position: 'relative', width: 23, height: 23, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="heart" size={22} color={isFav ? colors.accent : '#FFFFFF'} filled />
-            <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0 }}><Icon name="heart" size={22} color="#181818" /></View>
-          </View>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Добавить в корзину" onPress={() => addToCart(offer)} style={({ pressed }) => ({ position: 'absolute', right: -5, bottom: -7, width: 46, height: 46, borderRadius: 15, borderWidth: 3, borderColor: colors.surface, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.82 : 1 })}>
-          <Icon name="bag" size={21} color={colors.onAccent} />
+    <Animated.View
+      entering={cardEntering(index, reduceMotion)}
+      style={[
+        shadows.card,
+        {
+          width: '100%',
+          minWidth: 0,
+          borderRadius: radii.lg,
+          backgroundColor: colors.surface,
+          borderWidth: 1,
+          borderColor: colors.border,
+          overflow: 'visible',
+        },
+      ]}
+    >
+      <View style={{ position: 'relative', width: '100%', paddingBottom: 7 }}>
+        <ProductGallery
+          images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []}
+          storeUrl={storeUrl}
+          width={imageSize}
+          height={imageSize}
+          radius={radii.lg}
+        />
+        <View style={{ position: 'absolute', top: 2, right: 2 }}>
+          <FavoriteButton active={isFav} onPress={() => toggleFavorite(offer)} size={34} />
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Добавить в корзину"
+          onPress={() => addToCart(offer)}
+          style={({ pressed }) => ({
+            position: 'absolute',
+            zIndex: 4,
+            right: -6,
+            bottom: -7,
+            width: 45,
+            height: 45,
+            borderRadius: 14,
+            borderWidth: 3,
+            borderColor: colors.surface,
+            backgroundColor: colors.accent,
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: pressed ? 0.82 : 1,
+          })}
+        >
+          <Icon name="shoppingCart" size={21} color={colors.onAccent} />
         </Pressable>
       </View>
-      <View style={{ paddingHorizontal: spacing.sm, paddingTop: spacing.md, paddingBottom: spacing.sm }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Похожие товары" onPress={() => onSimilar?.(offer)} style={({ pressed }) => ({ minHeight: 30, borderRadius: radii.sm, backgroundColor: colors.surfaceSecondary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, opacity: pressed ? 0.8 : 1 })}>
-          <Icon name="search" size={13} color={colors.accent} /><Text style={[typography.caption, { color: colors.accent, fontSize: 11 }]}>Похожие товары</Text>
+      <View style={{ paddingHorizontal: spacing.sm, paddingTop: spacing.sm, paddingBottom: spacing.sm, gap: spacing.xs }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Похожие товары"
+          onPress={() => onSimilar?.(offer)}
+          style={({ pressed }) => ({
+            minHeight: 32,
+            borderRadius: radii.sm,
+            backgroundColor: colors.surfaceSecondary,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 5,
+            opacity: pressed ? 0.8 : 1,
+          })}
+        >
+          <Icon name="search" size={13} color={colors.accent} />
+          <Text style={[typography.caption, { color: colors.accent, fontSize: 11 }]}>Похожие товары</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={offer.title} onPress={() => onPressDetails?.(offer)} style={{ marginTop: spacing.sm }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={offer.title}
+          onPress={openDetails}
+          style={({ pressed }) => ({ opacity: pressed ? 0.76 : 1 })}
+        >
           <PriceLabel value={offer.priceRub} size="md" />
-          <MarketplaceBadge source={offer.source} />
-          <Text style={[typography.cardTitle, { marginTop: 4 }]} numberOfLines={2}>{offer.title}</Text>
-          <View style={{ marginTop: 4 }}><Rating rating={offer.rating} count={offer.ratingCount} /></View>
+          <View style={{ marginTop: 3 }}>
+            <MarketplaceBadge source={offer.source} />
+          </View>
+          <Text
+            style={[typography.cardTitle, { marginTop: 3 }]}
+            numberOfLines={2}
+            ellipsizeMode="tail"
+          >
+            {offer.title}
+          </Text>
+          {offer.rating != null || offer.ratingCount != null ? (
+            <View style={{ marginTop: 4 }}>
+              <Rating rating={offer.rating} count={offer.ratingCount} />
+            </View>
+          ) : null}
         </Pressable>
+        {offer.inStock === false ? (
+          <Text style={[typography.caption, { color: colors.error }]}>Нет в наличии</Text>
+        ) : null}
       </View>
     </Animated.View>
   );
