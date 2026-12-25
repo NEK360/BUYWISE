@@ -34,7 +34,9 @@ const apiDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fixturePath = process.env.BUYWISE_MCP_CAPTURE_FIXTURE
   ?? resolve(apiDir, 'test/fixtures/mcp-currency-provenance-structured-content.json');
 const proofPath = process.env.BUYWISE_MCP_CAPTURE_PROOF;
-const expectedUpstreamSha = 'ad73bdf87c3ba368a47b9b3ae78bde807cfb955e';
+const expectedUpstreamSha = process.env.BUYWISE_MCP_EXPECTED_UPSTREAM_SHA
+  ?? 'ad73bdf87c3ba368a47b9b3ae78bde807cfb955e';
+assert.match(expectedUpstreamSha, /^[0-9a-f]{40}$/, 'expected upstream SHA must be a full Git commit');
 const testToken = 'stage10-7-local-integration-token';
 const testTenant = 'stage10-7-local-integration-tenant';
 
