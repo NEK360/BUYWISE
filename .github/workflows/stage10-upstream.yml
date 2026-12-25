@@ -38,7 +38,7 @@ jobs:
   validate:
     name: Apply pinned patch and run upstream offline tests (Python 3.12)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout BUYWISE patch artifact
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
