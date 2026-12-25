@@ -44,6 +44,7 @@ describe('repositories (memory adapter)', () => {
     expect(settings.profile.city).toBe('Изобильный');
     expect(settings.marketplaceKeys).toEqual([]);
     expect(settings.adultOnly).toBe(false);
+    expect(settings.searchIntroSeen).toBe(false);
   });
 
   it('persists theme, profile, marketplaces and adultOnly', async () => {
@@ -54,6 +55,8 @@ describe('repositories (memory adapter)', () => {
       profile: { firstName: 'Анна', lastName: 'Соколова', city: 'Москва' },
       marketplaceKeys: ['wb', 'ozon'],
       adultOnly: true,
+      searchIntroSeen: true,
+      searchIntroSeen: true,
     });
     const reloaded = createRepositories(adapter);
     const settings = await reloaded.settings.load();

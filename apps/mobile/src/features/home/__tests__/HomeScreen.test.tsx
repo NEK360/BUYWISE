@@ -11,7 +11,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(searchService, 'searchText').mockRejectedValue(new Error('offline'));
   useShopStore.setState({
-    favorites: [], cart: [], history: [], themeMode: 'dark',
+    favorites: [], cart: [], history: [], viewedOffers: [], searchIntroSeen: true, themeMode: 'dark',
     profile: { firstName: '', lastName: '', city: 'Изобильный' },
     marketplaceKeys: [], adultOnly: false, hydrated: true,
   });
