@@ -137,7 +137,7 @@ const IMAGE_CONTAINER_KEYS = new Set([
   'thumbnail', 'thumbnails', 'thumb', 'preview', 'previews', 'gallery', 'tileimage',
 ]);
 const IMAGE_VALUE_KEYS = new Set([
-  'url', 'src', 'srcset', 'href', 'link', 'original', 'originalsrc', 'originalurl', 'large', 'medium', 'small', 'full', 'highres',
+  'url', 'src', 'href', 'link', 'original', 'originalsrc', 'originalurl', 'large', 'medium', 'small', 'full', 'highres',
   'imageurl', 'image_url', 'thumbnail', 'preview',
 ]);
 const MAX_PRODUCT_IMAGES = 12;
