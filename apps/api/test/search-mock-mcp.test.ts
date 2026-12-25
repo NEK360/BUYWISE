@@ -141,7 +141,7 @@ test('empty and partially filled answers stay safe', async () => {
     offers: [null, 'junk', { source: 'x', price_rub: 5 }, { title: 'Только название', in_stock: true }],
     source_outcomes: [{ source: 'x', status: 'blocked' }],
   });
-  const partial = await search(api.base);
+  const partial = await search(api.base, 'sample item');
   assert.equal(partial.status, 200);
   assert.equal(partial.body.complete, false);
   assert.equal(partial.body.offers.length, 1);
