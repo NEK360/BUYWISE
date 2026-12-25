@@ -1184,7 +1184,7 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
     if (!comparisonOpen) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setComparisonOpen(false); };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') closeComparison(); };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       document.body.style.overflow = previousOverflow;
@@ -1209,10 +1209,8 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
   function startComparison() {
     if (selectedItems.length < 2) return;
     const snapshot = [...selectedItems];
+    closeSourceOffers();
     setCompareItems(snapshot);
-    setActiveSource(null);
-    setSourceOffersData(null);
-    setSourceOffersError('');
     setComparisonOpen(true);
     onCompare(snapshot);
   }
@@ -1384,7 +1382,7 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
           {basketError && <div className="notice notice-error basket-compare-error" role="alert"><CircleAlert size={17} />{basketError}<button type="button" className="secondary-button" onClick={retryComparison} disabled={basketLoading}>Повторить</button></div>}
 
           {basket && basketView && <section className="basket-result-card basket-glass-card">
-            <div className="basket-result-title"><BadgeCheck size={18} /><b>Ответ сервиса сравнения</b><span>{dateText(new Date().toISOString())}</span></div>
+            <div className="basket-result-title"><BadgeCheck size={18} /><b>Ответ сервиса сравнения</b></div>
             <div className="segmented-control basket-mode">{[['save', 'По товарам'], ['balanced', 'Баланс'], ['easy', 'Площадка']].map(([value, label]) => <button key={value} className={basketMode === value ? 'active' : ''} onClick={() => setBasketMode(value as typeof basketMode)}>{label}</button>)}</div>
             <div className="basket-compare-total-block">
               <span className="basket-total-label">{basketMode === 'save' ? 'Разделённый вариант · известные цены' : basketMode === 'easy' ? 'Полная корзина на одной площадке' : 'Оптимальный вариант по известным ценам'}</span>
