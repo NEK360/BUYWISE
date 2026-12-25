@@ -286,3 +286,9 @@
 @media(min-width:761px){
   .offer-grid,.favorites-grid,.discovery-offer-grid,.cart-items-grid{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
 }
+
+/* Heart overlay follows the same white-fill / dark-outline treatment on every screen. */
+.favorite-toggle{border:0;background:transparent;box-shadow:none;color:#171717}
+.favorite-toggle svg{fill:#fff;stroke:#171717;stroke-width:2.7px;filter:drop-shadow(0 1px 2px #0007)}
+.favorite-toggle.is-favorite{color:#e91e63}
+.favorite-toggle.is-favorite svg{fill:#e91e63;stroke:#171717}
