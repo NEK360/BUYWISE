@@ -4,7 +4,7 @@ import { normalizeProductCode, codeDigits, capUpstreamQuery, parseCommonOptions 
 import { ConcurrencyGate, McpBusyError } from '../src/mcp.ts';
 import { resolveMarketplaceUrl, unsupportedUrlError } from '../src/search/link.ts';
 import { classifyOffers } from '../src/search/match.ts';
-import { collectOffers } from '../src/offers.ts';
+import { collectImageUrls, collectOffers } from '../src/offers.ts';
 import {
   createVisionProviderFromEnv,
   parseVisionResponse,
@@ -1137,4 +1137,49 @@ test('image normalization upgrades only the verified Yandex image CDN and reject
   });
   assert.equal(offer?.imageUrl, 'https://avatars.mds.yandex.net/get-mpic/123/orig');
   assert.deepEqual(offer?.images, ['https://avatars.mds.yandex.net/get-mpic/123/orig', 'https://avatars.mds.yandex.net/get-mpic/456/orig']);
+});
+
+test('marketplace card enrichment recovers real Avito listing photos and Nix product images', async () => {
+  const offers = [
+    { source: 'avito', product_id: '1234567890', title: 'Наушники Sony WH-1000XM5', price_rub: 18000, currency: 'rub', in_stock: true, url: 'https://www.avito.ru/moskva/audio/sony_1234567890' },
+    { source: 'nix', product_id: '98765', title: 'Наушники Sony WH-1000XM5', price_rub: 19000, currency: 'rub', in_stock: true, url: 'https://www.nix.ru/autocatalog/headphones/98765.html' },
+  ];
+  const payload = {
+    ...comparePayload,
+    offers,
+    cheapest: offers[0],
+    cheapest_comparable: null,
+    total_offers: offers.length,
+    sources_queried: ['avito', 'nix'],
+    sources_ok: ['avito', 'nix'],
+    source_outcomes: [
+      { source: 'avito', status: 'ok', offers_returned: 1 },
+      { source: 'nix', status: 'ok', offers_returned: 1 },
+    ],
+    complete: true,
+  };
+  const caller = fakeCaller((name) => {
+    if (name === 'compare_prices') return payload;
+    if (name === 'avito_card') return { photos: [{ url: 'https://90.img.avito.st/image/123.webp', delivered: true }] };
+    if (name === 'nix_card') return { image: 'https://www.nix.ru/images/products/98765.webp' };
+    return {};
+  });
+  const result = await new SearchPipeline(caller, null).executeText({ mode: 'text', query: 'наушники Sony WH-1000XM5' });
+  assert.equal(result.offers.find((offer) => offer.source === 'avito')?.imageUrl, 'https://90.img.avito.st/image/123.webp');
+  assert.equal(result.offers.find((offer) => offer.source === 'nix')?.imageUrl, 'https://www.nix.ru/images/products/98765.webp');
+  assert.ok(caller.calls.some((call) => call.name === 'avito_card' && call.args.photos === 1));
+  assert.ok(caller.calls.some((call) => call.name === 'nix_card'));
+});
+
+test('generic image extraction supports camelCase and nested source-specific media fields without scraping seller links', () => {
+  assert.deepEqual(collectImageUrls({
+    primaryImageUrl: 'https://cdn.shop.example/item/main.webp',
+    productPhoto: { originalSrc: 'https://cdn.shop.example/item/second.webp' },
+    sellerAvatar: 'https://cdn.shop.example/seller/avatar.webp',
+    shopLogo: 'https://cdn.shop.example/seller/logo.webp',
+    productPage: 'https://shop.example/item/123',
+  }), [
+    'https://cdn.shop.example/item/main.webp',
+    'https://cdn.shop.example/item/second.webp',
+  ]);
 });
