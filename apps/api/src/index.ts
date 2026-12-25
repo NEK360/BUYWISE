@@ -137,42 +137,51 @@ app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-of
     return reply.code(503).send({ error: 'MCP-поиск не настроен.', code: 'mcp_not_configured' });
   }
 
-  // The MCP concurrency gate limits upstream work; Promise.all keeps the
-  // response grouped in the same order as the user's cart.
-  const results = await Promise.all(queries.map(async (query) => {
-    try {
-      const result = await pipeline.executeText({ mode: 'text', query, sources: [source], inStockOnly: true });
-      const offers = result.offers.filter((offer) => offer.source.toLocaleLowerCase('ru-RU') === source.toLocaleLowerCase('ru-RU'));
-      const sourceOutcome = result.sourceOutcomes.find((outcome) => outcome.source.toLocaleLowerCase('ru-RU') === source.toLocaleLowerCase('ru-RU')) ?? null;
-      return { query, offers, sourceOutcome };
-    } catch (error) {
-      request.log.warn(safeErrorFields(error), 'Basket marketplace offers lookup failed');
-      return {
-        query,
-        offers: [],
-        sourceOutcome: {
-          source,
-          status: error instanceof SearchPipelineError ? error.code : 'error',
-          offersReturned: 0,
-          elapsedMs: null,
-          errorCode: error instanceof SearchPipelineError ? error.code : 'marketplace_unavailable',
-          errorMessage: error instanceof SearchPipelineError ? error.message : 'Не удалось получить предложения этой площадки.',
-          retryAfterS: null,
-          observedAt: null,
-          detail: null,
-          warnings: [],
-          region: null,
-          retryable: null,
-          retryableNow: null,
-          retryWhen: null,
-          userAction: null,
-          requiresUserAction: null,
-          challengeType: null,
-        },
-        error: error instanceof SearchPipelineError ? error.message : 'Не удалось получить предложения этой площадки.',
-      };
-    }
-  }));
+  // Match the MCP client's default concurrency ceiling. Batching avoids
+  // filling its 15-second waiter queue when a cart contains many items.
+  const results: Array<{
+    query: string;
+    offers: Awaited<ReturnType<typeof pipeline.executeText>>['offers'];
+    sourceOutcome: Awaited<ReturnType<typeof pipeline.executeText>>['sourceOutcomes'][number] | null;
+    error?: string;
+  }> = [];
+  for (let offset = 0; offset < queries.length; offset += 4) {
+    const batch = await Promise.all(queries.slice(offset, offset + 4).map(async (query) => {
+      try {
+        const result = await pipeline.executeText({ mode: 'text', query, sources: [source], inStockOnly: true });
+        const offers = result.offers.filter((offer) => offer.source.toLocaleLowerCase('ru-RU') === source.toLocaleLowerCase('ru-RU'));
+        const sourceOutcome = result.sourceOutcomes.find((outcome) => outcome.source.toLocaleLowerCase('ru-RU') === source.toLocaleLowerCase('ru-RU')) ?? null;
+        return { query, offers, sourceOutcome };
+      } catch (error) {
+        request.log.warn(safeErrorFields(error), 'Basket marketplace offers lookup failed');
+        return {
+          query,
+          offers: [],
+          sourceOutcome: {
+            source,
+            status: error instanceof SearchPipelineError ? error.code : 'error',
+            offersReturned: 0,
+            elapsedMs: null,
+            errorCode: error instanceof SearchPipelineError ? error.code : 'marketplace_unavailable',
+            errorMessage: error instanceof SearchPipelineError ? error.message : 'Не удалось получить предложения этой площадки.',
+            retryAfterS: null,
+            observedAt: null,
+            detail: null,
+            warnings: [],
+            region: null,
+            retryable: null,
+            retryableNow: null,
+            retryWhen: null,
+            userAction: null,
+            requiresUserAction: null,
+            challengeType: null,
+          },
+          error: error instanceof SearchPipelineError ? error.message : 'Не удалось получить предложения этой площадки.',
+        };
+      }
+    }));
+    results.push(...batch);
+  }
 
   return reply.send({ source, checkedAt: new Date().toISOString(), items: results });
 });
