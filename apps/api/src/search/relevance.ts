@@ -20,7 +20,7 @@ const CATEGORY_RULES: Record<string, CategoryRule> = {
   },
   headphones: {
     positive: /(?:^|[^\p{L}\p{N}])(?:наушник\p{L}*|гарнитур\p{L}*|headphones?|headsets?|earbuds?|airpods?(?:\s+pro)?|sony\s+(?:wh[- ]?1000|wf[- ]?1000)|jbl\s+(?:tune|live|tour)|bose\s+quietcomfort|sennheiser\s+momentum|marshall\s+(?:major|monitor)|beats\s+(?:studio|solo)|soundcore\s+(?:q|liberty))(?=$|[^\p{L}\p{N}])/iu,
-    negative: /(?:амбушюр\\p{L}*|насадк\\p{L}*|чехол\\p{L}*|кейс\\p{L}*|зарядн\\p{L}*\\s+кейс|оголовь\\p{L}*|дуг\\p{L}*\\s+для\\s+наушник|кабел\\p{L}*|переходник\\p{L}*|адаптер\\p{L}*|держател\\p{L}*|подставк\\p{L}*|запчаст\\p{L}*|ремонт\\p{L}*|микрофон\\p{L}*|колонк\\p{L}*|саундбар\\p{L}*|speaker\\b|ear\\s*pad|replacement\\s+tips?)/iu,
+    negative: /(?:амбушюр\p{L}*|насадк\p{L}*|чехол\p{L}*|кейс\p{L}*|зарядн\p{L}*\s+кейс|оголовь\p{L}*|дуг\p{L}*\s+для\s+наушник|кабел\p{L}*|переходник\p{L}*|адаптер\p{L}*|держател\p{L}*|подставк\p{L}*|запчаст\p{L}*|ремонт\p{L}*|микрофон\p{L}*|колонк\p{L}*|саундбар\p{L}*|speaker\b|ear\s*pad|replacement\s+tips?)/iu,
   },
   smartphone: {
     positive: /(?:^|[^\p{L}\p{N}])(?:смартфон\p{L}*|мобильн\p{L}+\s+телефон\p{L}*|телефон\p{L}*|iphone|айфон|(?:samsung\s+)?galaxy\s+[a-z]?\d+|redmi\s+(?:note\s*)?\d+|poco\s+[a-z]?\d+|oneplus\s+\d+|pixel\s+\d+|xperia\s+\d+|huawei\s+(?:p|mate|nova|pura)\s*\d+|honor\s+(?:magic|x|v)\s*\d+|xiaomi\s+\d{1,2}(?:\s+t)?)(?=$|[^\p{L}\p{N}])/iu,
