@@ -236,7 +236,7 @@ export function ProductTile({
           >
             {offer.title}
           </Text>
-          {offer.rating != null || offer.ratingCount != null ? (
+          {offer.rating != null ? (
             <View style={{ marginTop: 4 }}>
               <Rating rating={offer.rating} count={offer.ratingCount} />
             </View>
