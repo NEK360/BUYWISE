@@ -1066,3 +1066,33 @@ test('job store evicts finished jobs before running ones at capacity (Stage 6)',
   assert.equal(store.get(finished.id), null, 'oldest finished job is evicted first');
   assert.ok(store.get(third.id));
 });
+
+test('text relevance keeps headphone listings and excludes headphone accessories and adjacent audio products', async () => {
+  const offers = [
+    { source: 'shop', title: 'Наушники Sony WH-1000XM5 беспроводные', price_rub: 29990, currency: 'rub', in_stock: true, url: 'https://shop.example/headphones/1' },
+    { source: 'shop', title: 'JBL Tune 770NC Bluetooth headphones', price_rub: 8990, currency: 'rub', in_stock: true, url: 'https://shop.example/headphones/2' },
+    { source: 'shop', title: 'Apple AirPods Pro 2', price_rub: 18990, currency: 'rub', in_stock: true, url: 'https://shop.example/headphones/3' },
+    { source: 'shop', title: 'Bose QuietComfort Ultra Headphones', price_rub: 32990, currency: 'rub', in_stock: true, url: 'https://shop.example/headphones/4' },
+    { source: 'shop', title: 'Амбушюры для Sony WH-1000XM5', price_rub: 990, currency: 'rub', in_stock: true, url: 'https://shop.example/accessories/1' },
+    { source: 'shop', title: 'Чехол для наушников JBL Tune', price_rub: 490, currency: 'rub', in_stock: true, url: 'https://shop.example/accessories/2' },
+    { source: 'shop', title: 'Зарядный кейс для AirPods Pro', price_rub: 2990, currency: 'rub', in_stock: true, url: 'https://shop.example/accessories/3' },
+    { source: 'shop', title: 'Bluetooth колонка JBL Charge', price_rub: 6990, currency: 'rub', in_stock: true, url: 'https://shop.example/audio/1' },
+    { source: 'shop', title: 'Микрофон для стриминга', price_rub: 4990, currency: 'rub', in_stock: true, url: 'https://shop.example/audio/2' },
+  ];
+  const payload = {
+    ...comparePayload,
+    offers,
+    cheapest: offers[4],
+    cheapest_comparable: offers[4],
+    total_offers: offers.length,
+    source_outcomes: [{ source: 'shop', status: 'ok', offers_returned: offers.length }],
+    sources_queried: ['shop'],
+    sources_ok: ['shop'],
+    complete: true,
+  };
+  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText({ mode: 'text', query: 'наушники' });
+  assert.deepEqual(result.offers.map((offer) => offer.title), offers.slice(0, 4).map((offer) => offer.title));
+  assert.equal(result.cheapest?.title, 'Bose QuietComfort Ultra Headphones', 'cheapest is selected only from relevant retained headphone listings');
+  assert.equal(result.cheapestComparable, null, 'an ear-pad offer cannot become the comparable winner');
+  assert.equal(result.totalOffers, 4);
+});
