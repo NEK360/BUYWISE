@@ -972,7 +972,7 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
           <OfferCard offer={offer}
             favorite={favorites.some((item) => offerKey(item) === offerKey(offer))}
             cartItem={cart.find((item) => offerKey(item.offer) === offerKey(offer))}
-            onDetail={() => onDetail(offer)} onFavorite={() => onFavorite(offer)}
+            onDetail={() => setComparisonOffer(offer)} onFavorite={() => onFavorite(offer)}
             onAddCart={() => onAddCart(offer)} onSimilar={() => onSimilar(offer)}
             onImageAvailability={(state) => onImageAvailability(offer, state)} />
           {index % 12 === 1 && <AdCarousel variant="feed-wide" />}
@@ -1161,6 +1161,7 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
   const itemKeys = useMemo(() => items.map((item) => offerKey(item.offer)), [items]);
   const [selectedKeys, setSelectedKeys] = useState<string[]>(() => itemKeys);
   const [comparisonOpen, setComparisonOpen] = useState(false);
+  const [comparisonOffer, setComparisonOffer] = useState<Offer | null>(null);
   const [compareItems, setCompareItems] = useState<CartItem[]>([]);
   const [activeSource, setActiveSource] = useState<string | null>(null);
   const [sourceOffersData, setSourceOffersData] = useState<BasketSourceOffersResponse | null>(null);
@@ -1210,6 +1211,7 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
     if (selectedItems.length < 2) return;
     const snapshot = [...selectedItems];
     closeSourceOffers();
+    setComparisonOffer(null);
     setCompareItems(snapshot);
     setComparisonOpen(true);
     onCompare(snapshot);
@@ -1273,6 +1275,7 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
 
   function closeComparison() {
     closeSourceOffers();
+    setComparisonOffer(null);
     setComparisonOpen(false);
   }
 
@@ -1432,6 +1435,10 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
             })}
           </section>}
 
+          {comparisonOffer && <OfferDialog offer={comparisonOffer} onClose={() => setComparisonOffer(null)}
+            isFavorite={favorites.some((saved) => offerKey(saved) === offerKey(comparisonOffer))}
+            onFavorite={() => onFavorite(comparisonOffer)} onAddCart={() => onAddCart(comparisonOffer)}
+            onSimilar={() => onSimilar(comparisonOffer)} />}
           {!basketLoading && !basket && !basketError && <div className="basket-compare-empty glass-panel">
             <ShoppingBag size={23} />
             <b>Сравнение ещё не запущено</b>
