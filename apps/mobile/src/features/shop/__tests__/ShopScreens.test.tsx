@@ -69,11 +69,15 @@ describe('FavoritesScreen', () => {
     expect((useRouter() as unknown as { push: jest.Mock }).push).toHaveBeenCalledWith('/search');
   });
 
-  it('lists saved offers', async () => {
+  it('lists saved offers as rows with a heart and an add-to-cart action', async () => {
     useShopStore.setState({ favorites: [fav] });
     await wrap(<FavoritesScreen />);
     expect(await screen.findByText('Наушники X200')).toBeTruthy();
     expect(screen.getByText('1 товар')).toBeTruthy();
+    expect(screen.getByLabelText('Убрать из избранного')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Добавить из избранного в корзину'));
+    expect(useShopStore.getState().cart).toHaveLength(1);
+    expect(useShopStore.getState().cart[0]?.stableKey).toBe(fav.stableKey);
   });
 });
 
