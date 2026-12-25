@@ -162,11 +162,11 @@ export function ProductTile({
           backgroundColor: colors.surface,
           borderWidth: 1,
           borderColor: colors.border,
-          overflow: 'visible',
+          overflow: 'hidden',
         },
       ]}
     >
-      <View style={{ position: 'relative', width: '100%', paddingBottom: 7 }}>
+      <View style={{ position: 'relative', width: '100%' }}>
         <ProductGallery
           images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []}
           onPress={openDetails}
@@ -184,8 +184,8 @@ export function ProductTile({
           style={({ pressed }) => ({
             position: 'absolute',
             zIndex: 4,
-            right: -6,
-            bottom: -7,
+            right: 8,
+            bottom: 8,
             width: 45,
             height: 45,
             borderRadius: 14,
