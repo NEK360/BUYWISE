@@ -1160,13 +1160,15 @@ test('marketplace card enrichment recovers real Avito listing photos and Nix pro
   };
   const caller = fakeCaller((name) => {
     if (name === 'compare_prices') return payload;
-    if (name === 'avito_card') return { photos: [{ url: 'https://90.img.avito.st/image/123.webp', delivered: true }] };
-    if (name === 'nix_card') return { image: 'https://www.nix.ru/images/products/98765.webp' };
+    if (name === 'avito_card') return { availability: 'active', photos: [{ url: 'https://90.img.avito.st/image/123.webp', delivered: true }] };
+    if (name === 'nix_card') return { in_stock: true, image: 'https://www.nix.ru/images/products/98765.webp' };
     return {};
   });
   const result = await new SearchPipeline(caller, null).executeText({ mode: 'text', query: 'наушники Sony WH-1000XM5' });
   assert.equal(result.offers.find((offer) => offer.source === 'avito')?.imageUrl, 'https://90.img.avito.st/image/123.webp');
   assert.equal(result.offers.find((offer) => offer.source === 'nix')?.imageUrl, 'https://www.nix.ru/images/products/98765.webp');
+  assert.equal(result.offers.find((offer) => offer.source === 'avito')?.inStock, true, 'active Avito listings pass the stock guard only after the card confirms availability');
+  assert.equal(result.offers.find((offer) => offer.source === 'nix')?.inStock, true, 'Nix card availability fills the missing search-tile stock field');
   assert.ok(caller.calls.some((call) => call.name === 'avito_card' && call.args.photos === 1));
   assert.ok(caller.calls.some((call) => call.name === 'nix_card'));
 });
