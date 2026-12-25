@@ -651,6 +651,7 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
   const previousModeForPhoto = useRef<SearchMode>(mode);
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 760px)').matches);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const cameraRef = useRef<HTMLInputElement | null>(null);
   const photoRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     const media = window.matchMedia('(max-width: 760px)');
@@ -704,7 +705,8 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
         <button className="primary-button search-submit" type="submit" disabled={loading || (mode === 'photo' ? !image : query.trim().length < (mode === 'text' ? 2 : 3))} aria-label="Найти">
           {loading ? <LoaderCircle className="spin" size={18} /> : <Search size={19} />}
         </button>
-        <input ref={photoRef} className="visually-hidden-file" type="file" accept="image/png,image/webp,image/jpeg,image/bmp,image/gif" capture="environment" onChange={(event) => { onImage(event); setOpen(false); setPhotoDropOpen(false); }} />
+        <input ref={cameraRef} className="visually-hidden-file" type="file" accept="image/png,image/webp,image/jpeg,image/bmp,image/gif" capture="environment" onChange={(event) => { onImage(event); setOpen(false); setPhotoDropOpen(false); }} />
+        <input ref={photoRef} className="visually-hidden-file" type="file" accept="image/png,image/webp,image/jpeg,image/bmp,image/gif" onChange={(event) => { onImage(event); setOpen(false); setPhotoDropOpen(false); }} />
       </div>
       {error && <div className="inline-error" role="alert"><CircleAlert size={16} />{error}</div>}
     </form>
@@ -742,7 +744,10 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
           <span className="photo-dropzone-icon"><Camera size={30} /></span>
           <strong>Перетащите или выберите фото</strong>
           <span>Добавьте изображение товара, чтобы найти предложения магазинов.</span>
-          <button type="button" className="primary-button" onClick={() => photoRef.current?.click()}>Выбрать фото</button>
+          <div className="photo-actions">
+            <button type="button" className="secondary-button" onClick={() => cameraRef.current?.click()}><Camera size={16} />Сделать фото</button>
+            <button type="button" className="primary-button" onClick={() => photoRef.current?.click()}><ImageIcon size={16} />Выбрать фото</button>
+          </div>
           <small>Поддерживаются фото в формате PNG, WEBP, JPG, JPEG, BMP, GIF</small>
         </div>
       </section>
