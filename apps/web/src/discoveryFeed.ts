@@ -91,8 +91,8 @@ function discoveryTokens(value: string): string[] {
 }
 
 export function rankDiscoveryOffers(offers: Offer[], history: SearchHistoryItem[]): Offer[] {
-  const weightedTokens = history.slice(0, 8).map((item, index) => ({
-    weight: 8 - index,
+  const weightedTokens = history.filter(isUsefulHistorySearch).slice(0, 8).map((item, index) => ({
+    weight: Math.pow(4, 7 - index),
     tokens: discoveryTokens(item.label),
   })).filter((item) => item.tokens.length > 0);
 
@@ -100,8 +100,12 @@ export function rankDiscoveryOffers(offers: Offer[], history: SearchHistoryItem[
     const searchable = [
       offer.title, offer.brand ?? '', offer.identity?.brand ?? '', offer.identity?.model ?? '',
     ].join(' ').toLocaleLowerCase('ru-RU').replace(/ё/gu, 'е');
-    const score = weightedTokens.reduce((total, entry) =>
-      total + entry.tokens.reduce((matches, token) => matches + (searchable.includes(token) ? entry.weight : 0), 0), 0);
+    const score = weightedTokens.reduce((total, entry) => {
+      const matched = entry.tokens.filter((token) => searchable.includes(token)).length;
+      // Coverage keeps longer queries from winning merely because they contain more words;
+      // the exponential weight makes the freshest real search the strongest signal.
+      return total + entry.weight * (matched / entry.tokens.length);
+    }, 0);
     return { offer, index, score };
   }).sort((left, right) => right.score - left.score || left.index - right.index)
     .map((entry) => entry.offer);
