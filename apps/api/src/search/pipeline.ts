@@ -264,10 +264,10 @@ export class SearchPipeline {
         } else if (typeof record.in_stock === 'boolean') {
           offer.inStock = record.in_stock;
         }
-        const urls = collectImageUrls(
-          record.photos, record.image, record.image_url, record.imageUrl,
-          record.images, record.pictures, record.photo, record.thumbnail, record.gallery,
-        );
+        const urls = collectImageUrls({
+          photos: record.photos, image: record.image, image_url: record.image_url, imageUrl: record.imageUrl,
+          images: record.images, pictures: record.pictures, photo: record.photo, thumbnail: record.thumbnail, gallery: record.gallery,
+        });
         if (urls.length) {
           offer.imageUrl = urls[0];
           offer.images = urls;
