@@ -142,20 +142,6 @@ export interface ResultFilters {
   stores: string[];
 }
 
-export interface BasketSourceOffersItem {
-  query: string;
-  sourceOutcome: SearchResult['sourceOutcomes'][number] | null;
-  offers: Offer[];
-  checkedAt: string;
-  error: string | null;
-}
-
-export interface BasketSourceOffersResponse {
-  source: string;
-  checkedAt: string;
-  items: BasketSourceOffersItem[];
-}
-
 export interface BasketResult {
   items?: Array<{
     query?: string;

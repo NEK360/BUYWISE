@@ -1,0 +1,110 @@
+import type { Offer, SearchHistoryItem } from './types';
+
+const DEFAULT_DISCOVERY_QUERIES = [
+  'смартфоны', 'беспроводные наушники', 'кроссовки', 'пылесосы', 'кофемашины',
+  'ноутбуки', 'мониторы', 'умные часы', 'планшеты', 'телевизоры',
+];
+
+const CATEGORY_RULES: Array<{ pattern: RegExp; query: string }> = [
+  { pattern: /науш|headphone|earbud|sony|jbl|marshall/iu, query: 'наушники' },
+  { pattern: /кроссов|sneaker|nike|adidas/iu, query: 'кроссовки' },
+  { pattern: /смартфон|телефон|iphone|galaxy|pixel/iu, query: 'смартфоны' },
+  { pattern: /ноутбук|laptop|macbook/iu, query: 'ноутбуки' },
+  { pattern: /пылесос|vacuum/iu, query: 'пылесосы' },
+  { pattern: /кофемаш|coffee.?machine/iu, query: 'кофемашины' },
+  { pattern: /монитор|monitor/iu, query: 'мониторы' },
+  { pattern: /планшет|tablet|ipad/iu, query: 'планшеты' },
+  { pattern: /умные часы|smart.?watch|apple watch/iu, query: 'умные часы' },
+  { pattern: /телевизор|television|smart tv/iu, query: 'телевизоры' },
+];
+
+const STOP_WORDS = new Set([
+  'для', 'и', 'или', 'на', 'в', 'по', 'с', 'со', 'без', 'под', 'над',
+  'купить', 'цена', 'товар', 'товары', 'новый', 'новая', 'новые',
+  'the', 'with', 'for', 'and', 'new', 'buy',
+]);
+
+export function normalizeDiscoveryQuery(value: string): string {
+  return value.trim().replace(/\s+/gu, ' ').slice(0, 180);
+}
+
+function queryKey(value: string): string {
+  return normalizeDiscoveryQuery(value).toLocaleLowerCase('ru-RU').replace(/ё/gu, 'е');
+}
+
+function inferDiscoveryCategory(value: string): string | null {
+  return CATEGORY_RULES.find((rule) => rule.pattern.test(value))?.query ?? null;
+}
+
+function isUsefulHistorySearch(item: SearchHistoryItem): boolean {
+  if (item.mode === 'text') return normalizeDiscoveryQuery(item.label).length >= 2;
+  if (item.mode === 'photo') {
+    const label = normalizeDiscoveryQuery(item.label);
+    return label.length >= 2 && !/^(поиск по фото|фото товара)$/iu.test(label);
+  }
+  return false;
+}
+
+export function buildDiscoveryQueryPlan(history: SearchHistoryItem[]): string[] {
+  const queries: string[] = [];
+  const seen = new Set<string>();
+  const add = (value: string) => {
+    const query = normalizeDiscoveryQuery(value);
+    const key = queryKey(query);
+    if (query.length >= 2 && !seen.has(key) && queries.length < 120) {
+      seen.add(key);
+      queries.push(query);
+    }
+  };
+
+  // History is already newest-first. Actual user intent gets priority;
+  // the complete history is never sent as one server-side profile.
+  for (const item of history.slice(0, 15)) {
+    if (!isUsefulHistorySearch(item)) continue;
+    add(item.label);
+    const category = inferDiscoveryCategory(item.label);
+    if (category) add(category);
+  }
+
+  for (const query of DEFAULT_DISCOVERY_QUERIES) add(query);
+  return queries;
+}
+
+export function buildDiscoveryFollowUpQueries(offers: Offer[]): string[] {
+  const queries = new Set<string>();
+  for (const offer of offers) {
+    const title = normalizeDiscoveryQuery(offer.title);
+    const category = inferDiscoveryCategory(title);
+    const brand = normalizeDiscoveryQuery(offer.brand ?? offer.identity?.brand ?? '');
+    if (brand.length >= 2 && category) queries.add(brand + ' ' + category);
+    else if (brand.length >= 2) queries.add(brand);
+  }
+  return [...queries].slice(0, 40);
+}
+
+function discoveryTokens(value: string): string[] {
+  return value.toLocaleLowerCase('ru-RU')
+    .replace(/ё/gu, 'е')
+    .split(/[^\p{L}\p{N}-]+/u)
+    .map((token) => token.trim())
+    .filter((token) => token.length >= 2 && !STOP_WORDS.has(token));
+}
+
+export function rankDiscoveryOffers(offers: Offer[], history: SearchHistoryItem[]): Offer[] {
+  const weightedTokens = history.slice(0, 8).map((item, index) => ({
+    weight: 8 - index,
+    tokens: discoveryTokens(item.label),
+  })).filter((item) => item.tokens.length > 0);
+
+  return offers.map((offer, index) => {
+    const searchable = [
+      offer.title, offer.brand ?? '', offer.identity?.brand ?? '', offer.identity?.model ?? '',
+    ].join(' ').toLocaleLowerCase('ru-RU').replace(/ё/gu, 'е');
+    const score = weightedTokens.reduce((total, entry) =>
+      total + entry.tokens.reduce((matches, token) => matches + (searchable.includes(token) ? entry.weight : 0), 0), 0);
+    return { offer, index, score };
+  }).sort((left, right) => right.score - left.score || left.index - right.index)
+    .map((entry) => entry.offer);
+}
+
+export const DISCOVERY_REQUEST_INTERVAL_MS = 7_000;

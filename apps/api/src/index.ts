@@ -16,7 +16,6 @@ import { canAccessFeature, featureAccessSnapshot } from './search/entitlements.j
 import { resolveMarketplaceUrl, unsupportedUrlError } from './search/link.js';
 import { normalizeCompareSources, normalizeOfferVerification, parseVerifyOfferInput } from './search/sourceTools.js';
 import { normalizeProductCode, parseCommonOptions, SearchValidationError } from './search/normalize.js';
-import { BasketSourceOffersInputError, collectBasketSourceOffers, parseBasketSourceOffersInput } from './search/basket-source-offers.js';
 import { createVisionProviderFromEnv, validateVisionImage, VisionValidationError } from './search/vision.js';
 import {
   SearchPipelineError,
@@ -456,40 +455,6 @@ app.post<{ Body: { items?: unknown; sources?: unknown; inStockOnly?: unknown } }
       error: marketplace.configured ? 'Не удалось сравнить корзину. Часть магазинов может быть недоступна; попробуйте ещё раз.' : 'MCP-поиск не настроен. Сравнение корзины доступно после подключения ru-marketplace-mcp.',
       code: marketplace.configured ? 'marketplace_unavailable' : 'mcp_not_configured',
     });
-  }
-});
-
-app.post<{ Body: unknown }>('/api/basket/source-offers', {
-  config: { rateLimit: { max: 4, timeWindow: '1 minute' } },
-}, async (request, reply) => {
-  let input;
-  try {
-    input = parseBasketSourceOffersInput(request.body);
-  } catch (error) {
-    if (error instanceof BasketSourceOffersInputError) return reply.code(400).send({ error: error.message, code: error.code });
-    return reply.code(400).send({ error: 'Некорректный запрос предложений площадки.', code: 'invalid_request' });
-  }
-  const controller = new AbortController();
-  const onAborted = () => controller.abort(new Error('Client disconnected'));
-  request.raw.once('aborted', onAborted);
-  try {
-    const result = await collectBasketSourceOffers(
-      input,
-      (query, source, signal) => pipeline.executeText({
-        mode: 'text', query, sources: [source], inStockOnly: true,
-      }, signal),
-      { concurrency: 3, signal: controller.signal },
-    );
-    return reply.send(result);
-  } catch (error) {
-    if (controller.signal.aborted) return reply;
-    request.log.warn(safeErrorFields(error), 'Basket source offers request failed');
-    return reply.code(502).send({
-      error: 'Не удалось получить предложения выбранной площадки. Сравнение корзины сохранено.',
-      code: 'basket_source_offers_unavailable',
-    });
-  } finally {
-    request.raw.off('aborted', onAborted);
   }
 });
 

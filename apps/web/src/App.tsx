@@ -12,6 +12,7 @@ import { productImageStateKey, sortOffersByPhotoAvailability, type ProductImageA
 import { buildSearchApiRequest, buildSimilarProductQuery, searchCoverageView } from './searchApi';
 import { createCartPriceTracking, evaluatePriceCheck, getPriceTrackability, normalizeCartItemTracking, offerKey } from './priceTracking';
 import { applyResultFilters, groupResultOffers } from './results';
+import { buildDiscoveryFollowUpQueries, buildDiscoveryQueryPlan, DISCOVERY_REQUEST_INTERVAL_MS, rankDiscoveryOffers } from './discoveryFeed';
 import {
   loadCart, loadCity, loadFavorites, loadHistory, loadPriceDropNotifications, loadPreferredSources, loadThemeMode,
   recordSearch, saveCart, saveCity, saveFavorites, saveHistory, savePriceDropNotifications, savePreferredSources, saveThemeMode,
@@ -21,11 +22,6 @@ import type {
   ThemeMode, ViewKey, BasketSourceOffersResponse,
 } from './types';
 
-const suggestions = [
-  'Наушники с шумоподавлением',
-  'Робот-пылесос для квартиры',
-  'Кофемашина для дома',
-];
 const currency = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
 const currencyWithKopecks = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const rub = (value: number | null | undefined) => value == null || !Number.isFinite(value) ? '—' : `${(Number.isInteger(value) ? currency : currencyWithKopecks).format(value)} ₽`;
@@ -559,10 +555,11 @@ function App() {
       <main className={`page-content page-${view}`}>
         {view === 'home' && <>
           {!result && <HomeHero onSearch={() => document.getElementById('product-search')?.focus()} />}
-          <SearchPanel mode={mode} setMode={(next) => { setError(''); if (next === 'photo' && !photoSearchAvailable) { setPhotoPaywallOpen(true); return; } setMode(next); }} query={query} setQuery={setQuery} image={image} onImage={handleImage} onRemoveImage={() => setImage(null)} loading={loading} error={error} statusLabel={statusLabel} statusTone={apiStatusTone} sourceInventoryError={sourceInventoryError} city={city} setCity={setCity} onSubmit={searchProducts} onSuggestion={(value) => { setMode('text'); void searchProducts(undefined, value, 'text'); }} />
+          <SearchPanel mode={mode} setMode={(next) => { setError(''); if (next === 'photo' && !photoSearchAvailable) { setPhotoPaywallOpen(true); return; } setMode(next); }} query={query} setQuery={setQuery} image={image} onImage={handleImage} onRemoveImage={() => setImage(null)} loading={loading} error={error} statusLabel={statusLabel} statusTone={apiStatusTone} sourceInventoryError={sourceInventoryError} city={city} setCity={setCity} onSubmit={searchProducts} />
           {loading && <div className="loading-state"><span className="loading-icon"><LoaderCircle size={22} /></span><div><strong>Ищем предложения</strong><span>Собираем ответы доступных магазинов. Полнота поиска будет отмечена по ответам источников.</span></div><div className="loading-line" /></div>}
           {result && <ResultsView result={result} similarContext={similarSearch} offers={matchingOffers} exact={exactOffers} similar={similarOffers} alternatives={alternativeOffers} others={otherOffers} hasBackendClassification={hasBackendClassification} respondedStores={respondedStores} displayedPrice={displayedPrice} filters={filters} onFilters={activateFilter} onFavorite={toggleFavorite} favorites={favorites} onAddCart={addToCart} cart={cart} onDetail={setSelectedOffer} onSimilar={searchSimilarProducts} onRestoreOrigin={restoreOriginOffer} onImageAvailability={setOfferImageAvailability} />}
-          {!result && !loading && <HomeContent history={history} onReplay={replayHistory} onSuggestion={(value) => { setMode('text'); setQuery(value); void searchProducts(undefined, value, 'text'); }} />}
+          {!result && <HomeContent history={history} onReplay={replayHistory} />}
+          <DiscoveryFeed history={history} preferredSources={preferredSources} availableSources={availableSources} favorites={favorites} cart={cart} paused={loading} onDetail={setSelectedOffer} onFavorite={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} />
         </>}
         {view === 'favorites' && <FavoritesView items={favorites} filter={favoriteFilter} setFilter={setFavoriteFilter} sort={favoriteSort} setSort={setFavoriteSort} onDetail={setSelectedOffer} onRemove={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} imageAvailability={imageAvailability} cart={cart} onSearch={() => openView('home')} />}
         {view === 'cart' && <CartView items={cart} total={flatCart} subtotal={cartSubtotal} hasUnknown={cartHasUnknownPrice} notifications={priceDrops} priceChecking={priceChecking} checkProgress={priceCheckProgress} checkMessage={priceCheckMessage} notificationPermission={notificationPermission} onCheckPrices={() => { void checkPrices(true); }} onEnableNotifications={enableBrowserNotifications} onOpenNotification={(notification) => setSelectedOffer(notification.offer)} basket={basketResult} basketLoading={basketLoading} basketError={basketError} basketMode={basketMode} setBasketMode={setBasketMode} recommendedTotal={chosenBasketTotal} onCompare={compareBasket} onAddCart={addToCart} onFavorite={toggleFavorite} favorites={favorites} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} onQty={updateQuantity} onRemove={removeCart} onClear={clearCart} onDetail={setSelectedOffer} onSearch={() => openView('home')} />}
@@ -609,10 +606,10 @@ function HomeHero({ onSearch }: { onSearch: () => void }) {
   </section>;
 }
 
-function SearchPanel({ mode, setMode, query, setQuery, image, onImage, onRemoveImage, loading, error, statusLabel, statusTone, sourceInventoryError, city, setCity, onSubmit, onSuggestion }: {
+function SearchPanel({ mode, setMode, query, setQuery, image, onImage, onRemoveImage, loading, error, statusLabel, statusTone, sourceInventoryError, city, setCity, onSubmit }: {
   mode: SearchMode; setMode: (value: SearchMode) => void; query: string; setQuery: (value: string) => void;
   image: SelectedImage | null; onImage: (event: ChangeEvent<HTMLInputElement>) => void; onRemoveImage: () => void;
-  loading: boolean; error: string; statusLabel: string; statusTone: string; sourceInventoryError: string; city: string; setCity: (value: string) => void; onSubmit: (event?: FormEvent) => void; onSuggestion: (value: string) => void;
+  loading: boolean; error: string; statusLabel: string; statusTone: string; sourceInventoryError: string; city: string; setCity: (value: string) => void; onSubmit: (event?: FormEvent) => void;
 }) {
   const modeInfo = modeOptions.find((item) => item.id === mode)!;
   const Icon = modeInfo.icon;
@@ -643,27 +640,220 @@ function SearchPanel({ mode, setMode, query, setQuery, image, onImage, onRemoveI
         </button>
       </form>
       {error && <div className="inline-error" role="alert"><CircleAlert size={16} />{error}</div>}
-      {mode === 'text' && <div className="suggestions-row"><span>Идеи запроса</span>{suggestions.map((item) => <button className="suggestion-chip" type="button" key={item} onClick={() => onSuggestion(item)}>{item}</button>)}</div>}
       {mode !== 'text' && <p className="mode-hint">{mode === 'photo' ? 'Изображение отправляется в существующий API только после нажатия «Найти предложения».' : mode === 'link' ? 'Поддерживаемый магазин определяет сервер. Ссылка проверяется и обрабатывается действующим API.' : 'Введите точный код или артикул. Неоднозначные номера могут требовать выбора источника.'}</p>}
     </div>
   </section>;
 }
 
-function HomeContent({ history, onReplay, onSuggestion }: { history: SearchHistoryItem[]; onReplay: (item: SearchHistoryItem) => void; onSuggestion: (value: string) => void }) {
+function HomeContent({ history, onReplay }: { history: SearchHistoryItem[]; onReplay: (item: SearchHistoryItem) => void }) {
   return <div className="home-content">
     {history.length > 0 && <section className="home-history section-block"><SectionHeading eyebrow="НА ЭТОМ УСТРОЙСТВЕ" title="Недавние поиски" action={<span className="local-note"><Clock3 size={14} />Локальная история</span>} />
       <div className="history-strip">{history.slice(0, 4).map((item) => <button className="history-chip" key={item.id} onClick={() => onReplay(item)}><span className="history-chip-icon"><Search size={16} /></span><span><b>{item.label}</b><small>{dateText(item.checkedAt)} · {item.mode === 'photo' ? 'по фото' : item.mode === 'link' ? 'по ссылке' : item.mode === 'sku' ? 'по артикулу' : 'по названию'}</small></span><RotateCcw size={15} /></button>)}</div>
     </section>}
-    <section className="discovery-section section-block"><SectionHeading eyebrow="НАЧНИТЕ С ПРОСТОГО" title="Идеи для поиска" description="Это только примеры запросов — предложения и цены появятся лишь после ответа магазинов." />
-      <div className="idea-grid">{[
-        { title: 'Техника для дома', query: 'Техника для дома' , icon: <PackageCheck size={21} /> },
-        { title: 'На каждый день', query: 'Товары для повседневного использования', icon: <ShoppingBag size={21} /> },
-        { title: 'Для рабочего места', query: 'Аксессуары для домашнего рабочего места', icon: <Settings2 size={21} /> },
-      ].map((idea, index) => <button className="idea-card" key={idea.title} onClick={() => onSuggestion(idea.query)}><span className="idea-index">0{index + 1}</span><span className="idea-icon">{idea.icon}</span><b>{idea.title}</b><span>Искать предложения <ArrowRight size={15} /></span></button>)}</div>
-    </section>
-
   </div>;
 }
+
+
+function DiscoveryFeed({ history, preferredSources, availableSources, favorites, cart, paused, onDetail, onFavorite, onAddCart, onSimilar, onImageAvailability }: {
+  history: SearchHistoryItem[];
+  preferredSources: string[];
+  availableSources: string[];
+  favorites: Offer[];
+  cart: CartItem[];
+  paused: boolean;
+  onDetail: (offer: Offer) => void;
+  onFavorite: (offer: Offer) => void;
+  onAddCart: (offer: Offer) => void;
+  onSimilar: (offer: Offer) => void;
+  onImageAvailability: (offer: Offer, state: ProductImageAvailability) => void;
+}) {
+  const [items, setItems] = useState<Offer[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [hasMore, setHasMore] = useState(true);
+  const [completedQueries, setCompletedQueries] = useState(0);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const queryQueue = useRef<string[]>([]);
+  const queuedQueries = useRef<Set<string>>(new Set());
+  const seenOffers = useRef<Set<string>>(new Set());
+  const loadingRef = useRef(false);
+  const lastRequestAt = useRef(0);
+  const resetSignature = useRef('');
+  const requestGeneration = useRef(0);
+  const requestController = useRef<AbortController | null>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const loadNextRef = useRef<() => Promise<void>>(async () => {});
+
+  async function loadNext() {
+    if (loadingRef.current || pausedRef.current) return;
+    const query = queryQueue.current.shift();
+    if (!query) { setHasMore(false); return; }
+    const generation = requestGeneration.current;
+    const controller = new AbortController();
+    requestController.current = controller;
+    loadingRef.current = true;
+    setLoading(true);
+    setError('');
+    try {
+      const elapsed = Date.now() - lastRequestAt.current;
+      const waitMs = Math.max(0, DISCOVERY_REQUEST_INTERVAL_MS - elapsed);
+      if (waitMs > 0) await new Promise((resolve) => window.setTimeout(resolve, waitMs));
+      if (generation !== requestGeneration.current || pausedRef.current) {
+        queryQueue.current.unshift(query);
+        return;
+      }
+      if (preferredSources.length > 0 && availableSources.length === 0) {
+        queryQueue.current.unshift(query);
+        throw new Error('Проверяем доступность выбранных магазинов. Лента продолжит загрузку после ответа API.');
+      }
+      const sources = preferredSources.length
+        ? preferredSources.filter((source) => availableSources.includes(source))
+        : undefined;
+      if (preferredSources.length > 0 && !sources?.length) {
+        queryQueue.current.unshift(query);
+        throw new Error('Сохранённые источники сейчас недоступны. Проверьте настройки магазинов.');
+      }
+      const request = buildSearchApiRequest({ mode: 'text', value: query, sources });
+      lastRequestAt.current = Date.now();
+      const response = await apiFetch(request.endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request.payload),
+        signal: controller.signal,
+      });
+      const data = await readApiJson<SearchResult & { error?: string; message?: string }>(
+        response, 'Не удалось загрузить следующую порцию товаров.',
+      );
+      if (generation !== requestGeneration.current) return;
+      if (response.status === 429) {
+        queryQueue.current.unshift(query);
+        throw new Error('API ограничил частоту поиска. Лента подождёт; повторите загрузку немного позже.');
+      }
+      if (!response.ok) {
+        queryQueue.current.unshift(query);
+        throw new Error(data.error ?? data.message ?? 'Не удалось получить следующую порцию товаров.');
+      }
+      if (!Array.isArray(data.offers)) throw new Error('Сервис вернул ответ без списка товаров.');
+      const returned = data.offers.filter((offer) => offer && typeof offer.title === 'string' && typeof offer.source === 'string');
+      const fresh: Offer[] = [];
+      for (const offer of returned) {
+        const key = offerKey(offer);
+        if (seenOffers.current.has(key)) continue;
+        seenOffers.current.add(key);
+        fresh.push(offer);
+      }
+      if (returned.length > 0) {
+        setItems((current) => rankDiscoveryOffers([...current, ...fresh], history));
+        const related = buildDiscoveryFollowUpQueries(returned).reverse();
+        for (const nextQuery of related) {
+          const key = nextQuery.toLocaleLowerCase('ru-RU').replace(/ё/gu, 'е');
+          if (!queuedQueries.current.has(key) && queryQueue.current.length < 120) {
+            queuedQueries.current.add(key);
+            queryQueue.current.unshift(nextQuery);
+          }
+        }
+      }
+      setCompletedQueries((count) => count + 1);
+      setHasMore(queryQueue.current.length > 0);
+      if (fresh.length === 0 && returned.length === 0) {
+        setError('Этот запрос не вернул карточек. Лента продолжит поиск по следующим запросам.');
+      }
+    } catch (cause) {
+      if (!(cause instanceof DOMException && cause.name === 'AbortError') && !controller.signal.aborted
+        && generation === requestGeneration.current) {
+        setError(cause instanceof Error ? cause.message : 'Не удалось загрузить товары.');
+      }
+    } finally {
+      if (generation === requestGeneration.current) {
+        requestController.current = null;
+        loadingRef.current = false;
+        setLoading(false);
+      }
+    }
+  }
+  loadNextRef.current = loadNext;
+
+  const historySignature = history.map((entry) => [entry.mode, entry.label, entry.submitted].join(':')).join('|');
+  const sourceSignature = preferredSources.join(',');
+  const resetKey = historySignature + '::' + sourceSignature;
+
+  useEffect(() => {
+    if (resetSignature.current === resetKey) return;
+    resetSignature.current = resetKey;
+    requestGeneration.current += 1;
+    requestController.current?.abort();
+    requestController.current = null;
+    loadingRef.current = false;
+    queryQueue.current = buildDiscoveryQueryPlan(history);
+    queuedQueries.current = new Set(queryQueue.current.map((query) => query.toLocaleLowerCase('ru-RU').replace(/ё/gu, 'е')));
+    seenOffers.current.clear();
+    lastRequestAt.current = 0;
+    setItems([]);
+    setLoading(false);
+    setError('');
+    setCompletedQueries(0);
+    setHasMore(true);
+    if (!pausedRef.current) void loadNextRef.current();
+  }, [resetKey]);
+
+  const wasPaused = useRef(paused);
+  useEffect(() => {
+    if (paused) {
+      requestGeneration.current += 1;
+      requestController.current?.abort();
+      requestController.current = null;
+      loadingRef.current = false;
+      setLoading(false);
+    } else if (wasPaused.current && !paused && items.length === 0 && hasMore) {
+      void loadNextRef.current();
+    }
+    wasPaused.current = paused;
+  }, [paused, items.length, hasMore]);
+
+  useEffect(() => {
+    const target = sentinelRef.current;
+    if (!target || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void loadNextRef.current();
+    }, { rootMargin: '700px 0px' });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, []);
+
+  const recommended = history.some((entry) => entry.mode === 'text' || (entry.mode === 'photo' && !/^поиск по фото$/iu.test(entry.label)));
+  return <section className="discovery-feed section-block" aria-busy={loading}>
+    <div className="discovery-feed-heading">
+      <div>
+        <span className="eyebrow">{recommended ? 'НА ОСНОВЕ ВАШИХ ПОИСКОВ' : 'ПОИСК ПО МАГАЗИНАМ'}</span>
+        <h2>{recommended ? 'Подобрано для вас' : 'Товары из магазинов'}</h2>
+        <p>{recommended
+          ? 'Сначала показываем товары по вашим недавним запросам, затем расширяем подборку по брендам и категориям найденных товаров.'
+          : 'Карточки поступают из ответов доступных магазинов. По мере прокрутки BUYWISE загружает новые запросы.'}</p>
+      </div>
+      <span className="discovery-local-note"><ShieldCheck size={14} />История поисков хранится на этом устройстве</span>
+    </div>
+    {items.length > 0
+      ? <div className="offer-grid discovery-offer-grid">{items.map((offer) => <OfferCard key={offerKey(offer)} offer={offer}
+          favorite={favorites.some((item) => offerKey(item) === offerKey(offer))}
+          cartItem={cart.find((item) => offerKey(item.offer) === offerKey(offer))}
+          onDetail={() => onDetail(offer)} onFavorite={() => onFavorite(offer)}
+          onAddCart={() => onAddCart(offer)} onSimilar={() => onSimilar(offer)}
+          onImageAvailability={(state) => onImageAvailability(offer, state)} />)}</div>
+      : !loading && <EmptyState icon={<PackageSearch size={24} />} title="Подбираем товары" description="Сначала запрашиваем реальные предложения у доступных магазинов. Демонстрационные товары в обычной версии не добавляются." />}
+    }
+    {error && <div className="notice notice-info discovery-feed-notice" role="status"><CircleAlert size={16} /><p>{error}</p></div>}
+    <div className="discovery-feed-more" ref={sentinelRef}>
+      {loading
+        ? <span className="discovery-feed-loading"><LoaderCircle className="spin" size={17} />Загружаем товары из магазинов…</span>
+        : hasMore
+          ? <button type="button" className="secondary-button" onClick={() => void loadNextRef.current()}>Загрузить ещё товары <ArrowDownUp size={15} /></button>
+          : <p>{items.length ? 'Показаны все новые предложения, которые удалось получить по текущей подборке. Выполните новый поиск, чтобы расширить рекомендации.' : 'Пока нет новых предложений от доступных магазинов.'}</p>}
+      {completedQueries > 0 && <small>Проверено поисковых запросов: {completedQueries} · уникальных карточек: {items.length}</small>}
+    </div>
+  </section>;
+}
+
 
 const SOURCE_STATUS_LABELS: Record<string, string> = {
   ok: 'Ответил', success: 'Ответил', blocked: 'Заблокирован', rate_limited: 'Лимит запросов',
