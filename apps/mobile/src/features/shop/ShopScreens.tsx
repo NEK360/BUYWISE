@@ -240,8 +240,7 @@ export function CartScreen() {
   const window = useWindowDimensions();
   const gap = theme.spacing.sm;
   const gridWidth = window.width - theme.spacing.screen * 2;
-  const columns = Math.max(2, Math.floor((gridWidth + gap) / (185 + gap)));
-  const tileWidth = (gridWidth - gap * (columns - 1)) / columns;
+  const tileWidth = gridWidth;
   const knownPrices = cart.filter((l) => l.priceRub !== null && l.priceRub !== undefined);
   const unknownCount = cart.length - knownPrices.length;
   const knownTotal = knownPrices.reduce((sum, l) => sum + (l.priceRub as number) * l.qty, 0);
