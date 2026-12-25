@@ -163,7 +163,7 @@ export function collectImageUrls(...values: unknown[]): string[] {
         parsed.protocol = 'https:';
       }
       if (parsed.protocol !== 'https:') return;
-      if (/\\.(?:mp4|webm|mov|m3u8)(?:$|[?#])/i.test(parsed.pathname + parsed.search)) return;
+      if (/\.(?:mp4|webm|mov|m3u8)(?:$|[?#])/i.test(parsed.pathname + parsed.search)) return;
       unique.add(parsed.toString());
     } catch {
       // Invalid, relative, or unsupported image values are not exposed.
@@ -181,7 +181,7 @@ export function collectImageUrls(...values: unknown[]): string[] {
     }
     if (typeof value !== 'object') return;
     for (const [rawKey, nested] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
-      const key = rawKey.toLowerCase().replace(/[-_\\s]/g, '');
+      const key = rawKey.toLowerCase().replace(/[-_\s]/g, '');
       const imageField = !IMAGE_EXCLUDED_FIELD_PATTERN.test(key)
         && (IMAGE_CONTAINER_KEYS.has(key) || IMAGE_FIELD_TOKEN_PATTERN.test(key) || IMAGE_FIELD_PATTERN.test(rawKey));
       if (imageField) visit(nested, depth + 1, true);
