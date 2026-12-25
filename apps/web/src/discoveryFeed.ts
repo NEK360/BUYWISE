@@ -3,6 +3,10 @@ import type { Offer, SearchHistoryItem } from './types';
 const DEFAULT_DISCOVERY_QUERIES = [
   'смартфоны', 'беспроводные наушники', 'кроссовки', 'пылесосы', 'кофемашины',
   'ноутбуки', 'мониторы', 'умные часы', 'планшеты', 'телевизоры',
+  'портативные колонки', 'игровые клавиатуры', 'игровые мыши', 'роутеры',
+  'электронные книги', 'холодильники', 'стиральные машины', 'посудомоечные машины',
+  'микроволновые печи', 'блендеры', 'фены', 'куртки', 'джинсы',
+  'спортивная одежда', 'сумки', 'рюкзаки', 'товары для дома',
 ];
 
 const CATEGORY_RULES: Array<{ pattern: RegExp; query: string }> = [
@@ -16,6 +20,23 @@ const CATEGORY_RULES: Array<{ pattern: RegExp; query: string }> = [
   { pattern: /планшет|tablet|ipad/iu, query: 'планшеты' },
   { pattern: /умные часы|smart.?watch|apple watch/iu, query: 'умные часы' },
   { pattern: /телевизор|television|smart tv/iu, query: 'телевизоры' },
+  { pattern: /колонк|speaker/iu, query: 'портативные колонки' },
+  { pattern: /клавиатур|keyboard/iu, query: 'игровые клавиатуры' },
+  { pattern: /мышь|мышк|mouse/iu, query: 'игровые мыши' },
+  { pattern: /роутер|router|wi-?fi/iu, query: 'роутеры' },
+  { pattern: /электронн.*книг|e-?reader|kindle/iu, query: 'электронные книги' },
+  { pattern: /холодильник|refrigerator/iu, query: 'холодильники' },
+  { pattern: /стиральн.*машин|washing machine/iu, query: 'стиральные машины' },
+  { pattern: /посудомоечн.*машин|dishwasher/iu, query: 'посудомоечные машины' },
+  { pattern: /микроволн|microwave/iu, query: 'микроволновые печи' },
+  { pattern: /блендер|blender/iu, query: 'блендеры' },
+  { pattern: /фен|hair.?dryer/iu, query: 'фены' },
+  { pattern: /куртк|jacket/iu, query: 'куртки' },
+  { pattern: /джинс|jeans/iu, query: 'джинсы' },
+  { pattern: /спортивн.*одежд|sportswear/iu, query: 'спортивная одежда' },
+  { pattern: /сумк|handbag|tote/iu, query: 'сумки' },
+  { pattern: /рюкзак|backpack/iu, query: 'рюкзаки' },
+  { pattern: /товар.*дом|home.?goods/iu, query: 'товары для дома' },
 ];
 
 const STOP_WORDS = new Set([
