@@ -235,9 +235,9 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
   } : null;
   const unitPriceUnit = str(item.unit_price_unit, item.unitPriceUnit);
   const imageUrls = collectImageUrls(
-    item.image_url, item.imageUrl, item.image_urls, item.imageUrls, item.images,
-    item.image, item.picture, item.pictures, item.photo, item.photos, item.thumbnail, item.thumbnails,
-    item.thumb, item.preview, item.previews, item.gallery, item.tileImage, item.tile_image,
+    item.image_url, item.imageUrl, item.image, item.picture, item.tileImage, item.tile_image,
+    item.image_urls, item.imageUrls, item.images, item.pictures, item.photo, item.photos,
+    item.thumbnail, item.thumbnails, item.thumb, item.preview, item.previews, item.gallery,
   );
   return {
     id: [source.toLowerCase(), url ?? title.toLowerCase(), priceRub ?? 'unknown', index].join(':'),
