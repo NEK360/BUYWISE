@@ -142,7 +142,7 @@ const IMAGE_VALUE_KEYS = new Set([
 ]);
 const MAX_PRODUCT_IMAGES = 12;
 const IMAGE_FIELD_PATTERN = /(?:^|[_-])(?:image|img|photo|picture|pic|thumbnail|thumb|preview|gallery|tileimage|coverimage)(?:$|[_-])/i;
-const IMAGE_FIELD_TOKEN_PATTERN = /^(?:image|img|photo|picture|pic|thumbnail|thumb|preview|gallery|tileimage|coverimage)(?:url|urls|src|source|link|href|path|file|files|list|items|data)?$/i;
+const IMAGE_FIELD_TOKEN_PATTERN = /^(?:[a-z0-9]*(?:image|img|photo|picture|pic|thumbnail|thumb|preview|gallery|tileimage|coverimage)[a-z0-9]*)$/i;
 const IMAGE_EXCLUDED_FIELD_PATTERN = /(?:avatar|seller|merchant|shop|logo|icon|badge|author|review|video)/i;
 
 /**
