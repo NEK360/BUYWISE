@@ -195,6 +195,7 @@ jobs:
         env:
           BUYWISE_MCP_CAPTURE_FIXTURE: ${{ github.workspace }}/apps/api/test/fixtures/mcp-currency-provenance-structured-content.json
           BUYWISE_MCP_CAPTURE_PROOF: ${{ runner.temp }}/stage10-7-mcp-capture-proof.json
+          BUYWISE_MCP_EXPECTED_UPSTREAM_SHA: ${{ steps.pin.outputs.sha }}
         shell: bash
         run: |
           set +e
