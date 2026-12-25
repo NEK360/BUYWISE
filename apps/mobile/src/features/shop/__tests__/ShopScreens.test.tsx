@@ -95,14 +95,13 @@ describe('CartScreen', () => {
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1);
   });
 
-  it('supports quantity changes and removal', async () => {
+  it('shows a centered buy action without quantity controls and keeps removal', async () => {
     useShopStore.setState({ cart: [wbPriced] });
     await wrap(<CartScreen />);
     expect(await screen.findByText('Наушники X200')).toBeTruthy();
-    await fireEvent.press(screen.getAllByLabelText('Увеличить количество')[0]!);
-    expect(useShopStore.getState().cart[0]?.qty).toBe(3);
-    await fireEvent.press(screen.getAllByLabelText('Уменьшить количество')[0]!);
-    expect(useShopStore.getState().cart[0]?.qty).toBe(2);
+    expect(screen.getByLabelText('Купить в магазине')).toBeTruthy();
+    expect(screen.queryByLabelText('Увеличить количество')).toBeNull();
+    expect(screen.queryByLabelText('Уменьшить количество')).toBeNull();
     await fireEvent.press(screen.getByLabelText('Удалить из корзины'));
     expect(useShopStore.getState().cart).toHaveLength(0);
   });
