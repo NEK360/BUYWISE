@@ -803,3 +803,6 @@
 }
 
 @media(max-width:760px){.page-cart{padding-bottom:190px}}
+
+/* Product detail opened from marketplace results must layer above the comparison sheet. */
+.basket-compare-screen .dialog-backdrop{z-index:150}
