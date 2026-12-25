@@ -648,6 +648,7 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
   const [open, setOpen] = useState(false);
   const [photoDropOpen, setPhotoDropOpen] = useState(false);
   const [isDraggingPhoto, setIsDraggingPhoto] = useState(false);
+  const previousModeForPhoto = useRef<SearchMode>(mode);
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 760px)').matches);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const photoRef = useRef<HTMLInputElement | null>(null);
@@ -670,10 +671,16 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
         : compact ? 'Поиск' : 'Найти на BUYWISE';
   const choosePhoto = () => {
     if (!photoSearchAvailable) { onPhotoUnavailable(); return; }
+    previousModeForPhoto.current = mode;
     setMode('photo');
     setQuery('');
     setOpen(false);
     setPhotoDropOpen(true);
+  };
+  const closePhotoDrop = () => {
+    setPhotoDropOpen(false);
+    setIsDraggingPhoto(false);
+    if (!image) setMode(previousModeForPhoto.current);
   };
   const selectDroppedPhoto = (file: File) => {
     const target = { files: [file], value: '' } as unknown as HTMLInputElement;
@@ -719,11 +726,11 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
       </section>
       <p className="search-dropdown-footnote">Один поиск: по названию, фотографии, ссылке или артикулу.</p>
     </div>}
-    {photoDropOpen && <div className="photo-upload-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPhotoDropOpen(false); }}>
+    {photoDropOpen && <div className="photo-upload-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closePhotoDrop(); }}>
       <section className="photo-upload-dialog" role="dialog" aria-modal="true" aria-label="Найти товары по фото">
         <div className="photo-upload-heading">
           <div><span className="eyebrow">ПОИСК BUYWISE</span><h2>Найти товары по фото</h2></div>
-          <button type="button" className="icon-quiet" onClick={() => setPhotoDropOpen(false)} aria-label="Закрыть окно"><X size={20} /></button>
+          <button type="button" className="icon-quiet" onClick={closePhotoDrop} aria-label="Закрыть окно"><X size={20} /></button>
         </div>
         <div
           className={'photo-dropzone' + (isDraggingPhoto ? ' is-dragging' : '')}
