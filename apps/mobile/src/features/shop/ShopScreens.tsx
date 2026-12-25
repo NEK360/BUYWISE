@@ -87,13 +87,18 @@ export function FavoritesScreen() {
                     borderColor: theme.colors.border,
                   }}
                 >
-                  <ProductGallery
-                    images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []}
-                    onPress={() => openOffer(offer)}
-                    width={imageWidth}
-                    height={imageWidth}
-                    radius={theme.radii.md}
-                  />
+                  <View style={{ position: 'relative' }}>
+                    <ProductGallery
+                      images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []}
+                      onPress={() => openOffer(offer)}
+                      width={imageWidth}
+                      height={imageWidth}
+                      radius={theme.radii.md}
+                    />
+                    <View style={{ position: 'absolute', top: 0, right: 0 }}>
+                      <FavoriteButton active={isFavorite(offer.stableKey)} onPress={() => toggleFavorite(offer)} size={30} />
+                    </View>
+                  </View>
                   <View style={{ flex: 1, minWidth: 0, justifyContent: 'space-between', gap: theme.spacing.sm }}>
                     <View style={{ minWidth: 0, paddingRight: 34 }}>
                       <PriceLabel value={offer.priceRub} size="md" />
@@ -106,7 +111,15 @@ export function FavoritesScreen() {
                       {offer.inStock === false ? <Text style={[theme.typography.caption, { color: theme.colors.error, marginTop: 3 }]}>Нет в наличии</Text> : null}
                       {offer.rating != null ? <Text style={[theme.typography.caption, { color: theme.colors.textSecondary, marginTop: 3 }]}>{offer.rating.toFixed(1).replace('.', ',')}{offer.ratingCount != null ? ` · ${offer.ratingCount} оценок` : ''}</Text> : null}
                     </View>
-                    <View style={{ alignItems: 'center', justifyContent: 'center' }}>
+                    <View style={{ alignItems: 'center', justifyContent: 'center', gap: theme.spacing.xs }}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Похожие товары"
+                        onPress={() => searchSimilar(offer)}
+                        style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1, paddingVertical: 3 })}
+                      >
+                        <Text style={[theme.typography.caption, { color: theme.colors.accent }]}>Похожие товары</Text>
+                      </Pressable>
                       <AddToCartButton
                         variant="compact"
                         label="В корзину"
@@ -115,17 +128,6 @@ export function FavoritesScreen() {
                       />
                     </View>
                   </View>
-                  <View style={{ position: 'absolute', top: 3, right: 3, zIndex: 2 }}>
-                    <FavoriteButton active={isFavorite(offer.stableKey)} onPress={() => toggleFavorite(offer)} size={30} />
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Похожие товары"
-                    onPress={() => searchSimilar(offer)}
-                    style={{ position: 'absolute', bottom: 8, left: imageWidth + theme.spacing.md + theme.spacing.sm }}
-                  >
-                    <Text style={[theme.typography.caption, { color: theme.colors.accent }]}>Похожие</Text>
-                  </Pressable>
                 </View>
               );
             })}
@@ -282,7 +284,7 @@ export function CartScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <View style={{ paddingTop: insets.top + 8 }}>
-        <ScreenHeader title="Корзина" subtitle={cart.length ? `${groups.length} ${groups.length === 1 ? 'магазин' : 'магазина'} · ${cart.length} товаров` : undefined} />
+        <ScreenHeader title="Корзина" subtitle={cart.length ? `${groups.length} ${groups.length === 1 ? 'магазин' : 'магазина'} · ${cart.length} ${cart.length === 1 ? 'товар' : cart.length < 5 ? 'товара' : 'товаров'}` : undefined} />
       </View>
       <ScrollView
         showsVerticalScrollIndicator={false}
