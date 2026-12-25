@@ -801,3 +801,5 @@
   .cart-compare-dock-copy{max-width:42%}
   .cart-compare-dock-copy b,.cart-compare-dock-copy small{overflow-wrap:anywhere}
 }
+
+@media(max-width:760px){.page-cart{padding-bottom:190px}}
