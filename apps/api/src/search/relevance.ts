@@ -61,6 +61,21 @@ export function diagnoseProductCategory(offer: NormalizedOffer, productType: str
   if (!rule) return 'accepted';
   if (NON_PRODUCT_MENTION.test(text)) return 'excluded_category_negative';
 
+  // When the user names an iPhone generation, a generic brand-only listing
+  // is not enough to claim it belongs to that generation. Keep Pro/Max variants
+  // of the requested generation, but reject "Apple iPhone" without a model.
+  if (productType === 'smartphone') {
+    const requestedIphoneGeneration = /(?:iphone|айфон)\\s*(\\d{1,2})(?![\\p{L}\\p{N}])/iu.exec(query);
+    if (requestedIphoneGeneration) {
+      const generation = requestedIphoneGeneration[1];
+      const hasRequestedGeneration = new RegExp(
+        `(?:iphone|айфон)\\\\s*${generation}(?![\\\\p{L}\\\\p{N}])`,
+        'iu',
+      ).test(text);
+      if (!hasRequestedGeneration) return 'excluded_category_positive';
+    }
+  }
+
   if (faceCreamRequested) {
     const faceCream = /(?:крем\p{L}*\s+(?:для\s+лица|лицевой)|face\s+creams?|facial\s+creams?|face\s+moisturi[sz](?:er|ing)(?:\s+cream)?|facial\s+moisturi[sz](?:er|ing)(?:\s+cream)?)/iu;
     const nonFaceCream = /(?:крем\p{L}*\s+(?:для\s+(?:рук|тела|ног)|для\s+загара)|гель\p{L}*|сыворотк\p{L}*|маск\p{L}*|лосьон\p{L}*|тоник\p{L}*|тональн\p{L}*|скраб\p{L}*)/iu;
