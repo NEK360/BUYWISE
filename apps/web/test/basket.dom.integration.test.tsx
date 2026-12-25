@@ -110,9 +110,22 @@ test('synthetic DOM end-to-end: compare, duplicate quantity guard, error recover
     });
     assert.equal(JSON.parse(dom.window.localStorage.getItem('buywise-cart-v2') ?? '[]').length, 2);
 
+    // Selection checkboxes gate comparison: a single selected item is not enough.
+    await act(async () => {
+      const selectionInputs = [...dom.window.document.querySelectorAll<HTMLInputElement>('article.cart-line .cart-item-select input')];
+      assert.equal(selectionInputs.length, 2, 'each cart row exposes its own selection checkbox');
+      selectionInputs[0]!.click();
+      await turn();
+      assert.equal(compareButton(dom.window.document).disabled, true, 'comparison requires at least two selected items');
+      selectionInputs[0]!.click();
+      await turn();
+      assert.equal(compareButton(dom.window.document).disabled, false, 'all selected items restore comparison availability');
+    });
+
     // Scenario 1 + 4 + 5 + 6 + 7 + 10: real React UI sends two distinct names,
-    // renders the controlled partial response, and does not invent delivery/fees/final total.
+    // opens the full-screen comparison page, and does not invent delivery/fees/final total.
     await act(async () => { compareButton(dom.window.document).click(); await turn(); await turn(); });
+    assert.ok(dom.window.document.querySelector('.basket-compare-screen'), 'comparison opens in a dedicated full-screen layer');
     assert.equal(requests.length, 1, 'one UI action should create one HTTP request');
     assert.deepEqual(requests[0]?.body?.items, [itemA.title, itemB.title]);
     assert.match(dom.window.document.body.textContent ?? '', /Не найдены: Тестовый кофе/);
