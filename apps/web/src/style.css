@@ -465,3 +465,139 @@
   backdrop-filter:blur(40px) saturate(180%);
   -webkit-backdrop-filter:blur(40px) saturate(180%);
 }
+
+
+/* Release responsive pass: keep cart rows readable at phone, tablet and desktop widths. */
+.cart-items-grid{
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:10px;
+  padding:10px;
+}
+.cart-line{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(112px,220px) 36px;
+  align-items:center;
+  gap:clamp(8px,1.4vw,16px);
+  min-width:0;
+  padding:clamp(9px,1.2vw,14px);
+}
+.cart-line .quantity-control,
+.cart-line .line-total{display:none!important}
+.cart-product-cell{
+  grid-column:1;
+  min-width:0;
+  display:grid;
+  grid-template-columns:clamp(88px,11vw,132px) minmax(0,1fr);
+  gap:clamp(9px,1.4vw,14px);
+}
+.cart-thumbnail{
+  width:100%;
+  height:auto;
+  aspect-ratio:1 / 1;
+  min-width:0;
+  object-fit:contain;
+}
+.cart-product-copy{min-width:0;padding-right:24px}
+.cart-line-title{overflow-wrap:anywhere}
+.cart-buy-action{
+  grid-column:2;
+  min-width:0;
+  width:100%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+.cart-buy-link{
+  width:100%;
+  max-width:220px;
+  min-width:0;
+  min-height:44px;
+  padding:0 12px;
+  white-space:normal;
+  text-align:center;
+}
+.cart-line .remove-line{
+  position:absolute;
+  top:8px;
+  right:8px;
+  z-index:2;
+  justify-self:end;
+  width:34px;
+  height:34px;
+}
+@media(min-width:761px) and (max-width:1023px){
+  .cart-line{grid-template-columns:minmax(0,1fr) minmax(112px,176px) 34px;gap:9px}
+  .cart-product-cell{grid-template-columns:104px minmax(0,1fr);gap:10px}
+  .cart-buy-link{max-width:176px}
+}
+@media(max-width:760px){
+  .cart-line{
+    grid-template-columns:minmax(0,1fr);
+    gap:10px;
+    padding:9px;
+    border-radius:16px;
+  }
+  .cart-product-cell{
+    grid-column:1;
+    grid-template-columns:clamp(84px,27vw,104px) minmax(0,1fr);
+    align-items:start;
+    gap:10px;
+  }
+  .cart-thumbnail{width:100%;height:auto;aspect-ratio:1 / 1}
+  .cart-product-copy{padding-right:30px;gap:4px}
+  .cart-line-price{font-size:clamp(16px,4.6vw,19px)}
+  .cart-line-title{font-size:clamp(11px,3vw,13px);line-height:1.4}
+  .cart-line-source{font-size:9px;overflow-wrap:anywhere}
+  .cart-buy-action{grid-column:1;justify-self:center;width:100%;padding:0 4px}
+  .cart-buy-link{width:100%;max-width:230px;min-height:44px;border-radius:12px}
+  .cart-line .remove-line{top:7px;right:7px;width:32px;height:32px}
+}
+@media(max-width:360px){
+  .cart-items-grid{padding:7px;gap:8px}
+  .cart-line{padding:8px;gap:8px}
+  .cart-product-cell{grid-template-columns:84px minmax(0,1fr);gap:8px}
+  .cart-line-title{font-size:11px}
+  .cart-buy-link{min-height:42px}
+}
+
+/* Horizontal favorites remain fluid instead of reserving unused card space. */
+.favorites-grid .offer-card{
+  grid-template-columns:clamp(112px,14vw,176px) minmax(0,1fr);
+  min-width:0;
+}
+.favorites-grid .offer-card-content{min-width:0}
+.favorites-grid .offer-title{overflow-wrap:anywhere}
+@media(max-width:760px){
+  .favorites-grid .offer-card{grid-template-columns:clamp(88px,30vw,112px) minmax(0,1fr)}
+  .favorites-grid .offer-visual{min-width:0}
+  .favorites-grid .offer-card-content{min-width:0}
+}
+@media(max-width:340px){
+  .offer-grid,.discovery-offer-grid{grid-template-columns:minmax(0,1fr)}
+  .offer-card-content{padding:10px 11px 12px}
+  .offer-title{font-size:12px}
+}
+
+/* Scale the discovery canvas as screens get wider so 7/8-column layouts
+   actually have enough room for readable cards. */
+@media(min-width:1760px){
+  :root{--page-width:1640px}
+  .page-home .discovery-offer-grid{grid-template-columns:repeat(7,minmax(0,1fr));gap:13px}
+}
+@media(min-width:2050px){
+  :root{--page-width:1880px}
+  .page-home .discovery-offer-grid{grid-template-columns:repeat(8,minmax(0,1fr));gap:14px}
+}
+
+/* Keep the recent-search backdrop softly blurred without an expensive 40px filter. */
+.search-dropdown{
+  backdrop-filter:blur(18px) saturate(150%);
+  -webkit-backdrop-filter:blur(18px) saturate(150%);
+}
+@media(max-width:760px){
+  .search-dropdown{
+    backdrop-filter:blur(14px) saturate(145%);
+    -webkit-backdrop-filter:blur(14px) saturate(145%);
+  }
+}
