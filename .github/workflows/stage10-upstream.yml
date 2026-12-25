@@ -206,7 +206,7 @@ jobs:
           BUYWISE_MCP_EXPECTED_UPSTREAM_SHA: ${{ steps.pin.outputs.sha }}
         shell: bash
         run: |
-          set +e
+          set -euo pipefail
           timeout --signal=INT --kill-after=30s 5m node --import tsx --test apps/api/test/mcp-currency-provenance.integration.ts 2>&1 | tee "$RUNNER_TEMP/stage10-7-api-integration.log"
 
       - name: Upload MCP capture and call_tool proof
