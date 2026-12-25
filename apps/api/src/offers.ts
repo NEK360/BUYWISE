@@ -132,28 +132,59 @@ const httpsOnly = (value: string | null): string | null => {
  * CDN host to HTTPS; reject every other HTTP host rather than allowing mixed
  * content or guessing that an arbitrary host supports TLS.
  */
+const IMAGE_CONTAINER_KEYS = new Set([
+  'image', 'imageurl', 'imageurls', 'images', 'picture', 'pictures', 'photo', 'photos',
+  'thumbnail', 'thumbnails', 'thumb', 'preview', 'previews', 'gallery', 'tileimage',
+]);
+const IMAGE_VALUE_KEYS = new Set([
+  'url', 'src', 'href', 'link', 'original', 'large', 'medium', 'small', 'full', 'highres',
+  'imageurl', 'image_url', 'thumbnail', 'preview',
+]);
+const MAX_PRODUCT_IMAGES = 12;
+
+/**
+ * Extract only URLs nested under explicitly image-named fields. Marketplace
+ * payloads differ: some send strings, others objects such as {image:{link}},
+ * {images:[{url}]} or {tileImage:{items:[{image:{link}}]}}. Do not recursively
+ * scrape arbitrary product data, descriptions or seller metadata for URLs.
+ */
 function collectImageUrls(...values: unknown[]): string[] {
-  const candidates: unknown[] = [];
-  for (const value of values) {
-    if (Array.isArray(value)) candidates.push(...value);
-    else candidates.push(value);
-  }
   const unique = new Set<string>();
-  for (const value of candidates) {
-    if (typeof value !== 'string' || !value.trim()) continue;
+  const addUrl = (value: unknown) => {
+    if (typeof value !== 'string' || !value.trim() || unique.size >= MAX_PRODUCT_IMAGES) return;
     const raw = value.trim().startsWith('//') ? `https:${value.trim()}` : value.trim();
     try {
       const parsed = new URL(raw);
-      if (parsed.username || parsed.password) continue;
+      if (parsed.username || parsed.password) return;
       if (parsed.protocol === 'http:' && parsed.hostname.toLowerCase() === 'avatars.mds.yandex.net') {
         parsed.protocol = 'https:';
       }
-      if (parsed.protocol !== 'https:') continue;
+      if (parsed.protocol !== 'https:') return;
+      if (/\\.(?:mp4|webm|mov|m3u8)(?:$|[?#])/i.test(parsed.pathname + parsed.search)) return;
       unique.add(parsed.toString());
     } catch {
       // Invalid, relative, or unsupported image values are not exposed.
     }
-  }
+  };
+  const visit = (value: unknown, depth: number, imageContext: boolean): void => {
+    if (depth > 5 || unique.size >= MAX_PRODUCT_IMAGES || value == null) return;
+    if (typeof value === 'string') {
+      if (imageContext) addUrl(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value.slice(0, 30)) visit(item, depth + 1, imageContext);
+      return;
+    }
+    if (typeof value !== 'object') return;
+    for (const [rawKey, nested] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
+      const key = rawKey.toLowerCase().replace(/[-_\\s]/g, '');
+      if (IMAGE_CONTAINER_KEYS.has(key)) visit(nested, depth + 1, true);
+      else if (imageContext && IMAGE_VALUE_KEYS.has(key)) visit(nested, depth + 1, true);
+    }
+  };
+
+  for (const value of values) visit(value, 0, true);
   return [...unique];
 }
 
