@@ -199,14 +199,15 @@ export function HomeScreen() {
       <Modal visible={introOpen} transparent animationType="fade" onRequestClose={() => { markSearchIntroSeen(); setIntroOpen(false); }}>
         <View style={{ flex: 1, backgroundColor: '#0009', justifyContent: 'center', padding: spacing.lg }}>
           <View style={{ padding: spacing.xl, borderRadius: radii.xl, backgroundColor: colors.surface, gap: spacing.md }}>
-            <Text style={typography.title2}>Один поиск — четыре способа</Text>
-            <Text style={typography.bodySm}>BUYWISE помогает искать товары:</Text>
+            <Text style={typography.title2}>Поиск BUYWISE</Text>
+            <Text style={typography.bodySm}>Товары можно искать по названию, фотографии, ссылке или артикулу:</Text>
             {SEARCH_MODES.map((item) => <View key={item.label} accessibilityRole="button" accessibilityLabel={item.label} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
               <Icon name={item.icon} size={19} color={colors.accent} />
               <View style={{ flex: 1 }}><Text style={typography.headline}>{item.label}</Text>
                 <Text style={typography.caption}>{item.label === 'Текст' ? 'По названию, бренду или модели' : item.label === 'Фото' ? 'Камерой или из галереи' : item.label === 'Ссылка' ? 'По ссылке на товар' : 'По артикулу или коду'}</Text>
               </View>
             </View>)}
+            <Text style={typography.caption}>Автомобильные объявления будут в отдельном режиме после подключения API площадок. Сейчас этот поиск ещё не активен.</Text>
             <Text style={typography.caption}>История запросов и просмотренные товары хранятся на устройстве.</Text>
             <Pressable onPress={() => { markSearchIntroSeen(); setIntroOpen(false); }} style={{ minHeight: 50, borderRadius: radii.full, backgroundColor: colors.accent, justifyContent: 'center', alignItems: 'center' }}>
               <Text style={[typography.buttonMd, { color: colors.onAccent }]}>Понятно</Text>
