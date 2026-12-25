@@ -1339,13 +1339,13 @@ function HistoryView({ history, onReplay, onClear, onBack }: { history: SearchHi
 }
 
 function SearchIntroDialog({ onClose }: { onClose: () => void }) {
-  return <DialogShell title="Один поиск — четыре способа" subtitle="Ищите товары в одном интерфейсе BUYWISE." onClose={onClose}>
+  return <DialogShell title="Поиск BUYWISE" subtitle="Товары ищутся по названию, фотографии, ссылке или артикулу. Автомобили будут отдельным режимом." onClose={onClose}>
     <div className="search-intro-content">
       <div><span className="search-intro-icon"><Search size={19} /></span><b>По названию</b><p>Опишите товар, бренд или модель.</p></div>
       <div><span className="search-intro-icon"><Camera size={19} /></span><b>По фотографии</b><p>Сделайте снимок или выберите изображение. Доступность зависит от API.</p></div>
       <div><span className="search-intro-icon"><Link2 size={19} /></span><b>По ссылке</b><p>Вставьте ссылку на карточку товара.</p></div>
       <div><span className="search-intro-icon"><Hash size={19} /></span><b>По артикулу</b><p>Введите артикул, SKU или код товара.</p></div>
-      <p className="search-intro-footnote">История запросов и просмотренные товары хранятся локально в этом браузере.</p>
+      <p className="search-intro-footnote">Автомобильные объявления пока недоступны: для них нужны отдельные подключённые API площадок. История запросов и просмотренные товары хранятся локально в этом браузере.</p>
       <button className="primary-button" onClick={onClose}>Понятно, начать поиск <ArrowRight size={16} /></button>
     </div>
   </DialogShell>;
