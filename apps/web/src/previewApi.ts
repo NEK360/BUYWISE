@@ -187,7 +187,14 @@ export async function previewApiFetch(path: string, init?: RequestInit): Promise
     }
     const at = checkedAt();
     const items = titles.map((query) => {
-      const matches = searchOffers('text', query).filter((offer) => offer.source === source);
+      const normalizedQuery = query.toLocaleLowerCase('ru-RU');
+      const specificMatches = demoOffers.filter((offer) => {
+        const identifiers = [offer.brand, offer.identity?.model]
+          .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+        return identifiers.length > 0 && identifiers.every((value) => normalizedQuery.includes(value.toLocaleLowerCase('ru-RU')));
+      });
+      const matches = (specificMatches.length ? specificMatches : searchOffers('text', query))
+        .filter((offer) => offer.source === source);
       const offers = matches.map((offer) => ({ ...offer, observedAt: at }));
       if (source === 'ozon' && /sony|науш/i.test(query)) {
         const sony = offers.find((offer) => offer.id === 'preview-sony-wh1000xm5');
