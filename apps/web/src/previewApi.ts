@@ -178,6 +178,38 @@ export async function previewApiFetch(path: string, init?: RequestInit): Promise
     };
     return jsonResponse(makeSearchResult('link', original.title, [checked]));
   }
+  if (method === 'POST' && route === '/api/basket/source-offers') {
+    const body = readBody(init);
+    const source = typeof body.source === 'string' ? body.source.trim().toLocaleLowerCase('en-US') : '';
+    const titles = Array.isArray(body.items) ? body.items.filter((item): item is string => typeof item === 'string') : [];
+    if (!/^[a-z0-9][a-z0-9_]{1,79}$/.test(source) || titles.length < 2 || titles.length > 15) {
+      return jsonResponse({ error: 'Некорректный запрос предложений площадки.' }, 400);
+    }
+    const at = checkedAt();
+    const items = titles.map((query) => {
+      const matches = searchOffers('text', query).filter((offer) => offer.source === source);
+      const offers = matches.map((offer) => ({ ...offer, observedAt: at }));
+      if (source === 'ozon' && /sony|науш/i.test(query)) {
+        const sony = offers.find((offer) => offer.id === 'preview-sony-wh1000xm5');
+        if (sony) offers.push({
+          ...sony,
+          id: 'preview-sony-wh1000xm5-seller-b',
+          productId: 'preview-sony-wh1000xm5-seller-b',
+          seller: 'BUYWISE Demo Store · продавец B',
+          priceRub: 30_490,
+          url: 'https://www.ozon.ru/product/buywise-preview-sony-wh1000xm5-seller-b/',
+          identity: sony.identity ? { ...sony.identity, nativeProductId: 'preview-sony-wh1000xm5-seller-b' } : null,
+        });
+      }
+      return {
+        query,
+        sourceOutcome: { source, status: 'ok', offersReturned: offers.length, elapsedMs: 20, observedAt: at, errorCode: null, errorMessage: null, detail: null, warnings: [] },
+        offers, checkedAt: at, error: null,
+      };
+    });
+    return jsonResponse({ source, checkedAt: at, items });
+  }
+
   if (method === 'POST' && route === '/api/basket/compare') {
     return jsonResponse({ result: basketResult(readBody(init)) });
   }

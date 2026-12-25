@@ -18,7 +18,7 @@ import {
 } from './storage';
 import type {
   BasketResult, CartItem, Offer, PriceDropNotification, ResultFilters, SearchHistoryItem, SearchMode, SearchResult,
-  ThemeMode, ViewKey,
+  ThemeMode, ViewKey, BasketSourceOffersResponse,
 } from './types';
 
 const suggestions = [
@@ -565,7 +565,7 @@ function App() {
           {!result && !loading && <HomeContent history={history} onReplay={replayHistory} onSuggestion={(value) => { setMode('text'); setQuery(value); void searchProducts(undefined, value, 'text'); }} />}
         </>}
         {view === 'favorites' && <FavoritesView items={favorites} filter={favoriteFilter} setFilter={setFavoriteFilter} sort={favoriteSort} setSort={setFavoriteSort} onDetail={setSelectedOffer} onRemove={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} imageAvailability={imageAvailability} cart={cart} onSearch={() => openView('home')} />}
-        {view === 'cart' && <CartView items={cart} total={flatCart} subtotal={cartSubtotal} hasUnknown={cartHasUnknownPrice} notifications={priceDrops} priceChecking={priceChecking} checkProgress={priceCheckProgress} checkMessage={priceCheckMessage} notificationPermission={notificationPermission} onCheckPrices={() => { void checkPrices(true); }} onEnableNotifications={enableBrowserNotifications} onOpenNotification={(notification) => setSelectedOffer(notification.offer)} basket={basketResult} basketLoading={basketLoading} basketError={basketError} basketMode={basketMode} setBasketMode={setBasketMode} recommendedTotal={chosenBasketTotal} onCompare={compareBasket} onQty={updateQuantity} onRemove={removeCart} onClear={clearCart} onDetail={setSelectedOffer} onSearch={() => openView('home')} />}
+        {view === 'cart' && <CartView items={cart} total={flatCart} subtotal={cartSubtotal} hasUnknown={cartHasUnknownPrice} notifications={priceDrops} priceChecking={priceChecking} checkProgress={priceCheckProgress} checkMessage={priceCheckMessage} notificationPermission={notificationPermission} onCheckPrices={() => { void checkPrices(true); }} onEnableNotifications={enableBrowserNotifications} onOpenNotification={(notification) => setSelectedOffer(notification.offer)} basket={basketResult} basketLoading={basketLoading} basketError={basketError} basketMode={basketMode} setBasketMode={setBasketMode} recommendedTotal={chosenBasketTotal} onCompare={compareBasket} onAddCart={addToCart} onFavorite={toggleFavorite} favorites={favorites} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} onQty={updateQuantity} onRemove={removeCart} onClear={clearCart} onDetail={setSelectedOffer} onSearch={() => openView('home')} />}
         {view === 'profile' && <ProfileView themeMode={themeMode} setThemeMode={setThemeMode} city={city} setCity={setCity} preferredSources={preferredSources} knownStores={availableSources} sourceInventoryError={sourceInventoryError} onToggleSource={togglePreferredSource} onAllSources={() => setPreferredSources([])} onHistory={() => openView('history')} favoritesCount={favorites.length} cartCount={flatCart} statusLabel={apiStatusLabel} />}
         {view === 'history' && <HistoryView history={history} onReplay={replayHistory} onClear={() => setHistory([])} onBack={() => openView('profile')} />}
       </main>
@@ -810,16 +810,76 @@ function FavoritesView({ items, filter, setFilter, sort, setSort, onDetail, onRe
   </section>;
 }
 
-function CartView({ items, total, subtotal, hasUnknown, notifications, priceChecking, checkProgress, checkMessage, notificationPermission, onCheckPrices, onEnableNotifications, onOpenNotification, basket, basketLoading, basketError, basketMode, setBasketMode, recommendedTotal, onCompare, onQty, onRemove, onClear, onDetail, onSearch }: {
+function CartView({ items, total, subtotal, hasUnknown, notifications, priceChecking, checkProgress, checkMessage, notificationPermission, onCheckPrices, onEnableNotifications, onOpenNotification, basket, basketLoading, basketError, basketMode, setBasketMode, recommendedTotal, onCompare, onAddCart, onFavorite, favorites, onSimilar, onImageAvailability, onQty, onRemove, onClear, onDetail, onSearch }: {
   items: CartItem[]; total: number; subtotal: number; hasUnknown: boolean; notifications: PriceDropNotification[]; priceChecking: boolean;
   checkProgress: { completed: number; total: number } | null; checkMessage: string; notificationPermission: 'default' | 'granted' | 'denied' | 'unsupported';
   onCheckPrices: () => void; onEnableNotifications: () => void; onOpenNotification: (notification: PriceDropNotification) => void;
   basket: BasketResult | null; basketLoading: boolean; basketError: string;
   basketMode: 'save' | 'balanced' | 'easy'; setBasketMode: (value: 'save' | 'balanced' | 'easy') => void; recommendedTotal: number | null;
-  onCompare: () => void; onQty: (key: string, delta: number) => void; onRemove: (key: string) => void; onClear: () => void; onDetail: (offer: Offer) => void; onSearch: () => void;
+  onCompare: () => void; onAddCart: (offer: Offer) => void; onFavorite: (offer: Offer) => void; favorites: Offer[];
+  onSimilar: (offer: Offer) => void; onImageAvailability: (offer: Offer, state: ProductImageAvailability) => void;
+  onQty: (key: string, delta: number) => void; onRemove: (key: string) => void; onClear: () => void; onDetail: (offer: Offer) => void; onSearch: () => void;
 }) {
   const byStore = useMemo(() => items.reduce<Record<string, CartItem[]>>((groups, item) => { (groups[item.offer.source || 'Источник не указан'] ??= []).push(item); return groups; }, {}), [items]);
   const basketView = basket ? presentBasketResult(basket) : null;
+  const [activeSource, setActiveSource] = useState<string | null>(null);
+  const [sourceOffersData, setSourceOffersData] = useState<BasketSourceOffersResponse | null>(null);
+  const [sourceOffersLoading, setSourceOffersLoading] = useState(false);
+  const [sourceOffersError, setSourceOffersError] = useState('');
+  const sourceOffersRequest = useRef<AbortController | null>(null);
+  const sourceOffersRequestId = useRef(0);
+
+  async function openSourceOffers(source: string) {
+    const issue = getBasketCompareIssue(items.map((item) => ({ title: item.offer.title, quantity: item.quantity })));
+    setActiveSource(source);
+    setSourceOffersData(null);
+    setSourceOffersError('');
+    if (issue) { setSourceOffersError(issue); return; }
+    sourceOffersRequest.current?.abort();
+    const controller = new AbortController();
+    sourceOffersRequest.current = controller;
+    const requestId = ++sourceOffersRequestId.current;
+    setSourceOffersLoading(true);
+    try {
+      const response = await apiFetch('/api/basket/source-offers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source, items: items.map((item) => item.offer.title) }),
+        signal: controller.signal,
+      });
+      const data = await readApiJson<BasketSourceOffersResponse & { error?: string }>(
+        response, 'Не удалось получить предложения выбранной площадки.',
+      );
+      if (!response.ok) throw new Error(data.error ?? 'Не удалось получить предложения выбранной площадки.');
+      if (data.source !== source || !Array.isArray(data.items)
+        || data.items.some((item) => !item || typeof item.query !== 'string' || !Array.isArray(item.offers))) {
+        throw new Error('Сервис вернул некорректный ответ по предложениям площадки.');
+      }
+      if (data.items.some((item) => item.offers.some((offer) => offer.source !== source))) {
+        throw new Error('Сервис вернул предложения другой площадки. Они не будут показаны.');
+      }
+      if (requestId === sourceOffersRequestId.current) setSourceOffersData(data);
+    } catch (cause) {
+      if (!controller.signal.aborted && requestId === sourceOffersRequestId.current) {
+        setSourceOffersError(cause instanceof Error ? cause.message : 'Не удалось получить предложения выбранной площадки.');
+      }
+    } finally {
+      if (requestId === sourceOffersRequestId.current) {
+        sourceOffersRequest.current = null;
+        setSourceOffersLoading(false);
+      }
+    }
+  }
+
+  function closeSourceOffers() {
+    sourceOffersRequestId.current += 1;
+    sourceOffersRequest.current?.abort();
+    sourceOffersRequest.current = null;
+    setSourceOffersLoading(false);
+    setActiveSource(null);
+    setSourceOffersData(null);
+    setSourceOffersError('');
+  }
   return <section className="section-page"><PageHeading eyebrow="ВАШ ЛОКАЛЬНЫЙ СПИСОК" title="Корзина" description={`${total} ${total === 1 ? 'позиция' : 'позиций'} · гостевой режим, хранение в этом браузере`} />
     {items.length === 0 ? <EmptyState icon={<ShoppingBag size={24} />} title="Корзина пока пуста" description="Добавляйте товары только из ответов источников. Здесь не будет искусственных товаров или цен." action={<button className="primary-button" onClick={onSearch}>Найти товар <ArrowRight size={16} /></button>} /> : <div className="cart-layout">
       <div className="cart-lines">{Object.entries(byStore).map(([source, group]) => <section className="cart-store-group" key={source}><div className="cart-store-heading"><span><Store size={16} />{source}</span><small>{group.length} {group.length === 1 ? 'товар' : 'товара'}</small></div>{group.map((item) => <article className="cart-line" key={offerKey(item.offer)}><div className="cart-product-cell"><ProductImage offer={item.offer} className="cart-thumbnail" interactive onClick={() => onDetail(item.offer)} /><div className="cart-product-copy"><button className="cart-line-title" onClick={() => onDetail(item.offer)}>{item.offer.title}</button><span className="cart-line-source">{item.offer.source}</span><small className="cart-saved-price">{cartSavedPrice(item) === null ? 'Цена не подтверждена' : `Сохранённая цена · ${rub(cartSavedPrice(item))}`}</small><small className={`price-tracking-state ${item.priceTracking?.enabled ? 'trackable' : 'not-trackable'}`}>{item.priceTracking?.enabled ? item.priceTracking.lastError ? `Проверка не подтверждена: ${item.priceTracking.lastError}` : item.priceTracking.lastCheckedAt ? `Цена проверена ${dateText(item.priceTracking.lastCheckedAt)}` : 'Ожидает первой проверки' : `Не отслеживается: ${item.priceTracking?.reason ?? 'недостаточно данных'}`}</small></div></div><div className="quantity-control"><button onClick={() => onQty(offerKey(item.offer), -1)} aria-label={`Уменьшить количество ${item.offer.title}`} disabled={item.quantity <= 1}><Minus size={14} /></button><span>{item.quantity}</span><button onClick={() => onQty(offerKey(item.offer), 1)} aria-label={`Увеличить количество ${item.offer.title}`} disabled={total >= 15}><Plus size={14} /></button></div><strong className="line-total">{cartSavedPrice(item) === null ? '—' : rub(cartSavedPrice(item)! * item.quantity)}</strong><button className="icon-quiet remove-line" onClick={() => onRemove(offerKey(item.offer))} aria-label={`Удалить ${item.offer.title}`}><Trash2 size={17} /></button></article>)}</section>)}
@@ -841,15 +901,41 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
             <small>{item.title ? `${item.title} · ${item.source || 'площадка не указана'}${item.inStock === false ? ' · нет в наличии' : ''}` : 'Сопоставимое предложение не найдено'}</small>
             <b>{rub(item.priceRub)}</b>
           </div>)}</div>}
-          {basketView.marketplaces.length > 0 && <div className="basket-store-totals"><b>Суммы по площадкам (только найденные цены товаров)</b>{basketView.marketplaces.slice(0, 5).map((row, index) => {
+          {basketView.marketplaces.length > 0 && <div className="basket-store-totals"><b>Суммы по площадкам · нажмите, чтобы посмотреть предложения</b>{basketView.marketplaces.slice(0, 5).map((row, index) => {
             const count = basketView.splitItems.length || row.matchedItems.length + row.missingItems.length;
-            return <div key={`${row.source}-${index}`}>
-              <span>{row.source}<small>{row.completeCoverage ? `Полное покрытие · ${row.matchedItems.length} поз.` : `Частичное покрытие · ${row.matchedItems.length} из ${count} поз.`}{row.missingItems.length ? ` · нет: ${row.missingItems.join(', ')}` : ''}</small></span>
+            return <button type="button" className="basket-store-open" key={row.source + '-' + index} onClick={() => void openSourceOffers(row.source)} aria-label={'Показать предложения ' + row.source}>
+              <span>{row.source}<small>{row.completeCoverage ? 'Полное покрытие · ' + row.matchedItems.length + ' поз.' : 'Частичное покрытие · ' + row.matchedItems.length + ' из ' + count + ' поз.'}{row.missingItems.length ? ' · нет: ' + row.missingItems.join(', ') : ''}</small></span>
               <b>{rub(row.totalRub)}</b>
-            </div>;
+              <em>Показать предложения <ArrowRight size={13} /></em>
+            </button>;
           })}</div>}
           {Array.isArray(basket.warnings) && basket.warnings.filter((warning): warning is string => typeof warning === 'string').map((warning, index) => <p className="basket-warning" key={`${index}-${warning}`}>{warning}</p>)}
         </div>}
+
+        {activeSource && <section className="basket-source-offers" aria-live="polite" aria-busy={sourceOffersLoading}>
+          <div className="basket-source-heading">
+            <div><span className="eyebrow">ПРЕДЛОЖЕНИЯ ПЛОЩАДКИ</span><h3>{activeSource}</h3><p>Результаты поиска по каждой позиции корзины. Это не полный каталог площадки.</p></div>
+            <button type="button" className="secondary-button basket-source-back" onClick={closeSourceOffers}><ArrowLeft size={15} />К сравнению</button>
+          </div>
+          {sourceOffersLoading && <div className="compact-loading"><LoaderCircle className="spin" size={18} /><span>Ищем предложения на {activeSource}…</span></div>}
+          {sourceOffersError && <div className="notice notice-error" role="alert"><CircleAlert size={16} />{sourceOffersError}</div>}
+          {sourceOffersData && sourceOffersData.items.map((item, index) => {
+            const status = item.sourceOutcome?.status?.toLocaleLowerCase('en-US') ?? 'unknown';
+            const statusText = SOURCE_STATUS_LABELS[status] ?? status;
+            return <section className="basket-source-query" key={item.query + '-' + index}>
+              <div className="basket-source-query-heading"><h4>{item.query}</h4><small>{statusText}{item.sourceOutcome?.offersReturned != null ? ' · ' + item.sourceOutcome.offersReturned + ' предложений в ответе' : ''}</small></div>
+              {item.error && <p className="basket-warning">{item.error}</p>}
+              {item.offers.length > 0
+                ? <div className="offer-grid">{item.offers.map((offer) => <OfferCard key={offerKey(offer)} offer={offer}
+                    favorite={favorites.some((saved) => offerKey(saved) === offerKey(offer))}
+                    cartItem={items.find((cartItem) => offerKey(cartItem.offer) === offerKey(offer))}
+                    onDetail={() => onDetail(offer)} onFavorite={() => onFavorite(offer)}
+                    onAddCart={() => onAddCart(offer)} onSimilar={() => onSimilar(offer)}
+                    onImageAvailability={(state) => onImageAvailability(offer, state)} />)}</div>
+                : !item.error && <p className="settings-note">Источник ответил, но предложений по этой позиции не вернул.</p>}
+            </section>;
+          })}
+        </section>}
       </aside>
     </div>}
     <PriceNotificationsPanel notifications={notifications} permission={notificationPermission} onEnable={onEnableNotifications} onOpen={onOpenNotification} />
