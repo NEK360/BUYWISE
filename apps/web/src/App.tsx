@@ -775,7 +775,7 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
   loadNextRef.current = loadNext;
 
   const historySignature = history.map((entry) => [entry.mode, entry.label, entry.submitted].join(':')).join('|');
-  const sourceSignature = preferredSources.join(',');
+  const sourceSignature = preferredSources.join(',') + (preferredSources.length ? '|' + availableSources.join(',') : '');
   const resetKey = historySignature + '::' + sourceSignature;
 
   useEffect(() => {
@@ -788,7 +788,6 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
     queryQueue.current = buildDiscoveryQueryPlan(history);
     queuedQueries.current = new Set(queryQueue.current.map((query) => query.toLocaleLowerCase('ru-RU').replace(/ё/gu, 'е')));
     seenOffers.current.clear();
-    lastRequestAt.current = 0;
     setItems([]);
     setLoading(false);
     setError('');
