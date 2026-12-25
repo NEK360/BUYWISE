@@ -144,7 +144,6 @@ export function ProductTile({
   const reduceMotion = useReduceMotion();
   const { toggleFavorite, addToCart, isFav } = useOfferActions(offer);
   const { colors, typography, spacing, radii, shadows } = theme;
-  const storeUrl = httpsUrlOrNull(offer.url ?? undefined);
   const imageSize = width ?? 190;
   const openDetails = () => {
     useShopStore.getState().addViewedOffer(offer);
