@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type 
 import {
   ArrowDownUp, ArrowLeft, ArrowRight, BadgeCheck, Bell, Camera, Check, CircleAlert,
   Clock3, ExternalLink, Heart, Home, LoaderCircle, MapPin, Minus, PackageCheck,
-  PackageSearch, Plus, Search, Settings2, ShoppingBag, SlidersHorizontal, Star, Store,
+  PackageSearch, Plus, Search, Settings2, ShoppingBag, ShoppingCart, SlidersHorizontal, Star, Store,
   Sun, Moon, Monitor, Trash2, UserRound, X, Link2, Hash, RotateCcw, ShieldCheck,
 } from 'lucide-react';
 import { apiFetch, IS_BUYWISE_PREVIEW_MODE, readApiJson, searchFailureMessage } from './api';
@@ -291,17 +291,62 @@ function App() {
   async function handleImage(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { setImage(null); setError('Поддерживаются изображения JPEG, PNG и WebP.'); return; }
-    if (file.size > 1_500_000) { setImage(null); setError('Файл превышает лимит 1,5 МБ для API поиска.'); return; }
+    const acceptedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/bmp', 'image/x-ms-bmp', 'image/gif'];
+    if (!acceptedTypes.includes(file.type)) {
+      setImage(null);
+      setError('Поддерживаются PNG, WEBP, JPG, JPEG, BMP и GIF.');
+      event.target.value = '';
+      return;
+    }
     setError('');
-    const reader = new FileReader();
-    reader.onload = () => {
-      const encoded = String(reader.result ?? '').split(',')[1];
-      if (!encoded) { setError('Не удалось прочитать файл. Выберите другое изображение.'); return; }
-      setImage({ base64: encoded, mimeType: file.type, fileName: file.name });
-    };
-    reader.onerror = () => setError('Не удалось прочитать файл. Выберите другое изображение.');
-    reader.readAsDataURL(file);
+    try {
+      let uploadBlob: Blob = file;
+      let mimeType = file.type;
+      // BMP and animated GIF are converted to a static JPEG because the search
+      // endpoint accepts JPEG/PNG/WebP. For GIF, the browser's decoded first frame is used.
+      if (file.type === 'image/bmp' || file.type === 'image/x-ms-bmp' || file.type === 'image/gif') {
+        const objectUrl = URL.createObjectURL(file);
+        try {
+          const imageElement = new Image();
+          await new Promise<void>((resolve, reject) => {
+            imageElement.onload = () => resolve();
+            imageElement.onerror = () => reject(new Error('Не удалось открыть выбранное изображение.'));
+            imageElement.src = objectUrl;
+          });
+          const maxSide = 1280;
+          const scale = Math.min(1, maxSide / Math.max(imageElement.naturalWidth, imageElement.naturalHeight));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(imageElement.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(imageElement.naturalHeight * scale));
+          const context = canvas.getContext('2d');
+          if (!context) throw new Error('Браузер не смог обработать изображение.');
+          context.drawImage(imageElement, 0, 0, canvas.width, canvas.height);
+          const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.84));
+          if (!jpeg) throw new Error('Не удалось преобразовать изображение в JPEG.');
+          uploadBlob = jpeg;
+          mimeType = 'image/jpeg';
+        } finally {
+          URL.revokeObjectURL(objectUrl);
+        }
+      }
+      if (uploadBlob.size > 1_500_000) {
+        setImage(null);
+        setError('Файл после обработки превышает лимит 1,5 МБ для API поиска. Выберите изображение меньшего размера.');
+        event.target.value = '';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const encoded = String(reader.result ?? '').split(',')[1];
+        if (!encoded) { setError('Не удалось прочитать файл. Выберите другое изображение.'); return; }
+        setImage({ base64: encoded, mimeType, fileName: file.name });
+      };
+      reader.onerror = () => setError('Не удалось прочитать файл. Выберите другое изображение.');
+      reader.readAsDataURL(uploadBlob);
+    } catch (cause) {
+      setImage(null);
+      setError(cause instanceof Error ? cause.message : 'Не удалось обработать изображение.');
+    }
     event.target.value = '';
   }
 
@@ -993,7 +1038,7 @@ function OfferCard({ offer, favorite, cartItem, onDetail, onFavorite, onAddCart,
     <div className="offer-visual">
       <ProductImage offer={offer} className="offer-media" interactive onClick={onDetail} onAvailabilityChange={onImageAvailability} />
       <button className={'favorite-toggle ' + (favorite ? 'is-favorite' : '')} onClick={onFavorite} aria-pressed={favorite} aria-label={favorite ? 'Удалить из избранного' : 'В избранное'}><Heart size={19} fill="#FFFFFF" /></button>
-      <button className="card-cart-fab" onClick={onAddCart} aria-label={cartItem ? 'В корзине · ' + cartItem.quantity : 'Добавить в корзину'} title="В корзину"><ShoppingBag size={20} fill="currentColor" />{cartItem && <i>{cartItem.quantity}</i>}</button>
+      <button className="card-cart-fab" onClick={onAddCart} aria-label={cartItem ? 'В корзине · ' + cartItem.quantity : 'Добавить в корзину'} title="В корзину"><ShoppingCart size={20} strokeWidth={2.6} />{cartItem && <i>{cartItem.quantity}</i>}</button>
     </div>
     <div className="offer-card-content">
       <button className="similar-search-button" onClick={onSimilar}><Search size={13} />Похожие товары</button>
