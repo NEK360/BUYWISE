@@ -312,7 +312,7 @@
 
 /* Opaque Apple-like frosted search popover: the backdrop stays soft but text remains readable. */
 .search-dropdown{
-  background:color-mix(in srgb,var(--surface) 96%,var(--background) 4%);
+  background:color-mix(in srgb,var(--surface) 91%,transparent);
   border-color:color-mix(in srgb,var(--border) 78%,var(--text-primary) 22%);
   box-shadow:0 24px 70px rgba(0,0,0,.32),0 4px 16px rgba(0,0,0,.16);
   backdrop-filter:blur(36px) saturate(185%);
