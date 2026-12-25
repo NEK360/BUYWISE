@@ -274,3 +274,15 @@
   .viewed-rail-item{flex-basis:172px}.recently-viewed-profile{margin-bottom:13px}.search-intro-content{grid-template-columns:1fr 1fr;gap:8px}.search-intro-content>div{padding:10px}.search-intro-content b{font-size:11px}.search-intro-content p{font-size:9px}
 }
 @media(max-width:360px){.site-header .header-inner{width:calc(100% - 16px)}.offer-grid,.favorites-grid,.discovery-offer-grid,.cart-items-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.offer-card-content{padding:7px 6px 8px}.offer-title{font-size:9px}.card-cart-fab{width:39px;height:39px}.viewed-rail-item{flex-basis:158px}}
+
+
+/* Responsive refinements: at least two tiles in product and cart grids. */
+.cart-line{position:relative}
+@media(max-width:760px){
+  .offer-grid,.favorites-grid,.discovery-offer-grid,.cart-items-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .offer-grid,.favorites-grid,.discovery-offer-grid{gap:10px}
+  .cart-items-grid{gap:9px;padding:9px}
+}
+@media(min-width:761px){
+  .offer-grid,.favorites-grid,.discovery-offer-grid,.cart-items-grid{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
+}
