@@ -177,3 +177,11 @@ Baseline upstream без patch и patched runtime comparison **не выполн
 Текущий submodule gitlink остался `ad73bdf87c3ba368a47b9b3ae78bde807cfb955e`; `patches/upstream-currency-provenance.patch`, upstream `pyproject.toml`/`uv.lock`, pricing, UI, smoke classification и marketplace architecture не изменялись. Не было live marketplace calls, production API/Render/secrets/DNS изменений, upstream writes или PR merge/close. Stage 10.5 compatibility tests остаются сохранёнными.
 
 **Совместимость: PASS** — на актуальном PR head настоящий upstream MCP `Client.call_tool()` capture получен и успешно прошёл через BUYWISE HTTP API replay в успешном GitHub Actions run `51218389651`. Stage 10.7.1 не означает baseline-versus-patched comparison; этот необязательный диагностический сценарий остаётся непроверенным.
+
+
+## Diagnostic rerun notes
+
+- Upstream image work is validated against `5a8bfda9991d3a4e1799e1991329211378fe1a6a`; the unchanged Stage 10.4 currency patch applies cleanly and the focused provenance/MCP-wire tests pass.
+- The first full offline runtime invocation stopped reporting progress while GitHub kept the runner marked active and made active-job logs unavailable. The diagnostic workflow now bounds that phase to 20 minutes, streams verbose pytest output, and always uploads the partial log after the phase, including on timeout/failure.
+- Operational tests, MCP stdio capture, and BUYWISE API replay are separately bounded; API replay uses `set -euo pipefail` so errors cannot be hidden by `tee`.
+- This is validation-only. BUYWISE PR #14 keeps its baseline submodule pin `ad73bdf87c3ba368a47b9b3ae78bde807cfb955e`; production is unchanged.
