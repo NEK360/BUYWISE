@@ -66,7 +66,7 @@ jobs:
       - name: Checkout exact upstream source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: Vladimir-Human/ru-marketplace-mcp
+          repository: NEK360/ru-marketplace-mcp
           ref: ${{ steps.pin.outputs.sha }}
           path: upstream
           persist-credentials: false
