@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Linking, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/ThemeProvider';
 import { ScreenHeader } from '../../components/ScreenHeader';
-import { ProductCard, ProductTile } from '../../components/ProductCard';
+import { ProductCard } from '../../components/ProductCard';
 import { ProductGallery } from '../../components/ProductGallery';
 import { FilterChip } from '../../components/FilterChip';
 import { GlassContainer } from '../../components/GlassContainer';
@@ -13,8 +13,6 @@ import { Icon } from '../../components/Icon';
 import { PriceLabel, formatRub } from '../../components/PriceLabel';
 import { AddToCartButton } from '../../components/AddToCartButton';
 import { useShopStore } from '../../stores/useShopStore';
-import { useSearchStore } from '../../stores/useSearchStore';
-import { sourcesForKeys } from '../marketplaces/marketplaces';
 import { httpsUrlOrNull } from '../../api/mappers';
 import type { CartItem, Offer } from '../../types/offer';
 
@@ -24,21 +22,10 @@ export function FavoritesScreen() {
   const insets = useSafeAreaInsets();
   const favorites = useShopStore((s) => s.favorites);
   const [filter, setFilter] = useState<'all' | 'stock' | 'rated'>('all');
-  const window = useWindowDimensions();
-  const gap = theme.spacing.sm;
-  const gridWidth = window.width - theme.spacing.screen * 2;
-  const columns = Math.max(2, Math.floor((gridWidth + gap) / (185 + gap)));
-  const tileWidth = (gridWidth - gap * (columns - 1)) / columns;
   const hasStock = favorites.some((f) => f.inStock !== null && f.inStock !== undefined);
   const hasRating = favorites.some((f) => f.rating != null);
   const visibleFavorites = favorites.filter((f) => filter === 'stock' ? f.inStock === true : filter === 'rated' ? f.rating != null : true);
   const openOffer = (offer: Offer) => router.push(`/product/${encodeURIComponent(offer.stableKey)}` as never);
-  const searchSimilar = (offer: Offer) => {
-    const query = offer.title;
-    useShopStore.getState().addHistory({ mode: 'text', label: query, query });
-    useSearchStore.getState().start({ mode: 'text', query, sources: sourcesForKeys(useShopStore.getState().marketplaceKeys) });
-    router.push('/processing');
-  };
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
@@ -68,9 +55,9 @@ export function FavoritesScreen() {
             onAction={() => router.push('/search')}
           />
         ) : (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>
+          <View style={{ gap: theme.spacing.md }}>
             {visibleFavorites.length === 0 ? <Text style={theme.typography.caption}>Нет избранных товаров с такими данными.</Text> : visibleFavorites.map((f, i) => (
-              <View key={f.stableKey} style={{ width: tileWidth }}><ProductTile offer={f} index={i} width={tileWidth} onPressDetails={openOffer} onSimilar={searchSimilar} /></View>
+              <ProductCard key={f.stableKey} offer={f} index={i} onPressDetails={openOffer} />
             ))}
           </View>
         )}
@@ -111,7 +98,7 @@ function groupCart(cart: CartItem[]): StoreGroup[] {
   return groups.sort((a, b) => a.source.localeCompare(b.source, 'ru'));
 }
 
-function CartLineRow({ line, width }: { line: CartItem; width: number }) {
+function CartLineRow({ line }: { line: CartItem }) {
   const theme = useTheme();
   const router = useRouter();
   const setQty = useShopStore((s) => s.setCartQty);
@@ -124,18 +111,17 @@ function CartLineRow({ line, width }: { line: CartItem; width: number }) {
   return (
     <View
       style={{
-        flexDirection: 'column',
-        gap: spacing.sm,
-        padding: spacing.sm,
-        minWidth: 0,
+        flexDirection: 'row',
+        gap: spacing.md,
+        padding: spacing.md,
         borderRadius: radii.lg,
         backgroundColor: colors.surface,
         borderWidth: 1,
         borderColor: colors.border,
       }}
     >
-      <ProductGallery images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []} storeUrl={storeUrl} width={Math.max(120, width - spacing.sm * 2)} height={Math.max(120, width - spacing.sm * 2)} radius={radii.sm} />
-      <Pressable accessibilityRole="button" accessibilityLabel={offer.title} onPress={openOffer} style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
+      <ProductGallery images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []} storeUrl={storeUrl} height={88} radius={radii.sm} />
+      <Pressable accessibilityRole="button" accessibilityLabel={offer.title} onPress={openOffer} style={{ flex: 1, justifyContent: 'center' }}>
         <Text style={typography.cardTitle} numberOfLines={2}>
           {offer.title}
         </Text>
@@ -216,11 +202,6 @@ export function CartScreen() {
   const insets = useSafeAreaInsets();
   const cart = useShopStore((s) => s.cart);
   const groups = useMemo(() => groupCart(cart), [cart]);
-  const window = useWindowDimensions();
-  const gap = theme.spacing.sm;
-  const gridWidth = window.width - theme.spacing.screen * 2;
-  const columns = Math.max(2, Math.floor((gridWidth + gap) / (185 + gap)));
-  const tileWidth = (gridWidth - gap * (columns - 1)) / columns;
   const knownPrices = cart.filter((l) => l.priceRub !== null && l.priceRub !== undefined);
   const unknownCount = cart.length - knownPrices.length;
   const knownTotal = knownPrices.reduce((sum, l) => sum + (l.priceRub as number) * l.qty, 0);
@@ -254,9 +235,9 @@ export function CartScreen() {
                       {group.subtotal === null ? 'итог неизвестен' : `итого ${formatRub(group.subtotal)}`}
                     </Text>
                   </View>
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>
+                  <View style={{ gap: spacing.md }}>
                     {group.lines.map((line) => (
-                      <View key={line.stableKey} style={{ width: tileWidth }}><CartLineRow line={line} width={tileWidth} /></View>
+                      <CartLineRow key={line.stableKey} line={line} />
                     ))}
                   </View>
                 </View>

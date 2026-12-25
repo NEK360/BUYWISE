@@ -11,8 +11,6 @@ interface SearchBarProps {
   autoFocus?: boolean;
   /** When set, the bar renders as a pressable display field (home entry point). */
   onPress?: () => void;
-  onPhotoPress?: () => void;
-  onFocus?: () => void;
   testID?: string;
 }
 
@@ -24,8 +22,6 @@ export function SearchBar({
   placeholder = 'Что ищете?',
   autoFocus = false,
   onPress,
-  onPhotoPress,
-  onFocus,
   testID,
 }: SearchBarProps) {
   const theme = useTheme();
@@ -49,7 +45,6 @@ export function SearchBar({
           returnKeyType="search"
           onSubmitEditing={onSubmit}
           autoFocus={autoFocus}
-          onFocus={onFocus}
           accessibilityLabel="Поисковый запрос"
         />
       )}
@@ -87,15 +82,11 @@ export function SearchBar({
 
   if (onPress) {
     return (
-      <GlassContainer radius={radii.full} interactive style={{ borderRadius: radii.full }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 60, paddingHorizontal: spacing.md, gap: spacing.sm }}>
-          <Pressable accessibilityRole="button" accessibilityLabel={placeholder} onPress={onPress} style={{ flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-            <Icon name="search" size={22} color={colors.textSecondary} />
-            <Text style={[typography.bodyLg, { color: colors.textSecondary, flex: 1 }]} numberOfLines={1}>{placeholder}</Text>
-          </Pressable>
-          {onPhotoPress ? <Pressable accessibilityRole="button" accessibilityLabel="Найти товары по фото" onPress={onPhotoPress} hitSlop={6} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}><Icon name="camera" size={21} color={colors.textSecondary} /></Pressable> : null}
-        </View>
-      </GlassContainer>
+      <Pressable accessibilityRole="button" accessibilityLabel={placeholder} onPress={onPress} style={{ borderRadius: radii.full }}>
+        <GlassContainer radius={radii.full} interactive style={{ borderRadius: radii.full }}>
+          {inner}
+        </GlassContainer>
+      </Pressable>
     );
   }
   return (

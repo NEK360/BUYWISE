@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { Linking, Pressable, ScrollView, Share, Text, useWindowDimensions, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -28,8 +27,6 @@ function findOffer(stableKey: string): Offer | undefined {
   if (fromFav) return fromFav;
   const fromCart = shop.cart.find((c) => c.stableKey === decoded);
   if (fromCart) return fromCart;
-  const fromViewed = shop.viewedOffers.find((o) => o.stableKey === decoded);
-  if (fromViewed) return fromViewed;
   return undefined;
 }
 
@@ -45,8 +42,6 @@ export function ProductDetailsScreen() {
   const addToCart = useShopStore((s) => s.addToCart);
   const isFav = useShopStore((s) => (offer ? s.favorites.some((f) => f.stableKey === offer.stableKey) : false));
   const allOffers = useSearchStore((s) => s.result?.offers ?? []);
-  const addViewedOffer = useShopStore((s) => s.addViewedOffer);
-  useEffect(() => { if (offer) addViewedOffer(offer); }, [offer?.stableKey, addViewedOffer]);
 
   const { colors, typography, spacing, radii } = theme;
 

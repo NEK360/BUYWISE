@@ -1,13 +1,10 @@
 import { useEffect, useState } from 'react';
-import { FlatList, Pressable, ScrollView, Switch, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { ThemeMode } from '../../theme/tokens';
 import { ScreenHeader } from '../../components/ScreenHeader';
-import { ProductTile } from '../../components/ProductCard';
-import { useSearchStore } from '../../stores/useSearchStore';
-import { sourcesForKeys } from '../marketplaces/marketplaces';
 import { Icon } from '../../components/Icon';
 import { GlassContainer } from '../../components/GlassContainer';
 import { AddToCartButton } from '../../components/AddToCartButton';
@@ -32,8 +29,6 @@ export function ProfileScreen() {
   const favoritesCount = useShopStore((s) => s.favorites.length);
   const cartCount = useShopStore((s) => s.cart.reduce((n, c) => n + c.qty, 0));
   const historyCount = useShopStore((s) => s.history.length);
-  const viewedOffers = useShopStore((s) => s.viewedOffers.slice(0, 64));
-  const window = useWindowDimensions();
   const marketplaceKeys = useShopStore((s) => s.marketplaceKeys);
   const adultOnly = useShopStore((s) => s.adultOnly);
   const setAdultOnly = useShopStore((s) => s.setAdultOnly);
@@ -83,25 +78,6 @@ export function ProfileScreen() {
             </View>
           </View>
 
-          <View style={{ gap: spacing.sm }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <Text style={typography.title3}>Вы смотрели</Text><Text style={typography.caption}>{viewedOffers.length}/64</Text>
-            </View>
-            {viewedOffers.length ? <FlatList horizontal data={viewedOffers} keyExtractor={(item) => item.stableKey}
-              showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.md }}
-              renderItem={({ item, index }) => {
-                const cardWidth = Math.max(164, Math.min(210, window.width * 0.48));
-                return <View style={{ width: cardWidth }}>
-                  <ProductTile offer={item} index={index} width={cardWidth}
-                    onPressDetails={(offer) => router.push('/product/' + encodeURIComponent(offer.stableKey) as never)}
-                    onSimilar={(offer) => {
-                      useShopStore.getState().addHistory({ mode: 'text', label: offer.title, query: offer.title });
-                      useSearchStore.getState().start({ mode: 'text', query: offer.title, sources: sourcesForKeys(marketplaceKeys) });
-                      router.push('/processing');
-                    }} />
-                </View>;
-              }} /> : <Text style={[typography.caption, { paddingVertical: spacing.md }]}>Открытые карточки товаров появятся здесь.</Text>}
-          </View>
           <GlassContainer radius={radii.lg} style={{ padding: spacing.lg }}>
             <View style={{ flexDirection: 'row', gap: spacing.md }}>
               <Icon name="crown" size={22} color={colors.accent} />
