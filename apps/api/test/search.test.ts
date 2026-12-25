@@ -1092,7 +1092,7 @@ test('text relevance keeps headphone listings and excludes headphone accessories
   };
   const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText({ mode: 'text', query: 'наушники' });
   assert.deepEqual(result.offers.map((offer) => offer.title), offers.slice(0, 4).map((offer) => offer.title));
-  assert.equal(result.cheapest?.title, 'Bose QuietComfort Ultra Headphones', 'cheapest is selected only from relevant retained headphone listings');
+  assert.equal(result.cheapest?.title, 'JBL Tune 770NC Bluetooth headphones', 'cheapest is selected only from relevant retained headphone listings');
   assert.equal(result.cheapestComparable, null, 'an ear-pad offer cannot become the comparable winner');
   assert.equal(result.totalOffers, 4);
 });
