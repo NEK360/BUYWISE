@@ -40,9 +40,9 @@ describe('HomeScreen reference layout', () => {
   it('shows the four search modes in the first-run guide after local settings hydrate', async () => {
     useShopStore.setState({ searchIntroSeen: false, hydrated: false });
     await render(<ThemeProvider><HomeScreen /></ThemeProvider>);
-    expect(screen.queryByText('Один поиск — четыре способа')).toBeNull();
+    expect(screen.queryByText('Поиск BUYWISE')).toBeNull();
     await act(async () => { useShopStore.setState({ hydrated: true }); });
-    await waitFor(() => expect(screen.getByText('Один поиск — четыре способа')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Поиск BUYWISE')).toBeTruthy());
     expect(screen.getByText('Текст')).toBeTruthy();
     expect(screen.getByText('Фото')).toBeTruthy();
     expect(screen.getByText('Ссылка')).toBeTruthy();
