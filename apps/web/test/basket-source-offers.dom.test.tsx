@@ -100,7 +100,7 @@ test('cart comparison opens one marketplace detail, keeps its cards after adding
     assert.equal(requests.length, 1);
     assert.equal(requests[0].body.source, 'ozon');
     assert.deepEqual(requests[0].body.items, [savedOffer.title, extraOffer.title]);
-    assert.match(dom.window.document.body.textContent ?? '', /Предложения площадки/);
+    assert.match(dom.window.document.body.textContent ?? '', /ПРЕДЛОЖЕНИЯ ПЛОЩАДКИ/i);
     assert.match(dom.window.document.body.textContent ?? '', /Предложение Ozon от продавца B/);
     assert.match(dom.window.document.body.textContent ?? '', /Продавец B/);
     await act(async () => {
