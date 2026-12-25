@@ -438,7 +438,7 @@
 }
 .favorites-grid .offer-card-content .similar-search-button{margin-bottom:8px;max-width:220px}
 .favorites-grid .offer-title{-webkit-line-clamp:3;line-clamp:3}
-.favorites-grid .offer-visual .favorite-toggle{top:8px;left:8px;right:auto}
+.favorites-grid .offer-visual .favorite-toggle{top:8px;right:8px;left:auto}
 .favorites-grid .card-cart-fab{right:7px;bottom:7px}
 @media(max-width:760px){
   .favorites-grid{gap:9px}
@@ -448,7 +448,7 @@
   .favorites-grid .product-image-frame{min-height:132px;border-radius:14px 0 0 14px}
   .favorites-grid .offer-card-content{padding:8px 9px;justify-content:center}
   .favorites-grid .offer-card-content .similar-search-button{min-height:26px;margin:0 0 5px;padding:0 6px;font-size:8px;max-width:100%}
-  .favorites-grid .favorite-toggle{top:5px!important;left:5px!important;width:29px;height:29px;min-width:29px;min-height:29px}
+  .favorites-grid .favorite-toggle{top:5px!important;right:5px!important;left:auto!important;width:29px;height:29px;min-width:29px;min-height:29px}
   .favorites-grid .favorite-toggle svg{width:16px;height:16px}
   .favorites-grid .card-cart-fab{right:5px;bottom:5px;width:34px;height:34px;border-radius:11px}
   .favorites-grid .card-cart-fab svg{width:16px;height:16px}
