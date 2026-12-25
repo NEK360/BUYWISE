@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSearchApiRequest, searchCoverageView } from '../src/searchApi.ts';
+import { buildSearchApiRequest, buildSimilarProductQuery, searchCoverageView } from '../src/searchApi.ts';
+
+test('similar-search query uses the title and only real non-empty brand, model, and article fields', () => {
+  const query = buildSimilarProductQuery({
+    title: 'Adidas Samba', brand: 'Adidas', article: 'SAMB-42', identity: {
+      brand: 'Adidas', model: 'Samba OG', mpn: '', gtin: '', variantAttributes: {}, nativeProductId: '', source: 'ozon',
+    },
+  });
+  assert.equal(query, 'Adidas Samba Samba OG SAMB-42');
+  assert.equal(buildSimilarProductQuery({ title: 'Кофемашина', brand: null, article: null, identity: null }), 'Кофемашина');
+  assert.deepEqual(buildSearchApiRequest({ mode: 'text', value: query }), {
+    endpoint: '/api/search', payload: { query, inStockOnly: true },
+  });
+});
 
 test('uses the existing text search route and query payload', () => {
   assert.deepEqual(buildSearchApiRequest({ mode: 'text', value: '  headphones  ' }), {

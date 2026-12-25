@@ -1,4 +1,4 @@
-import type { SearchCoverageStatus, SearchMode } from './types';
+import type { Offer, SearchCoverageStatus, SearchMode } from './types';
 
 export interface SearchInput {
   mode: SearchMode;
@@ -34,6 +34,23 @@ export function searchCoverageView(input: {
     : input.receivedOffers !== undefined && input.receivedOffers > 0 && input.acceptedOffers === 0
       ? 'no_relevant_offers' : null;
   return { label, status, emptyState };
+}
+
+/** Build a real text query from only title and identity fields present on this offer. */
+export function buildSimilarProductQuery(offer: Pick<Offer, 'title' | 'brand' | 'article' | 'identity'>): string {
+  const title = offer.title.trim();
+  const titleKey = title.toLocaleLowerCase('ru-RU');
+  const parts = [title, offer.brand, offer.identity?.model, offer.article]
+    .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+    .map((part) => part.trim())
+    .filter((part, index) => index === 0 || !titleKey.includes(part.toLocaleLowerCase('ru-RU')));
+  const seen = new Set<string>();
+  return parts.filter((part) => {
+    const key = part.toLocaleLowerCase('ru-RU');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).join(' ');
 }
 
 /** Map the four existing UI modes to the API's existing routes and request keys. */

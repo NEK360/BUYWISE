@@ -92,10 +92,36 @@ export interface SearchResult {
   savingsPct?: number | null;
 }
 
+export interface PriceDropNotification {
+  id: string;
+  offerKey: string;
+  offer: Offer;
+  source: string;
+  previousPriceRub: number;
+  newPriceRub: number;
+  dropRub: number;
+  checkedAt: string;
+}
+
+export interface CartPriceTracking {
+  enabled: boolean;
+  reason: string | null;
+  /** Initial normal RUB price captured when tracking was enabled. */
+  baselinePriceRub: number | null;
+  /** Last unconditionally confirmed normal RUB price. */
+  latestConfirmedPriceRub: number | null;
+  lastCheckedAt: string | null;
+  /** Also throttles failed attempts so unavailable sources are not hammered. */
+  lastAttemptAt: string | null;
+  lastError: string | null;
+  notifications: PriceDropNotification[];
+}
+
 export interface CartItem {
   offer: Offer;
   quantity: number;
   addedAt: string;
+  priceTracking?: CartPriceTracking;
 }
 
 export interface SearchHistoryItem {
