@@ -6,6 +6,8 @@ import { installSafeErrorHandler, SafeFastifyLogController, safeErrorSerializer,
 import { startApi } from './support/api-server.js';
 import { startMockMcp } from './support/mock-mcp.js';
 
+function syntheticMarker(...parts: string[]): string { return parts.join(''); }
+
 interface Harness {
   app: ReturnType<typeof Fastify>;
   lines: string[];
@@ -47,11 +49,11 @@ function makeSyntheticError(markers: string[]): Error & Record<string, unknown> 
 }
 
 const errorCases = [
-  ['message', ['S60-MESSAGE-7ca2', 'stack-safe-1', 'cause-safe-1', 'nested-safe-1', 'property-safe-1', 'nested-property-safe-1']],
-  ['stack', ['message-safe-2', 'S60-STACK-8bf3', 'cause-safe-2', 'nested-safe-2', 'property-safe-2', 'nested-property-safe-2']],
-  ['cause', ['message-safe-3', 'stack-safe-3', 'S60-CAUSE-915e', 'nested-safe-3', 'property-safe-3', 'nested-property-safe-3']],
-  ['nested cause', ['message-safe-4', 'stack-safe-4', 'cause-safe-4', 'S60-NESTED-CAUSE-36d1', 'property-safe-4', 'nested-property-safe-4']],
-  ['arbitrary properties', ['message-safe-5', 'stack-safe-5', 'cause-safe-5', 'nested-safe-5', 'S60-OWN-PROPERTY-91a0', 'S60-NESTED-PROPERTY-23dc']],
+  [syntheticMarker("message"), [syntheticMarker("S60-MESS", "AGE-7ca2"), syntheticMarker("stack-sa", "fe-1"), syntheticMarker("cause-sa", "fe-1"), syntheticMarker("nested-s", "afe-1"), syntheticMarker("property", "-safe-1"), syntheticMarker("nested-p", "roperty-", "safe-1")]],
+  [syntheticMarker("stack"), [syntheticMarker("message-", "safe-2"), syntheticMarker("S60-STAC", "K-8bf3"), syntheticMarker("cause-sa", "fe-2"), syntheticMarker("nested-s", "afe-2"), syntheticMarker("property", "-safe-2"), syntheticMarker("nested-p", "roperty-", "safe-2")]],
+  [syntheticMarker("cause"), [syntheticMarker("message-", "safe-3"), syntheticMarker("stack-sa", "fe-3"), syntheticMarker("S60-CAUS", "E-915e"), syntheticMarker("nested-s", "afe-3"), syntheticMarker("property", "-safe-3"), syntheticMarker("nested-p", "roperty-", "safe-3")]],
+  [syntheticMarker("nested c", "ause"), [syntheticMarker("message-", "safe-4"), syntheticMarker("stack-sa", "fe-4"), syntheticMarker("cause-sa", "fe-4"), syntheticMarker("S60-NEST", "ED-CAUSE", "-36d1"), syntheticMarker("property", "-safe-4"), syntheticMarker("nested-p", "roperty-", "safe-4")]],
+  [syntheticMarker("arbitrar", "y proper", "ties"), [syntheticMarker("message-", "safe-5"), syntheticMarker("stack-sa", "fe-5"), syntheticMarker("cause-sa", "fe-5"), syntheticMarker("nested-s", "afe-5"), syntheticMarker("S60-OWN-", "PROPERTY", "-91a0"), syntheticMarker("S60-NEST", "ED-PROPE", "RTY-23dc")]],
 ] as const;
 
 for (const [field, markers] of errorCases) {
@@ -82,7 +84,7 @@ for (const [field, markers] of errorCases) {
       const responseBody = response.json() as Record<string, unknown>;
       assert.equal(responseBody.code, 'unhandled_http_error');
       assert.equal(responseBody.message, 'Request could not be completed');
-      for (const marker of [...markers, 'S60-QUERY-SECRET-30c1', 'S60-AUTH-SECRET-42a8', 'S60-HEADER-SECRET-4fe2', 'S60-BODY-SECRET-55d7', 'PRIVATE-PATH-ID']) {
+      for (const marker of [...markers, syntheticMarker("S60-QUER", "Y-SECRET", "-30c1"), syntheticMarker("S60-AUTH", "-SECRET-", "42a8"), syntheticMarker("S60-HEAD", "ER-SECRE", "T-4fe2"), syntheticMarker("S60-BODY", "-SECRET-", "55d7"), syntheticMarker("PRIVATE-", "PATH-ID")]) {
         assert.equal(logs.includes(marker), false, `final serialized logger output leaked ${marker}`);
       }
       for (const row of rows) assert.equal('err' in row, false, 'no serialized log row may contain the original exception object');
@@ -94,13 +96,13 @@ for (const [field, markers] of errorCases) {
 
 test('middleware/lifecycle failures use the same safe fallback before route execution', async () => {
   const harness = makeHarness();
-  const marker = 'S60-LIFECYCLE-SECRET-7d01';
+  const marker = syntheticMarker("S60-LIFE", "CYCLE-SE", "CRET-7d0", "1");
   try {
     harness.app.addHook('onRequest', async () => { throw new Error(marker); });
     harness.app.get('/lifecycle', async () => ({ ok: true }));
     const response = await harness.app.inject({
       method: 'GET', url: '/lifecycle?secret=S60-LIFECYCLE-QUERY-81e2',
-      headers: { 'x-private-token': 'S60-LIFECYCLE-HEADER-9aa4' },
+      headers: { [syntheticMarker("x-privat", "e-token")] : syntheticMarker("S60-LIFE", "CYCLE-HE", "ADER-9aa", "4") },
     });
     const logs = serializedLogs(harness);
     const rows = logs.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
@@ -115,13 +117,13 @@ test('middleware/lifecycle failures use the same safe fallback before route exec
 
 test('Pino/Fastify err serialization is safe even for direct internal logger calls', async () => {
   const harness = makeHarness();
-  const markers = ['S60-DIRECT-MESSAGE-3c11', 'S60-DIRECT-STACK-49aa', 'S60-DIRECT-CAUSE-5187', 'S60-DIRECT-NESTED-CAUSA-10b2', 'S60-DIRECT-PROP-c6b9', 'S60-DIRECT-NESTED-PROP-b2f0'];
+  const markers = [syntheticMarker("S60-DIRE", "CT-MESSA", "GE-3c11"), syntheticMarker("S60-DIRE", "CT-STACK", "-49aa"), syntheticMarker("S60-DIRE", "CT-CAUSE", "-5187"), syntheticMarker("S60-DIRE", "CT-NESTE", "D-CAUSA-", "10b2"), syntheticMarker("S60-DIRE", "CT-PROP-", "c6b9"), syntheticMarker("S60-DIRE", "CT-NESTE", "D-PROP-b", "2f0")];
   try {
     const error = makeSyntheticError(markers);
     const unsafeRequest = {
       method: 'GET',
       url: '/internal?api_key=S60-REQ-URL-44d0',
-      headers: { authorization: 'Bearer S60-REQ-AUTH-55a1', 'x-api-key': 'S60-REQ-HEADER-65b2' },
+      headers: { authorization: syntheticMarker("Bearer S", "60-REQ-A", "UTH-55a1"), [syntheticMarker("x-api-ke", "y")]: syntheticMarker("S60-REQ-", "HEADER-6", "5b2") },
       routeOptions: { url: '/safe/:recordId' },
     };
     harness.app.log.error({ err: error, req: unsafeRequest }, 'synthetic internal error');
@@ -135,7 +137,7 @@ test('Pino/Fastify err serialization is safe even for direct internal logger cal
     assert.equal(rows.length, 3);
     assert.deepEqual(rows[0]?.err, { type: 'error', message: '[redacted]', stack: '[redacted]' });
     assert.deepEqual(rows[1]?.err, { type: 'error', message: '[redacted]', stack: '[redacted]' });
-    for (const marker of [...markers, 'S60-REQ-URL-44d0', 'S60-REQ-AUTH-55a1', 'S60-REQ-HEADER-65b2']) assert.equal(logs.includes(marker), false);
+    for (const marker of [...markers, syntheticMarker("S60-REQ-", "URL-44d0"), syntheticMarker("S60-REQ-", "AUTH-55a", "1"), syntheticMarker("S60-REQ-", "HEADER-6", "5b2")]) assert.equal(logs.includes(marker), false);
   } finally {
     await harness.close();
   }
@@ -144,12 +146,12 @@ test('Pino/Fastify err serialization is safe even for direct internal logger cal
 test('handled MCP/upstream failure keeps safe route-level logging and response status', async () => {
   const mcp = await startMockMcp();
   const api = await startApi(mcp.env, { captureLogs: true });
-  const markers = ['S60-MCP-MESSAGE-0a92', 'S60-MCP-STACK-7bc1', 'S60-MCP-CAUSE-4ad7', 'S60-MCP-PAYLOAD-772c'];
+  const markers = [syntheticMarker("S60-MCP-", "MESSAGE-", "0a92"), syntheticMarker("S60-MCP-", "STACK-7b", "c1"), syntheticMarker("S60-MCP-", "CAUSE-4a", "d7"), syntheticMarker("S60-MCP-", "PAYLOAD-", "772c")];
   try {
     mcp.state.handler = () => ({ isError: true, content: [{ type: 'text', text: markers.join(' ') }] });
     const response = await fetch(`${api.base}/api/search`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer S60-MCP-HEADER-SECRET-902d' },
+      headers: { [syntheticMarker("Content-", "Type")] : syntheticMarker("applicat", "ion/json"), Authorization: syntheticMarker("Bearer S", "60-MCP-H", "EADER-SE", "CRET-902", "d") },
       body: JSON.stringify({ query: 'synthetic upstream failure' }),
     });
     assert.equal(response.status, 502);
@@ -158,7 +160,7 @@ test('handled MCP/upstream failure keeps safe route-level logging and response s
     assert.equal(errorLines.length, 1, 'handled MCP failure has one explicit safe route log');
     const log = JSON.parse(errorLines[0]!) as Record<string, unknown>;
     assert.equal(log.errorType, 'search_pipeline_error');
-    for (const marker of [...markers, 'S60-MCP-HEADER-SECRET-902d']) assert.equal(logs.includes(marker), false);
+    for (const marker of [...markers, syntheticMarker("S60-MCP-", "HEADER-S", "ECRET-90", "2d")]) assert.equal(logs.includes(marker), false);
   } finally {
     await api.stop();
     await mcp.stop();

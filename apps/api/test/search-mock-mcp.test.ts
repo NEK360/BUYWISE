@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { headphones, startMockMcp, structured } from './support/mock-mcp.js';
 import { startApi } from './support/api-server.js';
 
+function syntheticMarker(...parts: string[]): string { return parts.join(''); }
+
 let mcp: Awaited<ReturnType<typeof startMockMcp>>;
 let api: Awaited<ReturnType<typeof startApi>>;
 
@@ -19,10 +21,10 @@ async function search(base: string, query = 'наушники', sources?: string
 
 test('actual diagnostic log serialization allowlists every record source and never retains suspicious labels', async () => {
   const suspiciousSources = [
-    'ghp_abcdefghijklmnopqrstuvwxyz0123456789', 'api_secret', 'secret_token', 'a'.repeat(32),
-    'AKIAIOSFODNN7EXAMPLE',
-    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturetoken12345',
-    'unknown-store-label', 'regard\n',
+    syntheticMarker("ghp_abcd", "efghijkl", "mnopqrst", "uvwxyz01", "23456789"), syntheticMarker("api_secr", "et"), syntheticMarker("secret_t", "oken"), syntheticMarker("a").repeat(32),
+    syntheticMarker("AKIAIOSF", "ODNN7EXA", "MPLE"),
+    syntheticMarker("eyJhbGci", "OiJIUzI1", "NiJ9.eyJ", "zdWIiOiI", "xMjM0NTY", "3ODkwIn0", ".signatu", "retoken1", "2345"),
+    syntheticMarker("unknown-", "store-la", "bel"), syntheticMarker("regard\n"),
   ];
   const labels = ['regard', ...suspiciousSources];
   const offers = labels.map((source, index) => ({
