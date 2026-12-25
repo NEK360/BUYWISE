@@ -1186,6 +1186,18 @@ test('generic image extraction supports camelCase and nested source-specific med
   ]);
 });
 
+test('image URL extraction skips non-empty placeholders and keeps later product images', () => {
+  assert.deepEqual(collectImageUrls({
+    images: [
+      { url: 'https://cdn.shop.example/images/blank.gif' },
+      { url: 'https://cdn.shop.example/images/placeholder.webp' },
+      { url: 'https://cdn.shop.example/images/no-image.png' },
+      { url: 'https://cdn.shop.example/images/spacer.gif' },
+      { url: 'https://cdn.shop.example/products/main.webp' },
+    ],
+  }), ['https://cdn.shop.example/products/main.webp']);
+});
+
 test('reserved Avito listings are not treated as purchasable after card enrichment', async () => {
   const offer = { source: 'avito', product_id: '1234567890', title: 'Наушники Sony WH-1000XM5', price_rub: 18000, currency: 'rub', in_stock: null, url: 'https://www.avito.ru/moskva/audio/sony_1234567890' };
   const payload = {
