@@ -110,6 +110,73 @@ await app.register(helmet, {
 });
 await app.register(cors, { origin: origins.length ? origins : false, credentials: false, methods: ['GET', 'POST', 'OPTIONS', 'DELETE'] });
 await app.register(rateLimit, { global: false });
+
+/**
+ * Return live offers for one selected marketplace, grouped by the cart query.
+ * This route intentionally reuses the normal search pipeline so stock,
+ * relevance, currency, and offer normalization rules remain identical.
+ */
+app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-offers', {
+  config: { rateLimit: { max: 4, timeWindow: '1 minute' } },
+}, async (request, reply) => {
+  const { source: rawSource, items: rawItems } = request.body ?? {};
+  if (typeof rawSource !== 'string' || !rawSource.trim() || rawSource.trim().length > 80) {
+    return reply.code(400).send({ error: 'Укажите корректную площадку.', code: 'invalid_source' });
+  }
+  if (!Array.isArray(rawItems) || rawItems.length < 1 || rawItems.length > 15
+    || rawItems.some((item) => typeof item !== 'string' || item.trim().length < 2 || item.length > 200)) {
+    return reply.code(400).send({ error: 'Для просмотра предложений передайте от 1 до 15 названий товаров.', code: 'invalid_items' });
+  }
+  const source = rawSource.trim();
+  const queries = (rawItems as string[]).map((item) => item.trim());
+  const queryKeys = queries.map((item) => item.toLocaleLowerCase('ru-RU'));
+  if (new Set(queryKeys).size !== queryKeys.length) {
+    return reply.code(400).send({ error: 'Список содержит повторяющиеся позиции.', code: 'duplicate_items' });
+  }
+  if (!marketplace.configured) {
+    return reply.code(503).send({ error: 'MCP-поиск не настроен.', code: 'mcp_not_configured' });
+  }
+
+  // The MCP concurrency gate limits upstream work; Promise.all keeps the
+  // response grouped in the same order as the user's cart.
+  const results = await Promise.all(queries.map(async (query) => {
+    try {
+      const result = await pipeline.executeText({ mode: 'text', query, sources: [source], inStockOnly: true });
+      const offers = result.offers.filter((offer) => offer.source.toLocaleLowerCase('ru-RU') === source.toLocaleLowerCase('ru-RU'));
+      const sourceOutcome = result.sourceOutcomes.find((outcome) => outcome.source.toLocaleLowerCase('ru-RU') === source.toLocaleLowerCase('ru-RU')) ?? null;
+      return { query, offers, sourceOutcome };
+    } catch (error) {
+      request.log.warn(safeErrorFields(error), 'Basket marketplace offers lookup failed');
+      return {
+        query,
+        offers: [],
+        sourceOutcome: {
+          source,
+          status: error instanceof SearchPipelineError ? error.code : 'error',
+          offersReturned: 0,
+          elapsedMs: null,
+          errorCode: error instanceof SearchPipelineError ? error.code : 'marketplace_unavailable',
+          errorMessage: error instanceof SearchPipelineError ? error.message : 'Не удалось получить предложения этой площадки.',
+          retryAfterS: null,
+          observedAt: null,
+          detail: null,
+          warnings: [],
+          region: null,
+          retryable: null,
+          retryableNow: null,
+          retryWhen: null,
+          userAction: null,
+          requiresUserAction: null,
+          challengeType: null,
+        },
+        error: error instanceof SearchPipelineError ? error.message : 'Не удалось получить предложения этой площадки.',
+      };
+    }
+  }));
+
+  return reply.send({ source, checkedAt: new Date().toISOString(), items: results });
+});
+
 if (existsSync(webDist)) {
   await app.register(fastifyStatic, { root: webDist, prefix: '/', wildcard: false, decorateReply: true });
 }
