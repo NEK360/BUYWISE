@@ -190,8 +190,8 @@ function App() {
   // Never label an arbitrary minimum as the best comparable price. The API
   // returns this field only when relevance and comparability were both checked.
   const displayedPrice = result?.cheapestComparable?.priceRub ?? null;
-  const flatCart = cart.reduce((sum, item) => sum + item.quantity, 0);
-  const cartSubtotal = cart.reduce((sum, item) => sum + (cartSavedPrice(item) === null ? 0 : cartSavedPrice(item)! * item.quantity), 0);
+  const flatCart = cart.length;
+  const cartSubtotal = cart.reduce((sum, item) => sum + (cartSavedPrice(item) ?? 0), 0);
   const cartHasUnknownPrice = cart.some((item) => cartSavedPrice(item) === null);
   const chosenBasketTotal = basketMode === 'save'
     ? (basketResult?.split_complete ? basketResult.split_basket_total_rub ?? null : null)
@@ -360,17 +360,16 @@ function App() {
   }
 
   function addToCart(offer: Offer) {
-    if (flatCart >= 15) { setToast('В корзине уже 15 позиций — лимит сравнения API.'); return; }
+    const key = offerKey(offer);
+    if (cart.some((item) => offerKey(item.offer) === key)) {
+      setToast('Товар уже находится в корзине');
+      return;
+    }
+    if (cart.length >= 15) { setToast('В корзине уже 15 позиций — лимит сравнения API.'); return; }
     invalidateBasketComparison();
-    setCart((current) => {
-      const currentTotal = current.reduce((sum, item) => sum + item.quantity, 0);
-      if (currentTotal >= 15) return current;
-      const key = offerKey(offer);
-      const found = current.find((item) => offerKey(item.offer) === key);
-      return found
-        ? current.map((item) => offerKey(item.offer) === key ? { ...normalizeCartItemTracking(item), quantity: item.quantity + 1 } : item)
-        : [...current, { offer, quantity: 1, addedAt: new Date().toISOString(), priceTracking: createCartPriceTracking(offer) }];
-    });
+    setCart((current) => current.some((item) => offerKey(item.offer) === key)
+      ? current
+      : [...current, { offer, quantity: 1, addedAt: new Date().toISOString(), priceTracking: createCartPriceTracking(offer) }]);
     setToast('Добавлено в корзину');
   }
   function toggleFavorite(offer: Offer) {
@@ -380,10 +379,6 @@ function App() {
       setToast(exists ? 'Удалено из избранного' : 'Сохранено в избранном');
       return exists ? current.filter((item) => offerKey(item) !== key) : [offer, ...current];
     });
-  }
-  function updateQuantity(key: string, delta: number) {
-    invalidateBasketComparison();
-    setCart((current) => current.map((item) => offerKey(item.offer) === key ? { ...item, quantity: Math.max(1, Math.min(15, item.quantity + delta)) } : item));
   }
   function removeCart(key: string) {
     invalidateBasketComparison();
@@ -611,7 +606,7 @@ function App() {
           {!result && <DiscoveryFeed history={history} preferredSources={preferredSources} availableSources={availableSources} favorites={favorites} cart={cart} paused={loading} onDetail={setSelectedOffer} onFavorite={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} />}
         </>}
         {view === 'favorites' && <FavoritesView items={favorites} filter={favoriteFilter} setFilter={setFavoriteFilter} sort={favoriteSort} setSort={setFavoriteSort} onDetail={setSelectedOffer} onRemove={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} imageAvailability={imageAvailability} cart={cart} onSearch={() => openView('home')} />}
-        {view === 'cart' && <CartView items={cart} total={flatCart} subtotal={cartSubtotal} hasUnknown={cartHasUnknownPrice} notifications={priceDrops} priceChecking={priceChecking} checkProgress={priceCheckProgress} checkMessage={priceCheckMessage} notificationPermission={notificationPermission} onCheckPrices={() => { void checkPrices(true); }} onEnableNotifications={enableBrowserNotifications} onOpenNotification={(notification) => setSelectedOffer(notification.offer)} basket={basketResult} basketLoading={basketLoading} basketError={basketError} basketMode={basketMode} setBasketMode={setBasketMode} recommendedTotal={chosenBasketTotal} onCompare={compareBasket} onAddCart={addToCart} onFavorite={toggleFavorite} favorites={favorites} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} onQty={updateQuantity} onRemove={removeCart} onClear={clearCart} onDetail={setSelectedOffer} onSearch={() => openView('home')} />}
+        {view === 'cart' && <CartView items={cart} total={flatCart} subtotal={cartSubtotal} hasUnknown={cartHasUnknownPrice} notifications={priceDrops} priceChecking={priceChecking} checkProgress={priceCheckProgress} checkMessage={priceCheckMessage} notificationPermission={notificationPermission} onCheckPrices={() => { void checkPrices(true); }} onEnableNotifications={enableBrowserNotifications} onOpenNotification={(notification) => setSelectedOffer(notification.offer)} basket={basketResult} basketLoading={basketLoading} basketError={basketError} basketMode={basketMode} setBasketMode={setBasketMode} recommendedTotal={chosenBasketTotal} onCompare={compareBasket} onAddCart={addToCart} onFavorite={toggleFavorite} favorites={favorites} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} onRemove={removeCart} onClear={clearCart} onDetail={setSelectedOffer} onSearch={() => openView('home')} />}
         {view === 'profile' && <ProfileView themeMode={themeMode} setThemeMode={setThemeMode} city={city} setCity={setCity} preferredSources={preferredSources} knownStores={availableSources} sourceInventoryError={sourceInventoryError} onToggleSource={togglePreferredSource} onAllSources={() => setPreferredSources([])} onHistory={() => openView('history')} favoritesCount={favorites.length} cartCount={flatCart} statusLabel={apiStatusLabel} viewedOffers={viewedOffers} favorites={favorites} cart={cart} onDetail={setSelectedOffer} onFavorite={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} />}
         {view === 'history' && <HistoryView history={history} onReplay={replayHistory} onClear={() => setHistory([])} onBack={() => openView('profile')} />}
       </main>
@@ -1151,7 +1146,7 @@ function FavoritesView({ items, filter, setFilter, sort, setSort, onDetail, onRe
   </section>;
 }
 
-function CartView({ items, total, subtotal, hasUnknown, notifications, priceChecking, checkProgress, checkMessage, notificationPermission, onCheckPrices, onEnableNotifications, onOpenNotification, basket, basketLoading, basketError, basketMode, setBasketMode, recommendedTotal, onCompare, onAddCart, onFavorite, favorites, onSimilar, onImageAvailability, onQty, onRemove, onClear, onDetail, onSearch }: {
+function CartView({ items, total, subtotal, hasUnknown, notifications, priceChecking, checkProgress, checkMessage, notificationPermission, onCheckPrices, onEnableNotifications, onOpenNotification, basket, basketLoading, basketError, basketMode, setBasketMode, recommendedTotal, onCompare, onAddCart, onFavorite, favorites, onSimilar, onImageAvailability, onRemove, onClear, onDetail, onSearch }: {
   items: CartItem[]; total: number; subtotal: number; hasUnknown: boolean; notifications: PriceDropNotification[]; priceChecking: boolean;
   checkProgress: { completed: number; total: number } | null; checkMessage: string; notificationPermission: 'default' | 'granted' | 'denied' | 'unsupported';
   onCheckPrices: () => void; onEnableNotifications: () => void; onOpenNotification: (notification: PriceDropNotification) => void;
@@ -1159,7 +1154,7 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
   basketMode: 'save' | 'balanced' | 'easy'; setBasketMode: (value: 'save' | 'balanced' | 'easy') => void; recommendedTotal: number | null;
   onCompare: () => void; onAddCart: (offer: Offer) => void; onFavorite: (offer: Offer) => void; favorites: Offer[];
   onSimilar: (offer: Offer) => void; onImageAvailability: (offer: Offer, state: ProductImageAvailability) => void;
-  onQty: (key: string, delta: number) => void; onRemove: (key: string) => void; onClear: () => void; onDetail: (offer: Offer) => void; onSearch: () => void;
+  onRemove: (key: string) => void; onClear: () => void; onDetail: (offer: Offer) => void; onSearch: () => void;
 }) {
   const byStore = useMemo(() => items.reduce<Record<string, CartItem[]>>((groups, item) => { (groups[item.offer.source || 'Источник не указан'] ??= []).push(item); return groups; }, {}), [items]);
   const basketView = basket ? presentBasketResult(basket) : null;
@@ -1232,13 +1227,9 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
             <span className="cart-line-source">{item.offer.source}</span>
           </div>
         </div>
-        <div className="quantity-control">
-          <button onClick={() => onQty(offerKey(item.offer), -1)} aria-label={`Уменьшить количество ${item.offer.title}`} disabled={item.quantity <= 1}><Minus size={14} /></button>
-          <span>{item.quantity}</span>
-          <button onClick={() => onQty(offerKey(item.offer), 1)} aria-label={`Увеличить количество ${item.offer.title}`} disabled={total >= 15}><Plus size={14} /></button>
+        <div className="cart-buy-action">
+          {safeUrl(item.offer.url) ? <a className="cart-buy-link" href={safeUrl(item.offer.url)!} target="_blank" rel="noopener noreferrer">Купить <ExternalLink size={14} /></a> : <span className="cart-buy-link unavailable">Ссылка недоступна</span>}
         </div>
-        <strong className="line-total">{cartSavedPrice(item) === null ? '—' : rub(cartSavedPrice(item)! * item.quantity)}</strong>
-        {safeUrl(item.offer.url) ? <a className="cart-buy-link" href={safeUrl(item.offer.url)!} target="_blank" rel="noopener noreferrer">Купить <ExternalLink size={14} /></a> : <span className="cart-buy-link unavailable">Ссылка недоступна</span>}
         <button className="icon-quiet remove-line" onClick={() => onRemove(offerKey(item.offer))} aria-label={`Удалить ${item.offer.title}`}><Trash2 size={17} /></button>
       </article>)}</div></section>)}
         <button className="text-action clear-all" onClick={onClear}>Очистить корзину</button></div>
