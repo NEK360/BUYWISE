@@ -201,7 +201,7 @@ export function HomeScreen() {
           <View style={{ padding: spacing.xl, borderRadius: radii.xl, backgroundColor: colors.surface, gap: spacing.md }}>
             <Text style={typography.title2}>Один поиск — четыре способа</Text>
             <Text style={typography.bodySm}>BUYWISE помогает искать товары:</Text>
-            {SEARCH_MODES.map((item) => <View key={item.label} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
+            {SEARCH_MODES.map((item) => <View key={item.label} accessibilityRole="button" accessibilityLabel={item.label} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
               <Icon name={item.icon} size={19} color={colors.accent} />
               <View style={{ flex: 1 }}><Text style={typography.headline}>{item.label}</Text>
                 <Text style={typography.caption}>{item.label === 'Текст' ? 'По названию, бренду или модели' : item.label === 'Фото' ? 'Камерой или из галереи' : item.label === 'Ссылка' ? 'По ссылке на товар' : 'По артикулу или коду'}</Text>

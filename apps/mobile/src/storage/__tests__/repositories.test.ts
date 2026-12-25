@@ -56,7 +56,6 @@ describe('repositories (memory adapter)', () => {
       marketplaceKeys: ['wb', 'ozon'],
       adultOnly: true,
       searchIntroSeen: true,
-      searchIntroSeen: true,
     });
     const reloaded = createRepositories(adapter);
     const settings = await reloaded.settings.load();
@@ -65,6 +64,7 @@ describe('repositories (memory adapter)', () => {
       profile: { firstName: 'Анна', lastName: 'Соколова', city: 'Москва' },
       marketplaceKeys: ['wb', 'ozon'],
       adultOnly: true,
+      searchIntroSeen: true,
     });
     expect(Object.keys(adapter.dump()).length).toBeGreaterThanOrEqual(4);
   });

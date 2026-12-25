@@ -22,7 +22,9 @@ afterEach(() => jest.restoreAllMocks());
 
 describe('HomeScreen reference layout', () => {
   it('shows the four live search modes and query ideas without inventing collection offers', async () => {
+    useShopStore.setState({ searchIntroSeen: false, hydrated: true });
     await render(<ThemeProvider><HomeScreen /></ThemeProvider>);
+    await waitFor(() => expect(screen.getByLabelText('Текст')).toBeTruthy());
     expect(screen.getByLabelText('BUYWISE')).toBeTruthy();
     expect(screen.getByLabelText('Город: Изобильный')).toBeTruthy();
     expect(screen.getByLabelText('Текст')).toBeTruthy();
