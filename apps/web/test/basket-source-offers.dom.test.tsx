@@ -113,13 +113,13 @@ test('cart comparison opens one marketplace detail, keeps its cards after adding
       const add = dom.window.document.querySelector<HTMLButtonElement>('.add-cart-button');
       assert.ok(add); add.click(); await turn();
     });
-    assert.match(dom.window.document.body.textContent ?? '', /Предложения площадки/);
+    assert.match(dom.window.document.body.textContent ?? '', /ПРЕДЛОЖЕНИЯ ПЛОЩАДКИ/i);
     const storedCart = JSON.parse(dom.window.localStorage.getItem('buywise-cart-v2') ?? '[]') as Array<{ offer: Offer }>;
     assert.equal(storedCart.some((item) => item.offer.id === pickedOffer.id), true);
     await act(async () => {
       dom.window.document.querySelector<HTMLButtonElement>('.basket-source-back')!.click(); await turn();
     });
-    assert.doesNotMatch(dom.window.document.body.textContent ?? '', /Предложения площадки/);
+    assert.doesNotMatch(dom.window.document.body.textContent ?? '', /ПРЕДЛОЖЕНИЯ ПЛОЩАДКИ/i);
     assert.equal((JSON.parse(dom.window.localStorage.getItem('buywise-cart-v2') ?? '[]') as unknown[]).length, 3);
   } finally {
     await act(async () => { root?.unmount(); });
