@@ -94,7 +94,7 @@ describe('CartScreen', () => {
     expect(screen.getAllByText('Ozon').length).toBeGreaterThanOrEqual(1);
     // Each cart row counts once even if old local data had qty > 1. Unknown price is never 0.
     expect(screen.getAllByText(/итого/).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText(/Товары с известной ценой: 1 500/)).toBeTruthy();
+    expect(screen.getByText(/Товары с известной ценой: 1\s?500/)).toBeTruthy();
     expect(screen.getByText(/цена не указана/)).toBeTruthy();
     expect(screen.getByText('Товар без цены')).toBeTruthy();
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1);
