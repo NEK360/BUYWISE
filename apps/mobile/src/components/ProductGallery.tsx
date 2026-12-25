@@ -87,7 +87,7 @@ export function ProductGallery({ images, storeUrl, height = 112, width, radius =
           setIndex(Math.round(offset / frameWidth));
         }}
         renderItem={({ item }) => (
-          <Pressable accessibilityRole="button" accessibilityLabel="Открыть товар в магазине" onPress={handlePress} disabled={!canPress}>
+          <Pressable accessibilityRole="button" accessibilityLabel={onPress ? 'Открыть товар' : 'Открыть товар в магазине'} onPress={handlePress} disabled={!canPress}>
             <Image
               source={{ uri: item }}
               style={{ width: frameWidth, height, borderRadius: radius }}
