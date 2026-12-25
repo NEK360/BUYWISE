@@ -181,5 +181,23 @@ export async function previewApiFetch(path: string, init?: RequestInit): Promise
   if (method === 'POST' && route === '/api/basket/compare') {
     return jsonResponse({ result: basketResult(readBody(init)) });
   }
+  if (method === 'POST' && route === '/api/basket/source-offers') {
+    const body = readBody(init);
+    const source = typeof body.source === 'string' ? body.source : '';
+    const queries = Array.isArray(body.items) ? body.items.filter((item): item is string => typeof item === 'string') : [];
+    return jsonResponse({
+      source,
+      checkedAt: checkedAt(),
+      items: queries.map((query) => {
+        const offers = searchOffers('text', query).filter((offer) => offer.source === source);
+        return {
+          query,
+          offers,
+          sourceOutcome: { source, status: offers.length ? 'ok' : 'no_offers', offersReturned: offers.length },
+          ...(!offers.length ? { error: 'В демонстрационном наборе нет предложения по этой позиции.' } : {}),
+        };
+      }),
+    });
+  }
   return jsonResponse({ error: 'Маршрут недоступен в изолированном Preview.' }, 404);
 }

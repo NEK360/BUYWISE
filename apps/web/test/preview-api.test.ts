@@ -62,3 +62,21 @@ test('preview rejects unknown routes and unsupported product links without netwo
   assert.equal(unsupported.status, 422);
   assert.equal(unknown.status, 404);
 });
+
+
+test('preview cart marketplace offer lookup returns grouped fixture results instead of a missing route', async () => {
+  const response = await previewApiFetch('/api/basket/source-offers', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ source: 'yandex_market', items: ['Marshall Major IV', 'кроссовки'] }),
+  });
+  const data = await readJson(response);
+  assert.equal(response.status, 200);
+  assert.equal(data.source, 'yandex_market');
+  assert.equal(data.items.length, 2);
+  assert.ok(data.items[0].offers.length > 0);
+  assert.ok(data.items[0].offers.every((offer: Offer) => offer.source === 'yandex_market'));
+  assert.equal(data.items[1].offers.length, 0);
+  assert.equal(data.items[1].sourceOutcome.status, 'no_offers');
+  assert.match(data.items[1].error, /демонстрационном наборе/);
+});
