@@ -405,7 +405,7 @@ test('categories without an explicit relevance rule preserve their existing resu
     cheapest: null,
     cheapest_comparable: null,
   };
-  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText({ mode: 'text', query: 'наушники' });
+  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText({ mode: 'text', query: 'sample products' });
   assert.deepEqual(result.offers.map((offer) => offer.title), [
     'Наушники Sony WH-1000XM5', 'Кроссовки Nike Air Max', 'Гель для стирки обуви',
   ]);
