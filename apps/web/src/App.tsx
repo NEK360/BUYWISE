@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import {
   ArrowDownUp, ArrowLeft, ArrowRight, BadgeCheck, Bell, Camera, Check, CircleAlert,
   Clock3, ExternalLink, Heart, Home, ImagePlus, LoaderCircle, MapPin, Minus, PackageCheck,
@@ -556,6 +556,7 @@ function App() {
         {view === 'home' && <>
           {!result && <HomeHero onSearch={() => document.getElementById('product-search')?.focus()} />}
           <SearchPanel mode={mode} setMode={(next) => { setError(''); if (next === 'photo' && !photoSearchAvailable) { setPhotoPaywallOpen(true); return; } setMode(next); }} query={query} setQuery={setQuery} image={image} onImage={handleImage} onRemoveImage={() => setImage(null)} loading={loading} error={error} statusLabel={statusLabel} statusTone={apiStatusTone} sourceInventoryError={sourceInventoryError} city={city} setCity={setCity} onSubmit={searchProducts} />
+          {!result && <AdCarousel />}
           {loading && <div className="loading-state"><span className="loading-icon"><LoaderCircle size={22} /></span><div><strong>Ищем предложения</strong><span>Собираем ответы доступных магазинов. Полнота поиска будет отмечена по ответам источников.</span></div><div className="loading-line" /></div>}
           {result && <ResultsView result={result} similarContext={similarSearch} offers={matchingOffers} exact={exactOffers} similar={similarOffers} alternatives={alternativeOffers} others={otherOffers} hasBackendClassification={hasBackendClassification} respondedStores={respondedStores} displayedPrice={displayedPrice} filters={filters} onFilters={activateFilter} onFavorite={toggleFavorite} favorites={favorites} onAddCart={addToCart} cart={cart} onDetail={setSelectedOffer} onSimilar={searchSimilarProducts} onRestoreOrigin={restoreOriginOffer} onImageAvailability={setOfferImageAvailability} />}
           {!result && <HomeContent history={history} onReplay={replayHistory} />}
@@ -653,6 +654,44 @@ function HomeContent({ history, onReplay }: { history: SearchHistoryItem[]; onRe
   </div>;
 }
 
+
+
+const DEMO_AD_DESTINATION = 'https://example.com/';
+
+function AdCarousel({ variant = 'top' }: { variant?: 'top' | 'feed-wide' }) {
+  const slides = [
+    { eyebrow: 'ПАРТНЁР BUYWISE', title: 'Находите выгодные предложения', subtitle: 'Реклама партнёров · демонстрационный баннер', tone: 'violet', mark: '01' },
+    { eyebrow: 'СПЕЦИАЛЬНОЕ ПРЕДЛОЖЕНИЕ', title: 'Покупки начинаются с хорошего выбора', subtitle: 'Рекламное место · пример размещения', tone: 'blue', mark: '02' },
+    { eyebrow: 'РЕКЛАМА', title: 'Ваш бренд может быть здесь', subtitle: 'Пример рекламного размещения BUYWISE', tone: 'pink', mark: '03' },
+  ];
+  const [active, setActive] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setActive((current) => (current + 1) % slides.length), 5_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const slide = slides[active]!;
+  return <section className={`bw-ad-carousel ${variant === 'top' ? 'bw-ad-top' : 'bw-ad-inline'}`} aria-label="Рекламный баннер">
+    <a className={`bw-ad-slide tone-${slide.tone}`} href={DEMO_AD_DESTINATION} target="_blank" rel="noopener noreferrer" aria-label={`Демонстрационная реклама: ${slide.title}. Открыть пример ссылки`}>
+      <span className="bw-ad-copy"><small>{slide.eyebrow}</small><strong>{slide.title}</strong><em>{slide.subtitle}</em></span>
+      <span className="bw-ad-art" aria-hidden="true"><span>{slide.mark}</span><i /><b>AD</b></span>
+      <span className="bw-ad-label">Реклама · демо</span>
+    </a>
+    <div className="bw-ad-dots" aria-label={`Баннер ${active + 1} из ${slides.length}`}>{slides.map((item, index) => <button key={item.mark} type="button" className={index === active ? 'active' : ''} onClick={() => setActive(index)} aria-label={`Показать баннер ${index + 1}`} aria-pressed={index === active} />)}</div>
+  </section>;
+}
+
+function AdTile({ kind }: { kind: 'brand' | 'offer' | 'square-a' | 'square-b' }) {
+  const content = kind === 'brand'
+    ? { eyebrow: 'РЕКЛАМА ПАРТНЁРА', title: 'Расскажите о своём бренде', subtitle: 'Имиджевое размещение', tone: 'tone-sand', stamp: 'BRAND' }
+    : kind === 'offer'
+      ? { eyebrow: 'СПЕЦПРЕДЛОЖЕНИЕ', title: 'Покажите свой продукт', subtitle: 'Рекламное место BUYWISE', tone: 'tone-rose', stamp: 'SALE' }
+      : kind === 'square-a'
+        ? { eyebrow: 'РЕКЛАМА', title: 'Ваш товар здесь', subtitle: 'Переход на сайт партнёра', tone: 'tone-lilac', stamp: 'AD' }
+        : { eyebrow: 'ПАРТНЁР BUYWISE', title: 'Найдите новых клиентов', subtitle: 'Размещение для бизнеса', tone: 'tone-mint', stamp: 'NEW' };
+  return <a className={`bw-ad-tile ${content.tone}`} href={DEMO_AD_DESTINATION} target="_blank" rel="noopener noreferrer" aria-label={`Демонстрационная реклама: ${content.title}. Открыть пример ссылки`}>
+    <span className="bw-ad-tile-mark">{content.stamp}</span><small>{content.eyebrow}</small><strong>{content.title}</strong><span>{content.subtitle}</span><i>Реклама · демо</i>
+  </a>;
+}
 
 function DiscoveryFeed({ history, preferredSources, availableSources, favorites, cart, paused, onDetail, onFavorite, onAddCart, onSimilar, onImageAvailability }: {
   history: SearchHistoryItem[];
@@ -835,12 +874,17 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
       <span className="discovery-local-note"><ShieldCheck size={14} />История поисков хранится на этом устройстве</span>
     </div>
     {items.length > 0
-      ? <div className="offer-grid discovery-offer-grid">{items.map((offer) => <OfferCard key={offerKey(offer)} offer={offer}
-          favorite={favorites.some((item) => offerKey(item) === offerKey(offer))}
-          cartItem={cart.find((item) => offerKey(item.offer) === offerKey(offer))}
-          onDetail={() => onDetail(offer)} onFavorite={() => onFavorite(offer)}
-          onAddCart={() => onAddCart(offer)} onSimilar={() => onSimilar(offer)}
-          onImageAvailability={(state) => onImageAvailability(offer, state)} />)}</div>
+      ? <div className="offer-grid discovery-offer-grid">{items.map((offer, index) => <Fragment key={offerKey(offer)}>
+          <OfferCard offer={offer}
+            favorite={favorites.some((item) => offerKey(item) === offerKey(offer))}
+            cartItem={cart.find((item) => offerKey(item.offer) === offerKey(offer))}
+            onDetail={() => onDetail(offer)} onFavorite={() => onFavorite(offer)}
+            onAddCart={() => onAddCart(offer)} onSimilar={() => onSimilar(offer)}
+            onImageAvailability={(state) => onImageAvailability(offer, state)} />
+          {index % 12 === 1 && <AdCarousel variant="feed-wide" />}
+          {index % 12 === 5 && <div className="feed-ad-pair"><AdTile kind="brand" /><AdTile kind="offer" /></div>}
+          {index % 12 === 9 && <div className="feed-ad-pair feed-ad-pair-square"><AdTile kind="square-a" /><AdTile kind="square-b" /></div>}
+        </Fragment>)}</div>
       : !loading && <EmptyState icon={<PackageSearch size={24} />} title="Подбираем товары" description="Сначала запрашиваем реальные предложения у доступных магазинов. Демонстрационные товары в обычной версии не добавляются." />
     }
     {error && <div className="notice notice-info discovery-feed-notice" role="status"><CircleAlert size={16} /><p>{error}</p></div>}
