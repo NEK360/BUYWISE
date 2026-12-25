@@ -181,7 +181,7 @@ Baseline upstream без patch и patched runtime comparison **не выполн
 
 ## Diagnostic rerun notes
 
-- Upstream image work is validated against `5a8bfda9991d3a4e1799e1991329211378fe1a6a`; the unchanged Stage 10.4 currency patch applies cleanly and the focused provenance/MCP-wire tests pass.
+- The latest upstream PR HEAD is `3d8e9c85e1e6d4a3e606e1ffde51f6a83a739642`. It is a CI-only successor to `5a8bfda9991d3a4e1799e1991329211378fe1a6` (the only tree change is the 45-minute matrix-job timeout in `.github/workflows/ci.yml`); marketplace code and fixtures are unchanged. This validation branch pins both its gitlink and base-SHA guard to `3d8e9c85e1e6d4a3e606e1ffde51f6a83a739642` to exercise the exact current revision.
 - The first full offline runtime invocation stopped reporting progress while GitHub kept the runner marked active and made active-job logs unavailable. The diagnostic workflow now bounds that phase to 20 minutes, streams verbose pytest output, and always uploads the partial log after the phase, including on timeout/failure.
 - Operational tests, MCP stdio capture, and BUYWISE API replay are separately bounded; API replay uses `set -euo pipefail` so errors cannot be hidden by `tee`.
 - This is validation-only. BUYWISE PR #14 keeps its baseline submodule pin `ad73bdf87c3ba368a47b9b3ae78bde807cfb955e`; production is unchanged.
