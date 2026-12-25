@@ -9,6 +9,8 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { MarketplaceClient, McpBusyError } from './mcp.js';
 import { SearchPipeline } from './search/pipeline.js';
+import { diagnosticSource } from './search/diagnostics.js';
+import { installSafeErrorHandler, SafeFastifyLogController, safeErrorSerializer, safeErrorType, safeRequestSerializer } from './safe-error-handler.js';
 import { JobStore, runSearchJob } from './search/jobs.js';
 import { canAccessFeature, featureAccessSnapshot } from './search/entitlements.js';
 import { resolveMarketplaceUrl, unsupportedUrlError } from './search/link.js';
@@ -43,10 +45,23 @@ const app = Fastify({
   logger: {
     level: process.env.LOG_LEVEL ?? 'info',
     redact: ['req.headers.authorization', 'req.headers.cookie'],
+    serializers: {
+      err: safeErrorSerializer,
+      req: safeRequestSerializer,
+    },
   },
+  // Fastify's built-in request lifecycle logs include request URLs and may
+  // serialize raw errors. Explicit app logs use bounded fields instead.
+  logController: new SafeFastifyLogController(),
   bodyLimit: 32 * 1024,
   trustProxy,
 });
+installSafeErrorHandler(app);
+
+/** Log only fixed error classes; arbitrary exception messages may contain upstream labels or credentials. */
+function safeErrorFields(error: unknown): { errorType: string } {
+  return { errorType: safeErrorType(error) };
+}
 
 // Empty JSON bodies are valid for body-less requests (e.g. the mobile client's
 // DELETE /api/search/jobs/:id cancel, which always sends Content-Type:
@@ -179,7 +194,7 @@ app.get('/api/marketplaces', {
     return reply.send({ ...normalizeCompareSources(raw), checkedAt: new Date().toISOString(), liveHealthChecked: false });
   } catch (error) {
     if (error instanceof McpBusyError) return reply.code(503).send({ error: 'Сервис сравнения занят. Повторите позже.', code: 'search_busy' });
-    request.log.warn({ errorType: error instanceof Error ? error.name : 'unknown' }, 'Marketplace inventory lookup failed');
+    request.log.warn(safeErrorFields(error), 'Marketplace inventory lookup failed');
     return reply.code(502).send({ error: 'Не удалось получить список возможностей источников.', code: 'marketplace_unavailable' });
   }
 });
@@ -202,7 +217,7 @@ app.post<{ Body: unknown }>('/api/offers/verify', {
   } catch (error) {
     if (error instanceof McpBusyError) return reply.code(503).send({ error: 'Сервис сравнения занят. Повторите позже.', code: 'search_busy' });
     if (error instanceof SearchPipelineError) return sendError(reply, error);
-    request.log.warn({ errorType: error instanceof Error ? error.name : 'unknown' }, 'Marketplace offer verification failed');
+    request.log.warn(safeErrorFields(error), 'Marketplace offer verification failed');
     return reply.code(502).send({ error: 'Не удалось перепроверить предложение у магазина.', code: 'marketplace_unavailable' });
   }
 });
@@ -230,13 +245,26 @@ app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }
         category: diagnostics.category,
         rawOfferCount: diagnostics.rawOfferCount,
         normalizedOfferCount: diagnostics.normalizedOfferCount,
-        records: diagnostics.records.map(({ source: _source, originalTitle: _originalTitle, normalizedTitle: _normalizedTitle, ...record }) => record),
         recordsTruncated: diagnostics.recordsTruncated,
+        coverageStatus: diagnostics.coverageStatus,
+        upstreamTotalOffers: diagnostics.upstreamTotalOffers,
+        receivedOffers: diagnostics.receivedOffers,
+        upstreamOmittedOffers: diagnostics.upstreamOmittedOffers,
+        normalizedOffers: diagnostics.normalizedOffers,
+        acceptedOffers: diagnostics.acceptedOffers,
+        rejectedOffers: diagnostics.rejectedOffers,
+        returnedOffers: diagnostics.returnedOffers,
+        truncationRetries: diagnostics.truncationRetries,
+        sourceGroups: diagnostics.sourceGroups,
+        records: diagnostics.records.map((record) => ({
+          ...record,
+          source: diagnosticSource(record.source),
+        })),
       }, 'Text search offer filtering diagnostics');
     });
     return reply.send(result);
   } catch (error) {
-    request.log.warn({ err: error }, 'Marketplace search failed');
+    request.log.warn(safeErrorFields(error), 'Marketplace search failed');
     return sendError(reply, error);
   }
 });
@@ -259,7 +287,7 @@ app.post<{ Body: { url?: unknown; sources?: unknown; inStockOnly?: unknown } }>(
     const result = await pipeline.executeLink({ mode: 'link', url, ...options });
     return reply.send(result);
   } catch (error) {
-    request.log.warn({ err: error }, 'Link search failed');
+    request.log.warn(safeErrorFields(error), 'Link search failed');
     return sendError(reply, error);
   }
 });
@@ -285,7 +313,7 @@ app.post<{ Body: { code?: unknown; storeHint?: unknown; sources?: unknown; inSto
     const result = await pipeline.executeCode({ mode: 'sku', code, storeHint, ...options });
     return reply.send(result);
   } catch (error) {
-    request.log.warn({ err: error }, 'Code search failed');
+    request.log.warn(safeErrorFields(error), 'Code search failed');
     return sendError(reply, error);
   }
 });
@@ -305,7 +333,7 @@ app.post<{ Body: { imageBase64?: unknown; imageMimeType?: unknown; sources?: unk
     const result = await pipeline.executePhoto({ mode: 'photo', imageBase64: image.base64, imageMimeType: image.mimeType, ...options });
     return reply.send(result);
   } catch (error) {
-    request.log.warn({ err: error }, 'Photo search failed');
+    request.log.warn(safeErrorFields(error), 'Photo search failed');
     return sendError(reply, error);
   }
 });
@@ -366,7 +394,7 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
       pollPath: `/api/search/jobs/${job.id}`,
     });
   } catch (error) {
-    request.log.warn({ err: error }, 'Search job creation failed');
+    request.log.warn(safeErrorFields(error), 'Search job creation failed');
     return sendError(reply, error);
   }
 });
@@ -422,7 +450,7 @@ app.post<{ Body: { items?: unknown; sources?: unknown; inStockOnly?: unknown } }
         code: 'search_busy',
       });
     }
-    request.log.warn({ err: error }, 'Marketplace basket comparison failed');
+    request.log.warn(safeErrorFields(error), 'Marketplace basket comparison failed');
     return reply.code(marketplace.configured ? 502 : 503).send({
       error: marketplace.configured ? 'Не удалось сравнить корзину. Часть магазинов может быть недоступна; попробуйте ещё раз.' : 'MCP-поиск не настроен. Сравнение корзины доступно после подключения ru-marketplace-mcp.',
       code: marketplace.configured ? 'marketplace_unavailable' : 'mcp_not_configured',
@@ -441,7 +469,7 @@ const port = Number(process.env.API_PORT ?? 3001);
 try {
   await app.listen({ port, host: '0.0.0.0' });
 } catch (error) {
-  app.log.error(error);
+  app.log.error(safeErrorFields(error));
   process.exit(1);
 }
 

@@ -68,6 +68,15 @@ export interface SearchResponse {
   sourcesOk: string[];
   complete: boolean;
   totalOffers: number;
+  coverageStatus?: 'complete' | 'truncated' | 'errors' | 'truncated_and_errors';
+  upstreamTotalOffers?: number;
+  receivedOffers?: number;
+  upstreamOmittedOffers?: number;
+  normalizedOffers?: number;
+  acceptedOffers?: number;
+  rejectedOffers?: number;
+  returnedOffers?: number;
+  truncationRetries?: number;
   warnings: string[];
   serverVersion: string | null;
   checkedAt: string;

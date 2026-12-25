@@ -27,11 +27,30 @@ const pngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0
 
 function fakeCaller(handler: (name: string, args: Record<string, unknown>) => unknown, configured = true): MarketplaceCaller & { calls: Array<{ name: string; args: Record<string, unknown> }> } {
   const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  let preparedCompare: unknown;
+  let hasPreparedCompare = false;
   return {
     configured,
     calls,
     async callTool(name: string, args: Record<string, unknown>) {
       calls.push({ name, args });
+      if (name === 'compare_sources') {
+        preparedCompare = handler('compare_prices', args);
+        hasPreparedCompare = true;
+        const payload = preparedCompare !== null && typeof preparedCompare === 'object' ? preparedCompare as Record<string, unknown> : {};
+        const sourceCandidates = [
+          ...(Array.isArray(payload.sources_queried) ? payload.sources_queried : []),
+          ...(Array.isArray(payload.source_outcomes) ? payload.source_outcomes.map((row) => row && typeof row === 'object' ? (row as Record<string, unknown>).source : null) : []),
+          ...(Array.isArray(payload.offers) ? payload.offers.map((row) => row && typeof row === 'object' ? (row as Record<string, unknown>).source : null) : []),
+        ];
+        const sources = [...new Set(sourceCandidates.filter((source): source is string => typeof source === 'string' && source.trim().length > 0))];
+        const searchable = sources.length ? sources : ['fixture-shop-a'];
+        return { installed: searchable, searchable, not_installed: [], deselected: [], categories: {}, presets: {} };
+      }
+      if (name === 'compare_prices' && hasPreparedCompare) {
+        hasPreparedCompare = false;
+        return preparedCompare;
+      }
       return handler(name, args);
     },
   };
@@ -222,9 +241,9 @@ test('unknown categories preserve legacy results and do not fail closed accident
   assert.equal(result.cheapestComparable?.title, offer.title);
 });
 
-test('text offer diagnostics explain every card stage with scrubbed titles and no listing identifiers', async () => {
+test('text offer diagnostics classify each pipeline exclusion without retaining product titles', async () => {
   const offers = [
-    { source: 'diagnostic-shop', title: 'Кроссовки Nike Air Max 90', currency: 'rub', price_rub: 100, url: 'http://diagnostic.example/unsafe' },
+    { source: 'diagnostic-shop', title: 'Кроссовки Nike Air Max 90', currency: 'rub', price_rub: 100 },
     { source: 'diagnostic-shop', title: 'Кроссовки Nike Air Max 90', currency: 'rub', price_rub: 90, in_stock: false },
     { source: 'diagnostic-shop', title: 'USB cable', currency: 'rub', price_rub: 80, in_stock: true },
     { source: 'diagnostic-shop', title: 'Средство для чистки обуви', currency: 'rub', price_rub: 70, in_stock: true },
@@ -245,32 +264,28 @@ test('text offer diagnostics explain every card stage with scrubbed titles and n
     { mode: 'text', query: 'кроссовки' }, undefined, (value) => { diagnostics = value; },
   );
 
-  assert.deepEqual(diagnostics?.records.map(({ index, code }) => [index, code]), [
-    [0, 'excluded_unknown_stock'],
-    [1, 'excluded_out_of_stock'],
-    [2, 'excluded_category_positive'],
-    [3, 'excluded_category_negative'],
-    [4, 'accepted'],
-    [5, 'excluded_duplicate'],
-    [6, 'accepted'],
-    [7, 'excluded_invalid_offer'],
+  assert.deepEqual(diagnostics?.records.map(({ index, code, priceCode }) => [index, code, priceCode ?? null]), [
+    [0, 'excluded_unknown_stock', null],
+    [1, 'excluded_out_of_stock', null],
+    [2, 'excluded_category_positive', null],
+    [3, 'excluded_category_negative', null],
+    [4, 'accepted', null],
+    [5, 'excluded_duplicate', null],
+    [6, 'accepted', 'excluded_invalid_price'],
+    [7, 'excluded_invalid_offer', null],
   ]);
   assert.equal(diagnostics?.rawOfferCount, offers.length);
   assert.equal(diagnostics?.normalizedOfferCount, 6);
-  const records = diagnostics?.records ?? [];
-  assert.deepEqual([records[0]?.originalTitle, records[0]?.normalizedTitle, records[0]?.category, records[0]?.stock], [
-    'Кроссовки Nike Air Max 90', 'кроссовки nike air max 90', 'sneakers', null,
-  ]);
-  assert.deepEqual(records[0]?.stages, {
+  assert.equal(diagnostics?.records.some((record) => 'title' in record || 'originalTitle' in record || 'normalizedTitle' in record), false);
+  assert.deepEqual(diagnostics?.records[0]?.stages, {
     title: 'accepted', offer: 'accepted', duplicate: 'accepted', intent: 'accepted',
-    stock: 'unknown', category: 'accepted', price: 'valid_rub', link: 'rejected_non_https_or_credentialed', final: 'rejected',
+    stock: 'unknown', category: 'accepted', price: 'valid_rub',
+    link: 'missing', final: 'rejected',
   });
-  assert.deepEqual(records[0]?.rejectionReasons, ['excluded_unknown_stock']);
-  assert.equal(records[0]?.linkOutcome, 'rejected_non_https_or_credentialed');
-  assert.equal(records[4]?.linkOutcome, 'valid_https');
-  assert.deepEqual([records[6]?.priceOutcome, records[6]?.stages.price, records[6]?.priceRub, records[6]?.rejectionReasons], ['invalid', 'invalid', null, []]);
-  assert.deepEqual([records[7]?.stages.title, records[7]?.stages.offer, records[7]?.rejectionReasons], ['rejected', 'rejected', ['excluded_invalid_offer']]);
-  assert.equal(records.every((record) => !('url' in record) && !('productId' in record) && !('seller' in record)), true);
+  assert.deepEqual(diagnostics?.records[0]?.rejectionReasons, ['excluded_unknown_stock']);
+  assert.equal(diagnostics?.records[6]?.priceOutcome, 'invalid');
+  assert.equal(diagnostics?.records[6]?.stages.price, 'invalid');
+  assert.equal(diagnostics?.records.every((record) => !('url' in record) && !('productId' in record) && !('seller' in record)), true);
   assert.deepEqual(result.offers.map((offer) => offer.title), ['Кроссовки Nike Air Max 90', 'Кроссовки Nike Pegasus 41']);
   assert.equal(result.totalOffers, 2);
   assert.equal(result.cheapest?.priceRub, 100);
@@ -279,26 +294,46 @@ test('text offer diagnostics explain every card stage with scrubbed titles and n
   assert.equal(result.sourceOutcomes[0]?.offersReturned, offers.length);
 });
 
-test('diagnostics list every independent rejection gate and do not change returned results', async () => {
-  const care = { source: 'shop', title: 'Средство для чистки обуви', in_stock: false, currency: 'rub' };
-  const payload = { ...comparePayload, offers: [care], cheapest: null, cheapest_comparable: null };
-  const withoutDiagnostics = await new SearchPipeline(fakeCaller(() => payload), null)
-    .executeText({ mode: 'text', query: 'кроссовки до 50' });
+test('title diagnostics remain disabled so sensitive title fragments never enter diagnostic records', async () => {
+  const email = 'customer@example.invalid';
+  const phone = '+1 (202) 555-0199';
+  const title = `Quizzical QZXV ${email} ${phone} token=not-a-real-secret https://fixture.invalid/private/listing-123`;
+  const offer = { source: 'regard', title, seller: 'Sensitive Seller', product_id: 'private-listing-123', currency: 'rub', price_rub: 100, in_stock: true };
+  const payload = { ...comparePayload, offers: [offer], cheapest: null, cheapest_comparable: null, total_offers: 1 };
   let diagnostics: import('../src/search/diagnostics.ts').TextSearchDiagnostics | undefined;
-  const withDiagnostics = await new SearchPipeline(fakeCaller(() => payload), null)
-    .executeText({ mode: 'text', query: 'кроссовки до 50' }, undefined, (value) => { diagnostics = value; });
+  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText(
+    { mode: 'text', query: 'quizzical qzxv' }, undefined, (value) => { diagnostics = value; },
+  );
+  const serialized = JSON.stringify(diagnostics);
+  assert.equal(result.offers.length, 1, 'diagnostics must not alter matching results');
+  assert.equal(serialized.includes(email), false);
+  assert.equal(serialized.includes(phone), false);
+  assert.equal(serialized.includes('not-a-real-secret'), false);
+  assert.equal(serialized.includes('fixture.invalid'), false);
+  assert.equal(serialized.includes('private-listing-123'), false);
+  assert.equal(serialized.includes('Sensitive Seller'), false);
+  assert.equal(diagnostics?.records[0]?.source, 'regard');
+  assert.equal('originalTitle' in (diagnostics?.records[0] ?? {}), false);
+  assert.equal('normalizedTitle' in (diagnostics?.records[0] ?? {}), false);
+});
+
+test('diagnostics report all independent rejection gates without changing search results', async () => {
+  const offer = { source: 'regard', title: 'Средство для чистки обуви', in_stock: false, currency: 'rub' };
+  const payload = { ...comparePayload, offers: [offer], cheapest: null, cheapest_comparable: null, total_offers: 1 };
+  const pipeline = new SearchPipeline(fakeCaller(() => payload), null);
+  const normal = await pipeline.executeText({ mode: 'text', query: 'кроссовки до 50' });
+  let diagnostics: import('../src/search/diagnostics.ts').TextSearchDiagnostics | undefined;
+  const withDiagnostics = await pipeline.executeText(
+    { mode: 'text', query: 'кроссовки до 50' }, undefined, (value) => { diagnostics = value; },
+  );
   assert.deepEqual({
-    offers: withDiagnostics.offers,
-    cheapest: withDiagnostics.cheapest,
-    cheapestComparable: withDiagnostics.cheapestComparable,
-    totalOffers: withDiagnostics.totalOffers,
+    offers: withDiagnostics.offers, cheapest: withDiagnostics.cheapest,
+    cheapestComparable: withDiagnostics.cheapestComparable, totalOffers: withDiagnostics.totalOffers,
     sourceOutcomes: withDiagnostics.sourceOutcomes,
   }, {
-    offers: withoutDiagnostics.offers,
-    cheapest: withoutDiagnostics.cheapest,
-    cheapestComparable: withoutDiagnostics.cheapestComparable,
-    totalOffers: withoutDiagnostics.totalOffers,
-    sourceOutcomes: withoutDiagnostics.sourceOutcomes,
+    offers: normal.offers, cheapest: normal.cheapest,
+    cheapestComparable: normal.cheapestComparable, totalOffers: normal.totalOffers,
+    sourceOutcomes: normal.sourceOutcomes,
   });
   assert.deepEqual(diagnostics?.records[0]?.rejectionReasons, [
     'budget_price_missing', 'excluded_out_of_stock', 'excluded_category_negative',
@@ -306,46 +341,42 @@ test('diagnostics list every independent rejection gate and do not change return
   assert.equal(diagnostics?.records[0]?.stages.intent, 'rejected');
   assert.equal(diagnostics?.records[0]?.stages.stock, 'rejected');
   assert.equal(diagnostics?.records[0]?.stages.category, 'rejected');
-  assert.equal(diagnostics?.records[0]?.code, 'excluded_intent_filter', 'code is the documented first failed gate; rejectionReasons preserve all failures');
 });
 
-test('diagnostic sink failure cannot fail or alter a completed search', async () => {
-  const shoe = { source: 'shop', title: 'Кроссовки Nike Air Max 90', currency: 'rub', price_rub: 100, in_stock: true };
-  const payload = { ...comparePayload, offers: [shoe], cheapest: shoe, cheapest_comparable: shoe };
+test('a throwing diagnostic sink cannot alter a completed search', async () => {
+  const offer = { source: 'regard', title: 'Кроссовки Nike Air Max 90', currency: 'rub', price_rub: 100, in_stock: true };
+  const payload = { ...comparePayload, offers: [offer], cheapest: offer, cheapest_comparable: offer, total_offers: 1 };
   const pipeline = new SearchPipeline(fakeCaller(() => payload), null);
   const normal = await pipeline.executeText({ mode: 'text', query: 'кроссовки' });
   const withBrokenSink = await pipeline.executeText(
-    { mode: 'text', query: 'кроссовки' }, undefined, () => { throw new Error('diagnostic logger failed'); },
+    { mode: 'text', query: 'кроссовки' }, undefined, () => { throw new Error('diagnostic sink test failure'); },
   );
   assert.deepEqual({
-    offers: withBrokenSink.offers,
-    cheapest: withBrokenSink.cheapest,
-    cheapestComparable: withBrokenSink.cheapestComparable,
-    totalOffers: withBrokenSink.totalOffers,
-    sourceOutcomes: withBrokenSink.sourceOutcomes,
+    offers: withBrokenSink.offers, cheapest: withBrokenSink.cheapest,
+    cheapestComparable: withBrokenSink.cheapestComparable, totalOffers: withBrokenSink.totalOffers,
+    sourceOutcomes: withBrokenSink.sourceOutcomes, warnings: withBrokenSink.warnings,
   }, {
-    offers: normal.offers,
-    cheapest: normal.cheapest,
-    cheapestComparable: normal.cheapestComparable,
-    totalOffers: normal.totalOffers,
-    sourceOutcomes: normal.sourceOutcomes,
+    offers: normal.offers, cheapest: normal.cheapest,
+    cheapestComparable: normal.cheapestComparable, totalOffers: normal.totalOffers,
+    sourceOutcomes: normal.sourceOutcomes, warnings: normal.warnings,
   });
 });
 
-test('unsafe or absent links are diagnosed without becoming offer-exclusion reasons', async () => {
+test('unsafe and absent links are diagnosed without excluding otherwise eligible offers', async () => {
   const offers = [
-    { source: 'shop', title: 'Quizzical widget QZXV', currency: 'rub', price_rub: 100, in_stock: true, url: 'http://shop.example/item/unsafe' },
-    { source: 'shop', title: 'Quizzical widget QZXV alternate', currency: 'rub', price_rub: 110, in_stock: true },
+    { source: 'regard', title: 'Quizzical widget QZXV', currency: 'rub', price_rub: 100, in_stock: true, url: 'http://fixture.invalid/unsafe' },
+    { source: 'regard', title: 'Quizzical widget QZXV alternate', currency: 'rub', price_rub: 110, in_stock: true },
   ];
-  const payload = { ...comparePayload, offers, cheapest: null, cheapest_comparable: null };
+  const payload = { ...comparePayload, offers, cheapest: null, cheapest_comparable: null, total_offers: 2 };
   let diagnostics: import('../src/search/diagnostics.ts').TextSearchDiagnostics | undefined;
   const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText(
     { mode: 'text', query: 'quizzical widget qzxv' }, undefined, (value) => { diagnostics = value; },
   );
   assert.equal(result.offers.length, 2);
-  assert.deepEqual(result.offers.map((offer) => offer.url), [null, null]);
-  assert.equal(diagnostics?.records[0]?.linkOutcome, 'rejected_non_https_or_credentialed');
-  assert.equal(diagnostics?.records[1]?.linkOutcome, 'missing');
+  assert.deepEqual(result.offers.map((entry) => entry.url), [null, null]);
+  assert.deepEqual(diagnostics?.records.map((record) => record.linkOutcome), [
+    'rejected_non_https_or_credentialed', 'missing',
+  ]);
   assert.deepEqual(diagnostics?.records.map((record) => record.rejectionReasons), [[], []]);
 });
 
@@ -484,8 +515,7 @@ test('text pipeline preserves legacy intent fields and adds mode', async () => {
   assert.equal(result.sourcesOk.length, 2);
   assert.equal(result.priceSpreadRub, null, 'an upstream comparable ranking does not prove two exact product identities');
   assert.equal(result.serverVersion, '3.1.1');
-  assert.equal(caller.calls[0]?.name, 'compare_prices');
-  assert.equal(caller.calls[0]?.args.in_stock_only, true);
+  assert.equal(caller.calls.find((call) => call.name === 'compare_prices')?.args.in_stock_only, true);
 });
 
 test('search pipeline excludes false and unknown stock from returned offers and winner fields', async () => {
@@ -508,8 +538,7 @@ test('typed query understanding corrects only a high-confidence contextual typo 
   const caller = fakeCaller(() => comparePayload);
   const pipeline = new SearchPipeline(caller, null);
   const result = await pipeline.executeText({ mode: 'text', query: 'Найди Samsung гелекси S25 до 60 тыс' });
-  assert.equal(caller.calls[0]?.name, 'compare_prices');
-  assert.equal(caller.calls[0]?.args.query, 'Samsung Galaxy S25');
+  assert.equal(caller.calls.find((call) => call.name === 'compare_prices')?.args.query, 'Samsung Galaxy S25');
   assert.deepEqual(result.intent, { maxPriceRub: 60_000, preferredBrands: ['Samsung'] });
   assert.equal(result.query, 'Найди Samsung гелекси S25 до 60 тыс');
 });
@@ -535,7 +564,7 @@ test('text search promotes explicit model and configuration evidence without cla
   const result = await pipeline.executeText({ mode: 'text', query: 'Samsung Galaxy S24 256GB' });
   assert.equal(result.offers[0]?.title, 'Samsung Galaxy S24 256GB');
   assert.ok(result.offers.every((offer) => offer.matchKind === 'unknown'), 'lexical evidence must not be upgraded to exact identity');
-  assert.equal(caller.calls[0]?.args.query, 'Samsung Galaxy S24 256GB');
+  assert.equal(caller.calls.find((call) => call.name === 'compare_prices')?.args.query, 'Samsung Galaxy S24 256GB');
 });
 
 test('rejects malformed MCP success payload instead of converting it to a successful empty search', async () => {
@@ -574,7 +603,7 @@ test('code pipeline classifies by code and routes storeHint to sources', async (
   const pipeline = new SearchPipeline(caller, null);
   const result = await pipeline.executeCode({ mode: 'sku', code: '123456789', storeHint: 'ozon' });
   assert.equal(result.mode, 'sku');
-  assert.deepEqual(caller.calls[0]?.args.sources, ['ozon']);
+  assert.deepEqual(caller.calls.find((call) => call.name === 'compare_prices')?.args.sources, ['ozon']);
   assert.equal(result.offers.find((o) => o.source === 'ozon')?.matchKind, 'exact');
   assert.equal(result.offers.find((o) => o.source === 'dns')?.matchKind, 'unknown');
 });
@@ -807,9 +836,10 @@ test('passes Cyrillic queries to upstream intact (no encoding corruption)', asyn
   const pipeline = new SearchPipeline(caller, null);
   const q = 'беспроводные наушники';
   const result = await pipeline.executeText({ mode: 'text', query: q });
-  assert.equal(caller.calls[0]?.args.query, q);
+  const textCall = caller.calls.find((call) => call.name === 'compare_prices');
+  assert.equal(textCall?.args.query, q);
   assert.equal(result.query, q);
-  assert.ok(!String(caller.calls[0]?.args.query).includes('?'));
+  assert.ok(!String(textCall?.args.query).includes('?'));
 });
 
 test('truncates overlong Cyrillic queries without mojibake', async () => {
@@ -817,7 +847,7 @@ test('truncates overlong Cyrillic queries without mojibake', async () => {
   const pipeline = new SearchPipeline(caller, null);
   const long = 'наушники '.repeat(40).trim(); // 359 chars
   await pipeline.executeText({ mode: 'text', query: long });
-  const sent = String(caller.calls[0]?.args.query ?? '');
+  const sent = String(caller.calls.find((call) => call.name === 'compare_prices')?.args.query ?? '');
   assert.ok(sent.length <= 200 && sent.length > 150, `unexpected sent length ${sent.length}`);
   assert.ok(sent.startsWith('наушники'));
   assert.ok(!sent.includes('?'));

@@ -1,4 +1,4 @@
-import { MAX_SEARCH_DIAGNOSTIC_RECORDS, diagnosticNormalizedTitle, diagnosticSource, diagnosticTitle, type OfferDiagnosticRecord, type OfferIntentRejectionReason } from './search/diagnostics.js';
+import { MAX_SEARCH_DIAGNOSTIC_RECORDS, diagnosticSource, type OfferDiagnosticRecord, type OfferIntentRejectionReason } from './search/diagnostics.js';
 
 export type JsonObject = Record<string, unknown>;
 
@@ -218,16 +218,18 @@ export function collectOffersWithDiagnostics(payload: unknown): CollectedOffers 
   const offers: NormalizedOffer[] = [];
   const rawIndexByOffer = new Map<NormalizedOffer, number>();
   const diagnostics: OfferDiagnosticRecord[] = [];
+  let diagnosticsSeen = 0;
   const seen = new Set<string>();
   const pushDiagnostic = (record: OfferDiagnosticRecord): void => {
+    diagnosticsSeen += 1;
     if (diagnostics.length < MAX_SEARCH_DIAGNOSTIC_RECORDS) diagnostics.push(record);
   };
   items.forEach((item, index) => {
     const raw = asObject(item);
     const rawTitle = raw ? str(raw.title, raw.name, raw.product_title, raw.product_name, raw.name_with_variant) : null;
-    const originalTitle = diagnosticTitle(rawTitle);
-    const normalizedTitle = diagnosticNormalizedTitle(rawTitle);
-    const rawSource = raw ? str(raw.source, raw.marketplace, raw.store, raw.source_name) : null;
+    const rawSource = raw
+      ? [raw.source, raw.marketplace, raw.store, raw.source_name].find((value) => typeof value === 'string' && value.trim().length > 0)
+      : null;
     const rawCurrency = raw ? str(raw.currency) : null;
     const rawPriceKind = raw ? str(raw.price_kind, raw.priceKind) : null;
     const rawPriceValues = raw ? rawPriceKind !== null && rawPriceKind.toLowerCase() !== 'regular'
@@ -239,18 +241,21 @@ export function collectOffersWithDiagnostics(payload: unknown): CollectedOffers 
         : !rubleCurrency(rawCurrency) ? 'invalid'
           : rawPriceValues.some((value) => price(value) !== null) ? 'valid_rub' : 'invalid';
     const rawLink = raw ? str(raw.url, raw.product_url, raw.link, raw.href) : null;
-    const linkOutcome: OfferDiagnosticRecord['linkOutcome'] = !rawLink ? 'missing' : httpsOnly(rawLink) ? 'valid_https' : 'rejected_non_https_or_credentialed';
-    const stock = raw ? (typeof raw.in_stock === 'boolean' ? raw.in_stock : typeof raw.available === 'boolean' ? raw.available : typeof raw.stock === 'boolean' ? raw.stock : null) : null;
-    const baseRecord = (source: unknown, code: OfferDiagnosticRecord['code'], stages: OfferDiagnosticRecord['stages']): OfferDiagnosticRecord => ({
-      source: diagnosticSource(source), index, originalTitle, normalizedTitle, category: null, stock,
-      priceRub: null, priceOutcome, linkOutcome,
+    const linkOutcome: OfferDiagnosticRecord['linkOutcome'] = !rawLink ? 'missing'
+      : httpsOnly(rawLink) ? 'valid_https' : 'rejected_non_https_or_credentialed';
+    const stock = raw ? (typeof raw.in_stock === 'boolean' ? raw.in_stock
+      : typeof raw.available === 'boolean' ? raw.available
+        : typeof raw.stock === 'boolean' ? raw.stock : null) : null;
+    const baseRecord = (code: OfferDiagnosticRecord['code'], stages: OfferDiagnosticRecord['stages'], priceRub: number | null = null): OfferDiagnosticRecord => ({
+      source: diagnosticSource(rawSource), index, category: null, stock, priceRub, priceOutcome, linkOutcome,
       stages, code, rejectionReasons: code === 'accepted' ? [] : [code],
     });
     const offer = normalizeOffer(item, index);
     if (!offer) {
-      pushDiagnostic(baseRecord(rawSource, 'excluded_invalid_offer', {
+      pushDiagnostic(baseRecord('excluded_invalid_offer', {
         title: rawTitle ? 'accepted' : 'rejected', offer: 'rejected', duplicate: 'not_evaluated',
-        intent: 'not_evaluated', stock: 'not_evaluated', category: 'not_evaluated', price: priceOutcome, link: linkOutcome, final: 'rejected',
+        intent: 'not_evaluated', stock: 'not_evaluated', category: 'not_evaluated',
+        price: priceOutcome, link: linkOutcome, final: 'rejected',
       }));
       return;
     }
@@ -266,28 +271,25 @@ export function collectOffersWithDiagnostics(payload: unknown): CollectedOffers 
     if (listing !== null) {
       const key = `${source}|${listing}`;
       if (seen.has(key)) {
-        pushDiagnostic({
-          ...baseRecord(offer.source, 'excluded_duplicate', {
-            title: 'accepted', offer: 'accepted', duplicate: 'rejected', intent: 'not_evaluated',
-            stock: 'not_evaluated', category: 'not_evaluated', price: priceOutcome, link: linkOutcome, final: 'rejected',
-          }),
-          priceRub: offer.priceRub,
-        });
+        const duplicate = baseRecord('excluded_duplicate', {
+          title: 'accepted', offer: 'accepted', duplicate: 'rejected', intent: 'not_evaluated',
+          stock: 'not_evaluated', category: 'not_evaluated', price: priceOutcome, link: linkOutcome, final: 'rejected',
+        }, offer.priceRub);
+        pushDiagnostic(duplicate);
         return;
       }
       seen.add(key);
     }
     offers.push(offer);
     rawIndexByOffer.set(offer, index);
-    pushDiagnostic({
-      ...baseRecord(offer.source, 'accepted', {
-        title: 'accepted', offer: 'accepted', duplicate: 'accepted', intent: 'not_evaluated',
-        stock: 'not_evaluated', category: 'not_evaluated', price: priceOutcome, link: linkOutcome, final: 'not_evaluated',
-      }),
-      priceRub: offer.priceRub,
-    });
+    const accepted = baseRecord('accepted', {
+      title: rawTitle ? 'accepted' : 'rejected', offer: 'accepted', duplicate: 'accepted', intent: 'not_evaluated',
+      stock: 'not_evaluated', category: 'not_evaluated', price: priceOutcome, link: linkOutcome, final: 'not_evaluated',
+    }, offer.priceRub);
+    if (offer.priceRub === null) accepted.priceCode = 'excluded_invalid_price';
+    pushDiagnostic(accepted);
   });
-  return { offers, rawIndexByOffer, diagnostics, diagnosticsTruncated: Math.max(0, items.length - diagnostics.length) };
+  return { offers, rawIndexByOffer, diagnostics, diagnosticsTruncated: Math.max(0, diagnosticsSeen - diagnostics.length) };
 }
 
 export function collectOffers(payload: unknown): NormalizedOffer[] {
@@ -324,7 +326,7 @@ const PREFERRED_BRAND_TOKENS: Record<string, string[]> = {
   Lenovo: ['lenovo', 'леново'], ASUS: ['asus', 'асус'], Bosch: ['bosch', 'бош'], LG: ['lg'],
 };
 
-/** Explain the existing intent gates without recording the requested values. */
+/** Explain existing price/brand intent gates without recording requested values. */
 export function offerIntentRejectionReasons(
   offer: NormalizedOffer,
   maxPriceRub: number | null,

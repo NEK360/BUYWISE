@@ -2,6 +2,7 @@ export type SearchMode = 'text' | 'photo' | 'link' | 'sku';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type ViewKey = 'home' | 'favorites' | 'cart' | 'profile' | 'history';
 export type MatchKind = 'exact' | 'similar' | 'alternative' | 'unknown';
+export type SearchCoverageStatus = 'complete' | 'truncated' | 'errors' | 'truncated_and_errors';
 
 /** Fields are taken from the current API response. Optional upstream fields stay optional. */
 export interface Offer {
@@ -73,6 +74,15 @@ export interface SearchResult {
   }>;
   complete: boolean;
   totalOffers: number;
+  coverageStatus?: SearchCoverageStatus;
+  upstreamTotalOffers?: number;
+  receivedOffers?: number;
+  upstreamOmittedOffers?: number;
+  normalizedOffers?: number;
+  acceptedOffers?: number;
+  rejectedOffers?: number;
+  returnedOffers?: number;
+  truncationRetries?: number;
   warnings: string[];
   checkedAt: string;
   intent?: { maxPriceRub: number | null; preferredBrands: string[] };

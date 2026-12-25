@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, readApiJson, searchFailureMessage } from './api';
 import { getBasketCompareIssue, presentBasketResult } from './basketPresentation';
-import { buildSearchApiRequest } from './searchApi';
+import { buildSearchApiRequest, searchCoverageView } from './searchApi';
 import { offerKey } from './offerIdentity';
 import { applyResultFilters, groupResultOffers } from './results';
 import {
@@ -508,6 +508,12 @@ function ResultsView({ result, offers, exact, similar, alternatives, others, has
   const totalStores = result.sourceOutcomes.length;
   const sourcesHadOffers = result.sourceOutcomes.some((outcome) => typeof outcome.offersReturned === 'number' && outcome.offersReturned > 0);
   const groupMode = result.offers.some((offer) => offer.matchKind !== null && offer.matchKind !== undefined);
+  const coverageView = searchCoverageView(result);
+  const hasCoverageCounts = typeof result.upstreamTotalOffers === 'number' || typeof result.receivedOffers === 'number';
+  const noCardsReceived = coverageView.emptyState === 'no_offers_received'
+    || (coverageView.emptyState === null && result.receivedOffers === undefined && !sourcesHadOffers && result.offers.length === 0);
+  const noRelevantOffers = coverageView.emptyState === 'no_relevant_offers'
+    || (!noCardsReceived && result.receivedOffers === undefined && sourcesHadOffers && result.offers.length === 0);
   return <section className="results-section" id="results" aria-live="polite">
     <div className="results-heading-row">
       <div><button className="back-link" onClick={() => document.getElementById('product-search')?.focus()}><ArrowLeft size={15} />Изменить запрос</button><div className="eyebrow">РЕЗУЛЬТАТЫ ПОИСКА</div><h2>{result.query || result.recognizedProduct?.title || 'Результаты'}</h2>
@@ -521,7 +527,7 @@ function ResultsView({ result, offers, exact, similar, alternatives, others, has
       <div className="result-stat"><span className="result-stat-icon"><PackageSearch size={18} /></span><span><small>Предложения</small><b>{result.totalOffers || result.offers.length}</b></span></div>
       <span className="stat-divider" />
       <div className="result-stat"><span className="result-stat-icon"><Store size={18} /></span><span><small>Ответили магазины</small><b>{respondedStores}{totalStores > 0 ? ` / ${totalStores}` : ''}</b></span></div>
-      <div className={`completeness ${result.complete ? 'complete' : 'partial'}`}><i />{result.complete ? 'Полная выдача' : 'Частичный ответ'}</div>
+      <div className={`completeness ${coverageView.status === 'complete' ? 'complete' : 'partial'}`} data-coverage={coverageView.status}><i />{coverageView.label}</div>
       <button className="filter-open" onClick={onFilters}><SlidersHorizontal size={16} />Фильтры{(filters.inStockOnly || filters.minPrice || filters.maxPrice || filters.stores.length) ? <span>Активны</span> : null}</button>
     </div>
     {totalStores > 0 && <details className="source-outcomes">
@@ -540,10 +546,11 @@ function ResultsView({ result, offers, exact, similar, alternatives, others, has
         return <li key={`${outcome.source}-${index}`}><b>{outcome.source}</b><span>{details ? ` · ${details}` : ''}</span><em>{SOURCE_STATUS_LABELS[status] ?? status}</em></li>;
       })}</ul>
     </details>}
+    {hasCoverageCounts && <p className="coverage-counts" aria-label="Счётчики полноты ответа">Всего у upstream: {result.upstreamTotalOffers ?? 0} · получено: {result.receivedOffers ?? 0} · опущено: {result.upstreamOmittedOffers ?? 0} · нормализовано: {result.normalizedOffers ?? 0} · прошло фильтры: {result.acceptedOffers ?? 0} · отклонено: {result.rejectedOffers ?? 0} · возвращено: {result.returnedOffers ?? result.totalOffers}{result.truncationRetries ? ` · повторов после усечения: ${result.truncationRetries}` : ''}</p>}
     {totalStores > 0 && respondedStores === 0 && <div className="notice notice-warning" role="status"><CircleAlert size={17} /><p>Ни один источник не подтвердил успешный ответ. Пустая выдача не означает, что товара нет в магазинах.</p></div>}
     {result.warnings.length > 0 && <div className="notice notice-warning" role="status"><CircleAlert size={17} /><div>{result.warnings.map((warning, index) => <p key={`${index}-${warning}`}>{warning}</p>)}</div></div>}
     {result.offers.length > 0 && !result.cheapestComparable && <div className="notice notice-info"><ShieldCheck size={17} /><p>Сервис не подтвердил точное совпадение. Сравните комплектацию и состояние у продавца перед покупкой.</p></div>}
-    {offers.length === 0 ? <EmptyState icon={<PackageSearch size={24} />} title={result.offers.length ? 'По этим условиям ничего не найдено' : sourcesHadOffers ? 'Подходящих предложений не найдено' : 'Источники не вернули предложений'} description={result.offers.length ? 'Измените фильтры, чтобы снова увидеть доступные результаты.' : sourcesHadOffers ? 'Источники вернули карточки, но ни одна не прошла фильтры доступности и релевантности.' : 'Пустой результат: BUYWISE не добавляет демонстрационные товары.'} /> : <div className="result-groups">
+    {offers.length === 0 ? <EmptyState icon={<PackageSearch size={24} />} title={result.offers.length ? 'По этим условиям ничего не найдено' : noRelevantOffers ? 'Карточки получены, но подходящих предложений нет' : noCardsReceived ? 'Источники не вернули предложений' : sourcesHadOffers ? 'Подходящих предложений не найдено' : 'Источники не вернули предложений'} description={result.offers.length ? 'Измените фильтры, чтобы снова увидеть доступные результаты.' : noRelevantOffers || sourcesHadOffers ? 'Источники вернули карточки, но ни одна не прошла фильтры доступности и релевантности.' : 'Пустой результат: BUYWISE не добавляет демонстрационные товары.'} /> : <div className="result-groups">
       {groupMode ? <>
         {exact.length > 0 && <OfferGroup title="Точные совпадения" note="Классифицированы сервисом как точные" offers={exact} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} />}
         {similar.length > 0 && <OfferGroup title="Похожие товары" note="Группа присутствует в ответе сервиса" offers={similar} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} />}

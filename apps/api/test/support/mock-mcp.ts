@@ -31,7 +31,10 @@ export async function startMockMcp() {
   const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
   const toolCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
   let requestCount = 0;
-  const state: { handler: Handler } = { handler: () => structured(headphones()) };
+  const defaultInventory = { installed: ['fixture-shop-a', 'fixture-shop-b'], searchable: ['fixture-shop-a', 'fixture-shop-b'] };
+  const state: { handler: Handler; inventory: { installed: string[]; searchable: string[] } } = {
+    handler: () => structured(headphones()), inventory: defaultInventory,
+  };
 
   const http = createServer(async (req, res) => {
     requestCount += 1;
@@ -49,10 +52,7 @@ export async function startMockMcp() {
       const args = params.arguments ?? {};
       toolCalls.push({ name: params.name, args });
       // The web app asks for the source inventory on load; it is not a search.
-      if (params.name === 'compare_sources') {
-        const names = ['fixture-shop-a', 'fixture-shop-b'];
-        return structured({ installed: names, searchable: names });
-      }
+      if (params.name === 'compare_sources') return structured(state.inventory);
       calls.push({ name: params.name, args });
       const unknown = Object.keys(args).filter((key) => !(key in compareSchema.properties));
       const missing = compareSchema.required.filter((key) => !(key in args));
@@ -76,7 +76,7 @@ export async function startMockMcp() {
     get requestCount() { return requestCount; },
     state,
     env: { MCP_URL: `http://127.0.0.1:${port}/mcp`, MCP_HTTP_AUTH_TOKEN: MOCK_TOKEN, MCP_HTTP_TENANT_ID: MOCK_TENANT },
-    reset() { calls.length = 0; toolCalls.length = 0; requestCount = 0; state.handler = () => structured(headphones()); },
+    reset() { calls.length = 0; toolCalls.length = 0; requestCount = 0; state.handler = () => structured(headphones()); state.inventory = defaultInventory; },
     async stop() {
       http.closeAllConnections();
       await new Promise<void>((done) => http.close(() => done()));

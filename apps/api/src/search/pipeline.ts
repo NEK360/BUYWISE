@@ -3,7 +3,8 @@ import { parseIntent } from '../intent.js';
 import { understandQuery } from './query-understanding.js';
 import { classifyOffers, rankOffersByProtectedTerms } from './match.js';
 import { diagnoseProductCategory, matchesProductCategory } from './relevance.js';
-import type { OfferDiagnosticRecord, TextSearchDiagnosticsSink } from './diagnostics.js';
+import { MAX_SEARCH_DIAGNOSTIC_RECORDS, type OfferDiagnosticRecord, type TextSearchDiagnosticsSink } from './diagnostics.js';
+import { compareInSourceGroups, type GroupedCompareCoverage } from './source-groups.js';
 import { capUpstreamQuery, normalizeProductCode } from './normalize.js';
 import { resolveMarketplaceUrl, unsupportedUrlError } from './link.js';
 import { validateVisionImage, VisionUnavailableError, type VisionProvider } from './vision.js';
@@ -31,6 +32,15 @@ export interface MarketplaceCaller {
 
 const TEXT_TIMEOUT_MS = 100_000;
 const LINK_TIMEOUT_MS = 120_000;
+
+function coverageStatus(coverage: GroupedCompareCoverage, complete: boolean, outcomes: SourceOutcomeInfo[]): NonNullable<SearchResponse['coverageStatus']> {
+  const hasErrors = coverage.sourceErrors || outcomes.some((outcome) => outcome.status !== 'ok') || (!complete && !coverage.truncated);
+  const truncated = coverage.truncated || coverage.upstreamOmittedOffers > 0;
+  if (hasErrors && truncated) return 'truncated_and_errors';
+  if (truncated) return 'truncated';
+  if (hasErrors) return 'errors';
+  return 'complete';
+}
 
 const asObject = (value: unknown): JsonObject | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as JsonObject : null;
@@ -228,42 +238,40 @@ export class SearchPipeline {
     const intent = parseIntent(request.query);
     const understanding = understandQuery(intent.query, intent.query, intent.searchQuery, null);
     const retrievalQuery = understanding.retrievalQuery || intent.searchQuery;
-    const payload = requireCompareResponse(await this.callCompare('compare_prices', {
+    const grouped = await compareInSourceGroups({
+      configured: this.caller.configured,
+      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal),
+    }, {
       query: capUpstreamQuery(retrievalQuery),
       per_source_limit: 5,
-      ...(request.sources?.length ? { sources: request.sources } : {}),
       in_stock_only: true,
       sort_by: 'price',
-    }, TEXT_TIMEOUT_MS, signal));
+    }, request.sources, signal);
+    const payload = requireCompareResponse(grouped.payload);
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const observed = sourceObservedAt(sourceOutcomes);
     const productType = understanding.category?.value ?? null;
     const collected = collectOffersWithDiagnostics(payload);
     const intentFiltered = filterOffers(collected.offers, intent.maxPriceRub, intent.preferredBrands);
-    const diagnosticRecords: OfferDiagnosticRecord[] = collected.diagnostics;
-    for (const record of diagnosticRecords) record.category = productType;
-    const diagnosticByIndex = new Map(diagnosticRecords.map((record) => [record.index, record]));
+    const intentFilteredSet = new Set(intentFiltered);
+    const recordsByIndex = new Map(collected.diagnostics.map((record) => [record.index, record]));
+    const diagnosticRecords: OfferDiagnosticRecord[] = [...collected.diagnostics];
     for (const offer of collected.offers) {
       const rawIndex = collected.rawIndexByOffer.get(offer) ?? 0;
-      const record = diagnosticByIndex.get(rawIndex);
+      const record = recordsByIndex.get(rawIndex);
       if (!record) continue;
       const intentReasons = offerIntentRejectionReasons(offer, intent.maxPriceRub, intent.preferredBrands);
       const missingPriceReason = intentReasons.indexOf('budget_price_missing');
       if (missingPriceReason >= 0 && record.priceOutcome !== 'missing') {
         intentReasons[missingPriceReason] = record.priceOutcome === 'not_rub' ? 'budget_price_not_rub' : 'budget_price_invalid';
       }
-      const passedIntent = intentReasons.length === 0;
+      const passedIntent = intentReasons.length === 0 && intentFilteredSet.has(offer);
       const categoryOutcome = diagnoseProductCategory(offer, productType, understanding.normalizedQuery);
       let code: OfferDiagnosticRecord['code'];
-      if (!passedIntent) {
-        code = 'excluded_intent_filter';
-      } else if (offer.inStock === null) {
-        code = 'excluded_unknown_stock';
-      } else if (offer.inStock === false) {
-        code = 'excluded_out_of_stock';
-      } else {
-        code = categoryOutcome;
-      }
+      if (!passedIntent) code = 'excluded_intent_filter';
+      else if (offer.inStock === null) code = 'excluded_unknown_stock';
+      else if (offer.inStock === false) code = 'excluded_out_of_stock';
+      else code = categoryOutcome;
       record.category = productType;
       record.stock = offer.inStock;
       record.priceRub = offer.priceRub;
@@ -280,20 +288,15 @@ export class SearchPipeline {
       ];
     }
     diagnosticRecords.sort((left, right) => left.index - right.index);
-    try {
-      onDiagnostics?.({
-        category: productType,
-        rawOfferCount: Array.isArray(findField(payload, 'offers')) ? (findField(payload, 'offers') as unknown[]).length : 0,
-        normalizedOfferCount: collected.offers.length,
-        recordsTruncated: collected.diagnosticsTruncated,
-        records: diagnosticRecords,
-      });
-    } catch {
-      // Diagnostics are best-effort: a logger/sink failure must never affect search results.
-    }
+    const upstreamComplete = resolveComplete(findField(payload, 'complete'), sourceOutcomes);
+    const completion = coverageStatus(grouped.coverage, upstreamComplete, sourceOutcomes);
     const filtered = confirmedInStock(intentFiltered)
       .filter((offer) => matchesProductCategory(offer, productType, understanding.normalizedQuery))
       .map((offer) => attachSourceObservedAt(offer, observed)!);
+    const warnings = asStringList((asObject(payload) ?? {}).warnings);
+    if (grouped.coverage.receivedOffers === 0) warnings.push('no_offers_received: upstream returned no offer cards');
+    else if (filtered.length === 0) warnings.push('no_relevant_offers_after_filters: received cards were rejected by existing availability, intent, or relevance filters');
+    const rejectedOffers = Math.max(0, grouped.coverage.receivedOffers - filtered.length);
     const rawCheapestComparable = attachSourceObservedAt(normalizeOffer(findField(payload, 'cheapest_comparable')), observed);
     const candidateFromOffers = rawCheapestComparable?.inStock === true
       ? filterOffers([rawCheapestComparable], intent.maxPriceRub, intent.preferredBrands)[0] ?? null
@@ -310,7 +313,7 @@ export class SearchPipeline {
     const ranked = promoteComparableOffer(relevanceRanked, cheapestComparableRaw);
     const classified = classifyOffers(ranked, {});
     const cheapestComparable = cheapestComparableRaw
-      ? classifyOffers([cheapestComparableRaw], {})[0] ?? null
+      ? classified.find((offer) => offer.comparable === true && sameComparableListing(offer, cheapestComparableRaw)) ?? null
       : null;
     // Do not trust a separate upstream `cheapest` slot to bypass relevance.
     // Choose the minimum only from the same in-stock, budget/brand/category-
@@ -320,7 +323,27 @@ export class SearchPipeline {
     // Category-relevant but distinct models are not interchangeable price points.
     const priceSpreadRub = priceSpreadFor(classified.filter((offer) => offer.matchKind === 'exact'));
     const summary = compareSummary(payload, classified.length);
-    const response = asObject(payload) ?? {};
+    try {
+      onDiagnostics?.({
+        category: productType,
+        rawOfferCount: grouped.coverage.receivedOffers,
+        normalizedOfferCount: collected.offers.length,
+        recordsTruncated: collected.diagnosticsTruncated + Math.max(0, diagnosticRecords.length - MAX_SEARCH_DIAGNOSTIC_RECORDS),
+        coverageStatus: completion,
+        upstreamTotalOffers: grouped.coverage.upstreamTotalOffers,
+        receivedOffers: grouped.coverage.receivedOffers,
+        upstreamOmittedOffers: grouped.coverage.upstreamOmittedOffers,
+        normalizedOffers: collected.offers.length,
+        acceptedOffers: filtered.length,
+        rejectedOffers,
+        returnedOffers: classified.length,
+        truncationRetries: grouped.coverage.truncationRetries,
+        sourceGroups: grouped.coverage.sourceGroups,
+        records: diagnosticRecords.slice(0, MAX_SEARCH_DIAGNOSTIC_RECORDS),
+      });
+    } catch {
+      // Diagnostics are best-effort and must never affect search results.
+    }
     return {
       mode: 'text',
       query: intent.query,
@@ -332,9 +355,18 @@ export class SearchPipeline {
       sourceOutcomes,
       sourcesQueried: summary.sourcesQueried,
       sourcesOk: summary.sourcesOk,
-      complete: resolveComplete(findField(payload, 'complete'), sourceOutcomes),
+      complete: completion === 'complete' && upstreamComplete,
       totalOffers: classified.length,
-      warnings: asStringList(response.warnings),
+      coverageStatus: completion,
+      upstreamTotalOffers: grouped.coverage.upstreamTotalOffers,
+      receivedOffers: grouped.coverage.receivedOffers,
+      upstreamOmittedOffers: grouped.coverage.upstreamOmittedOffers,
+      normalizedOffers: collected.offers.length,
+      acceptedOffers: filtered.length,
+      rejectedOffers,
+      returnedOffers: classified.length,
+      truncationRetries: grouped.coverage.truncationRetries,
+      warnings,
       serverVersion: summary.serverVersion,
       checkedAt: new Date().toISOString(),
     };
@@ -421,16 +453,15 @@ export class SearchPipeline {
       throw new SearchPipelineError(400, 'invalid_code', 'Некорректный артикул.');
     }
     const effectiveSources = request.storeHint ? [request.storeHint] : request.sources;
-    const payload = requireCompareResponse(await this.callCompare('compare_prices', {
-      query: code,
-      per_source_limit: 5,
-      ...(effectiveSources?.length ? { sources: effectiveSources } : {}),
-      in_stock_only: true,
-      sort_by: 'price',
-    }, TEXT_TIMEOUT_MS, signal));
+    const grouped = await compareInSourceGroups({
+      configured: this.caller.configured,
+      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal),
+    }, { query: code, per_source_limit: 5, in_stock_only: true, sort_by: 'price' }, effectiveSources, signal);
+    const payload = requireCompareResponse(grouped.payload);
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const observed = sourceObservedAt(sourceOutcomes);
-    const collected = confirmedInStock(collectOffers(payload)).map((offer) => attachSourceObservedAt(offer, observed)!);
+    const normalized = collectOffers(payload);
+    const collected = confirmedInStock(normalized).map((offer) => attachSourceObservedAt(offer, observed)!);
     const candidate = attachSourceObservedAt(normalizeOffer(findField(payload, 'cheapest_comparable')), observed);
     const rawCandidate = candidate?.inStock === true && candidate.priceRub !== null ? candidate : null;
     const listedCandidate = rawCandidate ? collected.find((offer) => sameComparableListing(offer, rawCandidate)) ?? null : null;
@@ -443,6 +474,11 @@ export class SearchPipeline {
     const priceSpreadRub = priceSpreadFor(classified.filter((offer) => offer.matchKind === 'exact'));
     const summary = compareSummary(payload, classified.length);
     const response = asObject(payload) ?? {};
+    const upstreamComplete = resolveComplete(findField(payload, 'complete'), sourceOutcomes);
+    const completion = coverageStatus(grouped.coverage, upstreamComplete, sourceOutcomes);
+    const warnings = asStringList(response.warnings);
+    if (grouped.coverage.receivedOffers === 0) warnings.push('no_offers_received: upstream returned no offer cards');
+    else if (collected.length === 0) warnings.push('no_relevant_offers_after_filters: received cards were rejected by existing availability filters');
     return {
       mode: 'sku',
       query: code,
@@ -453,9 +489,18 @@ export class SearchPipeline {
       sourceOutcomes,
       sourcesQueried: summary.sourcesQueried,
       sourcesOk: summary.sourcesOk,
-      complete: resolveComplete(findField(payload, 'complete'), sourceOutcomes),
+      complete: completion === 'complete' && upstreamComplete,
       totalOffers: classified.length,
-      warnings: asStringList(response.warnings),
+      coverageStatus: completion,
+      upstreamTotalOffers: grouped.coverage.upstreamTotalOffers,
+      receivedOffers: grouped.coverage.receivedOffers,
+      upstreamOmittedOffers: grouped.coverage.upstreamOmittedOffers,
+      normalizedOffers: normalized.length,
+      acceptedOffers: collected.length,
+      rejectedOffers: Math.max(0, grouped.coverage.receivedOffers - collected.length),
+      returnedOffers: classified.length,
+      truncationRetries: grouped.coverage.truncationRetries,
+      warnings,
       serverVersion: summary.serverVersion,
       checkedAt: new Date().toISOString(),
     };
@@ -486,16 +531,15 @@ export class SearchPipeline {
     const photoQuery = queryParts.join(' ');
     const photoIntent = parseIntent(photoQuery);
     const photoUnderstanding = understandQuery(photoIntent.query, photoIntent.query, photoIntent.searchQuery, null);
-    const payload = requireCompareResponse(await this.callCompare('compare_prices', {
-      query: capUpstreamQuery(photoQuery),
-      per_source_limit: 5,
-      ...(request.sources?.length ? { sources: request.sources } : {}),
-      in_stock_only: true,
-      sort_by: 'price',
-    }, TEXT_TIMEOUT_MS, signal));
+    const grouped = await compareInSourceGroups({
+      configured: this.caller.configured,
+      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal),
+    }, { query: capUpstreamQuery(photoQuery), per_source_limit: 5, in_stock_only: true, sort_by: 'price' }, request.sources, signal);
+    const payload = requireCompareResponse(grouped.payload);
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const observed = sourceObservedAt(sourceOutcomes);
-    const collected = confirmedInStock(collectOffers(payload))
+    const normalized = collectOffers(payload);
+    const collected = confirmedInStock(normalized)
       .filter((offer) => matchesProductCategory(offer, photoUnderstanding.category?.value ?? null, photoUnderstanding.normalizedQuery))
       .map((offer) => attachSourceObservedAt(offer, observed)!);
     const candidate = attachSourceObservedAt(normalizeOffer(findField(payload, 'cheapest_comparable')), observed);
@@ -512,6 +556,11 @@ export class SearchPipeline {
     const priceSpreadRub = priceSpreadFor(classified.filter((offer) => offer.matchKind === 'exact'));
     const summary = compareSummary(payload, classified.length);
     const response = asObject(payload) ?? {};
+    const upstreamComplete = resolveComplete(findField(payload, 'complete'), sourceOutcomes);
+    const completion = coverageStatus(grouped.coverage, upstreamComplete, sourceOutcomes);
+    const warnings = asStringList(response.warnings);
+    if (grouped.coverage.receivedOffers === 0) warnings.push('no_offers_received: upstream returned no offer cards');
+    else if (collected.length === 0) warnings.push('no_relevant_offers_after_filters: received cards were rejected by existing availability or relevance filters');
     return {
       mode: 'photo',
       query: recognized.title,
@@ -522,9 +571,18 @@ export class SearchPipeline {
       sourceOutcomes,
       sourcesQueried: summary.sourcesQueried,
       sourcesOk: summary.sourcesOk,
-      complete: resolveComplete(findField(payload, 'complete'), sourceOutcomes),
+      complete: completion === 'complete' && upstreamComplete,
       totalOffers: classified.length,
-      warnings: asStringList(response.warnings),
+      coverageStatus: completion,
+      upstreamTotalOffers: grouped.coverage.upstreamTotalOffers,
+      receivedOffers: grouped.coverage.receivedOffers,
+      upstreamOmittedOffers: grouped.coverage.upstreamOmittedOffers,
+      normalizedOffers: normalized.length,
+      acceptedOffers: collected.length,
+      rejectedOffers: Math.max(0, grouped.coverage.receivedOffers - collected.length),
+      returnedOffers: classified.length,
+      truncationRetries: grouped.coverage.truncationRetries,
+      warnings,
       serverVersion: summary.serverVersion,
       checkedAt: new Date().toISOString(),
       recognizedProduct: recognized,

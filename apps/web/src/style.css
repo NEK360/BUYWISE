@@ -81,3 +81,4 @@
 .source-status{margin:0 1px 12px}
 .source-status.ready{color:var(--warning);border-color:color-mix(in srgb,var(--warning) 35%,var(--border));background:color-mix(in srgb,var(--warning) 8%,var(--surface))}
 @media(max-width:760px){.city-chooser{font-size:10px}.city-chooser input{width:135px}.search-intro{gap:9px}}
+.coverage-counts{margin:0 0 14px;color:var(--text-secondary);font-size:10px;line-height:1.6}

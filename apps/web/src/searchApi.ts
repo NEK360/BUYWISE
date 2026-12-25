@@ -1,4 +1,4 @@
-import type { SearchMode } from './types';
+import type { SearchCoverageStatus, SearchMode } from './types';
 
 export interface SearchInput {
   mode: SearchMode;
@@ -11,6 +11,29 @@ export interface SearchInput {
 export interface SearchApiRequest {
   endpoint: string;
   payload: Record<string, string | string[] | boolean>;
+}
+
+export interface CoverageView {
+  label: string;
+  status: SearchCoverageStatus;
+  emptyState: 'no_offers_received' | 'no_relevant_offers' | null;
+}
+
+/** Consistent labels for full, truncated, failed, and empty-after-filter results. */
+export function searchCoverageView(input: {
+  coverageStatus?: SearchCoverageStatus;
+  complete?: boolean;
+  receivedOffers?: number;
+  acceptedOffers?: number;
+}): CoverageView {
+  const status = input.coverageStatus ?? (input.complete === true ? 'complete' : 'errors');
+  const label = status === 'complete' ? 'Полная выдача'
+    : status === 'truncated' ? 'Ответ усечён'
+      : status === 'truncated_and_errors' ? 'Усечение и ошибки источников' : 'Ошибки источников';
+  const emptyState = input.receivedOffers === 0 ? 'no_offers_received'
+    : input.receivedOffers !== undefined && input.receivedOffers > 0 && input.acceptedOffers === 0
+      ? 'no_relevant_offers' : null;
+  return { label, status, emptyState };
 }
 
 /** Map the four existing UI modes to the API's existing routes and request keys. */

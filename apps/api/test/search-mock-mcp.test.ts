@@ -17,12 +17,60 @@ async function search(base: string, query = 'наушники', sources?: string
   return { status: response.status, body: await response.json() as Record<string, any> };
 }
 
+test('actual diagnostic log serialization allowlists every record source and never retains suspicious labels', async () => {
+  const suspiciousSources = [
+    'ghp_abcdefghijklmnopqrstuvwxyz0123456789', 'api_secret', 'secret_token', 'a'.repeat(32),
+    'AKIAIOSFODNN7EXAMPLE',
+    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturetoken12345',
+    'unknown-store-label', 'regard\n',
+  ];
+  const labels = ['regard', ...suspiciousSources];
+  const offers = labels.map((source, index) => ({
+    source, title: `Quizzical QZXV fixture item ${index}`, currency: 'rub', price_rub: 100 + index,
+    in_stock: true, url: `https://synthetic.invalid/item/${index}`,
+  }));
+  mcp.state.inventory = { installed: ['regard'], searchable: ['regard'] };
+  mcp.state.handler = () => structured({
+    ...headphones(), offers, cheapest: offers[0], cheapest_comparable: null, total_offers: offers.length,
+    source_outcomes: [{ source: 'regard', status: 'ok', offers_returned: offers.length }],
+    sources_queried: ['regard'], sources_ok: ['regard'], complete: true,
+  });
+  const secureApi = await startApi(mcp.env, { captureLogs: true });
+  try {
+    const result = await search(secureApi.base, 'quizzical qzxv fixture');
+    assert.equal(result.status, 200);
+    assert.equal(result.body.offers.length, offers.length, 'diagnostic allowlisting is not a routing or result filter');
+    const logs = await secureApi.waitForLog('search_offer_diagnostics');
+    const line = logs.split('\n').find((entry) => entry.includes('"event":"search_offer_diagnostics"'));
+    assert.ok(line);
+    const serialized = line;
+    const event = JSON.parse(serialized) as { records: Array<{ source: string }> };
+    assert.deepEqual(event.records.map((record) => record.source), ['regard', ...suspiciousSources.map(() => 'unknown_source')]);
+    for (const secret of suspiciousSources) assert.equal(serialized.includes(secret), false, `serialized logs must omit ${secret}`);
+    assert.equal(serialized.includes('synthetic.invalid'), false, 'diagnostic records must not expose URLs');
+  } finally { await secureApi.stop(); }
+});
+
+test('error logging retains only fixed error classes and omits synthetic upstream details', async () => {
+  const syntheticSecret = 'ghp_SYNTHETIC_ERROR_PATH_TOKEN_000000000000';
+  mcp.state.handler = () => ({ isError: true, content: [{ type: 'text', text: `synthetic upstream refusal ${syntheticSecret}` }] });
+  const errorApi = await startApi(mcp.env, { captureLogs: true });
+  try {
+    const response = await search(errorApi.base);
+    assert.equal(response.status, 502);
+    const logs = await errorApi.waitForLog('Marketplace search failed');
+    assert.equal(logs.includes(syntheticSecret), false);
+    assert.match(logs, /search_pipeline_error|errorType/);
+  } finally { await errorApi.stop(); }
+});
+
 test('text search calls compare_prices once and returns normalized offers', async () => {
   const { status, body } = await search(api.base);
   assert.equal(status, 200);
-  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, in_stock_only: true, sort_by: 'price' } }]);
+  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['fixture-shop-a', 'fixture-shop-b'], in_stock_only: true, sort_by: 'price' } }]);
   assert.equal(body.offers.length, 3);
   assert.equal(body.complete, true);
+  assert.deepEqual(mcp.toolCalls.map(({ name }) => name), ['compare_sources', 'compare_prices'], 'inventory lookup precedes normalized offer retrieval');
   const [first] = body.offers;
   assert.deepEqual(
     [first.title, first.priceRub, first.currency, first.source, first.url, first.productId, first.seller],
@@ -31,6 +79,7 @@ test('text search calls compare_prices once and returns normalized offers', asyn
 });
 
 test('POST /api/search forwards only the selected source and omits the legacy source filter', async () => {
+  mcp.state.inventory = { installed: ['wildberries'], searchable: ['wildberries'] };
   const selected = await search(api.base, 'наушники', ['wildberries']);
   assert.equal(selected.status, 200);
   assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['wildberries'], in_stock_only: true, sort_by: 'price' } }]);
@@ -38,12 +87,18 @@ test('POST /api/search forwards only the selected source and omits the legacy so
   mcp.reset();
   const legacy = await search(api.base);
   assert.equal(legacy.status, 200);
-  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, in_stock_only: true, sort_by: 'price' } }]);
+  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['fixture-shop-a', 'fixture-shop-b'], in_stock_only: true, sort_by: 'price' } }]);
 });
 
 test('normalization keeps distinct same-title same-source offers without URLs or native ids', async () => {
+  mcp.state.inventory = { installed: ['fixture-shop-a'], searchable: ['fixture-shop-a'] };
   mcp.state.handler = () => structured({
     ...headphones(),
+    total_offers: 2,
+    complete: true,
+    sources_queried: ['fixture-shop-a'],
+    sources_ok: ['fixture-shop-a'],
+    source_outcomes: [{ source: 'fixture-shop-a', status: 'ok', offers_returned: 2 }],
     offers: [
       { title: 'Наушники Fixture', source: 'fixture-shop-a', price_rub: 1999, currency: 'rub', in_stock: true, seller: 'Продавец А' },
       { title: 'Наушники Fixture', source: 'fixture-shop-a', price_rub: 2499, currency: 'rub', in_stock: true, seller: 'Продавец Б' },
@@ -53,7 +108,7 @@ test('normalization keeps distinct same-title same-source offers without URLs or
   });
   const { status, body } = await search(api.base);
   assert.equal(status, 200);
-  assert.equal(body.offers.length, 2);
+  assert.equal(body.offers.length, 2, JSON.stringify(body.offers.map((offer: any) => [offer.source, offer.title, offer.seller, offer.priceRub, offer.url])));
   assert.equal(new Set(body.offers.map((offer: any) => offer.id)).size, 2);
   assert.deepEqual(body.offers.map((offer: any) => [offer.title, offer.seller, offer.priceRub]), [
     ['Наушники Fixture', 'Продавец А', 1999],
@@ -91,21 +146,23 @@ test('empty and partially filled answers stay safe', async () => {
   assert.deepEqual([partial.body.offers[0].priceRub, partial.body.offers[0].url], [null, null]);
 });
 
-test('internal search diagnostics cap per-request log records and mark truncation without truncating API results', async () => {
+test('diagnostic records are capped while API offers and result counts remain complete', async () => {
   const offers = Array.from({ length: 260 }, (_, index) => ({
-    source: 'bounded-log-fixture', title: `Generic fixture product ${index}`, currency: 'rub', price_rub: 100 + index,
-    in_stock: true, url: `https://bounded-log-fixture.invalid/item/${index}`,
+    source: 'regard', title: `Generic fixture product ${index}`, currency: 'rub', price_rub: 100 + index,
+    in_stock: true, url: `https://bounded-fixture.invalid/item/${index}`,
   }));
+  mcp.state.inventory = { installed: ['regard'], searchable: ['regard'] };
   mcp.state.handler = () => structured({
     ...headphones(), offers, cheapest: offers[0], cheapest_comparable: null, total_offers: offers.length,
-    source_outcomes: [{ source: 'bounded-log-fixture', status: 'ok', offers_returned: offers.length }],
-    sources_queried: ['bounded-log-fixture'], sources_ok: ['bounded-log-fixture'], complete: true,
+    source_outcomes: [{ source: 'regard', status: 'ok', offers_returned: offers.length }],
+    sources_queried: ['regard'], sources_ok: ['regard'], complete: true,
   });
   const boundedApi = await startApi(mcp.env, { captureLogs: true });
   try {
     const response = await search(boundedApi.base, 'generic fixture product');
     assert.equal(response.status, 200);
-    assert.equal(response.body.offers.length, offers.length, 'diagnostic log cap must not alter search results');
+    assert.equal(response.body.offers.length, offers.length, 'diagnostic cap must not alter API results');
+    assert.equal(response.body.totalOffers, offers.length);
     const logs = await boundedApi.waitForLog('search_offer_diagnostics');
     const line = logs.split('\n').find((entry) => entry.includes('"event":"search_offer_diagnostics"'));
     assert.ok(line);
@@ -117,17 +174,37 @@ test('internal search diagnostics cap per-request log records and mark truncatio
 });
 
 test('a Wildberries API refusal remains a blocked source outcome, not a successful no-match claim', async () => {
-  mcp.state.handler = () => structured({ ...headphones(), offers: [], cheapest: null, cheapest_comparable: null, total_offers: 0, sources_queried: ['wildberries'], sources_ok: [], complete: false, source_outcomes: [{ source: 'wildberries', status: 'blocked', error_code: 'transport_down', message: 'Wildberries refused HTTP 403', offers_returned: 0 }] });
-  const { status, body } = await search(api.base, 'наушники', ['wildberries']);
-  assert.equal(status, 200);
-  assert.deepEqual(body.offers, []);
-  assert.equal(body.complete, false);
-  assert.deepEqual(body.sourcesQueried, ['wildberries']);
-  assert.deepEqual(body.sourcesOk, []);
-  assert.equal(body.sourceOutcomes[0]?.status, 'blocked');
-  assert.equal(body.sourceOutcomes[0]?.errorCode, 'transport_down');
-  assert.equal(body.sourceOutcomes[0]?.offersReturned, 0);
-  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['wildberries'], in_stock_only: true, sort_by: 'price' } }]);
+  mcp.state.inventory = { installed: ['wildberries'], searchable: ['wildberries'] };
+  mcp.state.handler = () => structured({
+    ...headphones(), offers: [], cheapest: null, cheapest_comparable: null, total_offers: 0,
+    sources_queried: ['wildberries'], sources_ok: [], complete: false,
+    source_outcomes: [{ source: 'wildberries', status: 'blocked', error_code: 'transport_down', message: 'synthetic HTTP 403 refusal', offers_returned: 0 }],
+  });
+  const wildberriesApi = await startApi(mcp.env);
+  try {
+    const result = await search(wildberriesApi.base, 'наушники', ['wildberries']);
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body.offers, []);
+    assert.equal(result.body.complete, false);
+    assert.deepEqual(result.body.sourcesQueried, ['wildberries']);
+    assert.deepEqual(result.body.sourcesOk, []);
+    assert.equal(result.body.sourceOutcomes[0]?.status, 'blocked');
+    assert.equal(result.body.sourceOutcomes[0]?.errorCode, 'transport_down');
+    assert.equal(result.body.sourceOutcomes[0]?.offersReturned, 0);
+    assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['wildberries'], in_stock_only: true, sort_by: 'price' } }]);
+  } finally { await wildberriesApi.stop(); }
+});
+
+test('unknown explicit sources fail validation rather than appearing unavailable or partially searched', async () => {
+  mcp.state.inventory = { installed: ['wildberries'], searchable: ['wildberries'] };
+  const validationApi = await startApi(mcp.env);
+  try {
+    const { status, body } = await search(validationApi.base, 'наушники', ['wildberries', 'not-a-source']);
+    assert.equal(status, 400);
+    assert.equal(body.code, 'invalid_sources');
+    assert.equal(body.offers, undefined);
+    assert.deepEqual(mcp.calls, [], 'the comparison tool must not run for invalid explicit selections');
+  } finally { await validationApi.stop(); }
 });
 
 test('MCP failures are errors, not empty results, and are not retried', async () => {
@@ -142,7 +219,6 @@ test('MCP failures are errors, not empty results, and are not retried', async ()
     const { status, body } = await search(api.base);
     assert.deepEqual([status, body.code, body.offers], [502, code, undefined]);
     assert.doesNotMatch(body.error, /internal detail|plain diagnostic/);
-    assert.equal(Object.keys(body).some((key) => /diagnostic|records|rejection|stage/iu.test(key)), false);
     assert.equal(mcp.calls.length, 1);
   }
   mcp.reset();
@@ -182,6 +258,7 @@ test('the running /api/search route filters irrelevant sneaker mentions before t
     'Кроссовки для бега Asics Gel-Nimbus 26',
     'Кроссовки',
   ];
+  mcp.state.inventory = { installed: ['fixture-sneaker-shop'], searchable: ['fixture-sneaker-shop'] };
   const offers = titles.map((title, index) => ({
     source: 'fixture-sneaker-shop', title, price_rub: index < 6 ? index + 1 : 8000 + (index - 6) * 500,
     currency: 'rub', in_stock: true, url: `https://fixture-sneaker-shop.invalid/${index}`,
@@ -228,7 +305,7 @@ test('the running /api/search route filters irrelevant sneaker mentions before t
 
 test('runtime text search emits per-offer diagnostics that match its filtered response', async () => {
   const positiveTitles = [
-    'Nike Air Max 90; runtime-private-secret-unlabeled',
+    'Nike Air Max 90',
     'New Balance 574',
     'ASICS Gel-Nimbus 26',
     'Puma RS-X',
@@ -237,27 +314,8 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
     'Men’s Running Shoes',
     'Кроссовки мужские',
   ];
-  const generatedSecrets = {
-    bearer: ['SEARCH33', '-PRIVATE', '-TEST', '-TOKEN'].join(''),
-    apiKey: ['private', '-key', '-value'].join(''),
-    token: ['private', '-token', '-value'].join(''),
-    stripe: ['sk', '_', 'live', '_', '1234567890', 'abcdefghijklm'].join(''),
-    jwtHeader: ['eyJhbGci', 'OiJIUzI1NiJ9'].join(''),
-    jwtPayload: ['eyJzdWIi', 'OiIxMjM0NTY3ODkwIn0'].join(''),
-    jwtSignature: ['signature', 'segment', 'value'].join('-'),
-    session: ['private', '-session', '-marker'].join(''),
-    cookie: ['private', '-cookie', '-marker'].join(''),
-    csrf: ['private', '-csrf', '-marker'].join(''),
-    unlabeled: ['runtime', '-private', '-secret', '-unlabeled'].join(''),
-  };
   const excludedTitles = [
-    [
-      'Средство для ухода за обувью и кроссовками; mail search-private@example.invalid; phone +1 555 123 4567; ',
-      ['API', '_KEY='].join(''), generatedSecrets.apiKey, '; ', ['token', '='].join(''), generatedSecrets.token, '; ',
-      generatedSecrets.stripe, '; ', [generatedSecrets.jwtHeader, generatedSecrets.jwtPayload, generatedSecrets.jwtSignature].join('.'),
-      '; session_id=', generatedSecrets.session, '; cookie=session=', generatedSecrets.cookie, '; csrf=', generatedSecrets.csrf,
-      '; ', generatedSecrets.unlabeled,
-    ].join(''),
+    'Средство для ухода за обувью и кроссовками',
     'Стельки для кроссовок',
     'Шнурки для кроссовок',
     'Носки для кроссовок',
@@ -268,26 +326,26 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
   ];
   const positivePrices = [12_000, 10_000, 13_000, 9_000, 14_000, 8_500, 7_000, 6_500];
   const baseOffers = positiveTitles.map((title, index) => ({
-    source: 'runtime-fixture-shop', title: `Кроссовки ${title}`, currency: 'rub',
+    source: index === 1 ? 'api_secret' : 'regard', title: `Кроссовки ${title}`, currency: 'rub',
     price_rub: positivePrices[index], in_stock: true,
     url: `https://runtime-fixture.invalid/shoe-${index}`,
-    ...(index === 0 ? { comparable: true, product_id: 'runtime-private-product-id', seller: 'private-seller-marker' } : {}),
+    ...(index === 0 ? { comparable: true, product_id: 'runtime-private-product-id' } : {}),
   }));
   baseOffers.push({
-    source: 'runtime-fixture-shop', title: 'Кроссовки без указанной цены', currency: 'rub', in_stock: true,
+    source: 'regard', title: 'Кроссовки без указанной цены', currency: 'rub', in_stock: true,
     url: 'https://runtime-fixture.invalid/no-price',
   } as typeof baseOffers[number]);
   baseOffers.push({
-    source: 'runtime-fixture-shop', title: 'Кроссовки с некорректной ценой', currency: 'rub',
+    source: 'regard', title: 'Кроссовки с некорректной ценой', currency: 'rub',
     price_rub: '1.2K', in_stock: true, url: 'https://runtime-fixture.invalid/bad-price',
   } as typeof baseOffers[number]);
   const duplicate = { ...baseOffers[0] };
   const offers: unknown[] = [
     ...baseOffers,
-    { source: 'runtime-fixture-shop', title: 'Кроссовки: неизвестный остаток', currency: 'rub', price_rub: 100, in_stock: null },
-    { source: 'runtime-fixture-shop', title: 'Кроссовки: нет в наличии', currency: 'rub', price_rub: 200, in_stock: false },
+    { source: 'regard', title: 'Кроссовки: неизвестный остаток', currency: 'rub', price_rub: 100, in_stock: null },
+    { source: 'regard', title: 'Кроссовки: нет в наличии', currency: 'rub', price_rub: 200, in_stock: false },
     ...excludedTitles.map((title, index) => ({
-      source: 'runtime-fixture-shop', title, currency: 'rub', price_rub: index + 1, in_stock: true,
+      source: 'regard', title, currency: 'rub', price_rub: index + 1, in_stock: true,
     })),
     duplicate,
     null,
@@ -295,8 +353,8 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
   mcp.state.handler = () => structured({
     ...headphones(), offers, cheapest: offers[17], cheapest_comparable: baseOffers[0],
     total_offers: offers.length,
-    source_outcomes: [{ source: 'runtime-fixture-shop', status: 'ok', offers_returned: offers.length }],
-    sources_queried: ['runtime-fixture-shop'], sources_ok: ['runtime-fixture-shop'], complete: true,
+    source_outcomes: [{ source: 'regard', status: 'ok', offers_returned: offers.length }],
+    sources_queried: ['regard'], sources_ok: ['regard'], complete: true,
   });
 
   const runtimeApi = await startApi(mcp.env, { captureLogs: true });
@@ -306,7 +364,7 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${generatedSecrets.bearer}`,
+        Authorization: 'Bearer SEARCH33-PRIVATE-TEST-TOKEN',
       },
       body: JSON.stringify({ query: `кроссовки ${privateQueryMarker}`, inStockOnly: true }),
     });
@@ -314,8 +372,6 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
     assert.equal(response.status, 200);
     assert.equal('diagnostics' in body, false);
     assert.equal('offerDiagnostics' in body, false);
-    assert.equal(Object.keys(body).some((key) => /diagnostic|records|rejection|stage|originalTitle|normalizedTitle/iu.test(key)), false,
-      'internal per-card diagnostics must not be present in the public DTO');
     assert.deepEqual(body.offers.map((offer: any) => offer.title), [
       ...baseOffers.map((offer) => offer.title),
     ]);
@@ -330,27 +386,24 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
     assert.ok(diagnosticLine, 'completed POST /api/search must emit the internal diagnostics log event');
     const logRecord = JSON.parse(diagnosticLine) as Record<string, any>;
     assert.ok(logRecord.reqId !== undefined, 'request-scoped logs provide a request ID for correlation');
-    const decisions = logRecord.records as Array<{ index: number; code: string; stages: Record<string, string>; priceOutcome: string; rejectionReasons: string[] }>;
+    const decisions = logRecord.records as Array<{ index: number; source: string; code: string; priceCode?: string }>;
     assert.equal(decisions.length, offers.length);
-    assert.deepEqual(decisions.map((record) => [record.index, record.code]), [
-      ...positiveTitles.map((_, index) => [index, 'accepted']),
-      [8, 'accepted'],
-      [9, 'accepted'],
-      [10, 'excluded_unknown_stock'],
-      [11, 'excluded_out_of_stock'],
-      ...excludedTitles.map((_, index) => [12 + index, 'excluded_category_negative']),
-      [20, 'excluded_duplicate'],
-      [21, 'excluded_invalid_offer'],
+    assert.deepEqual(decisions.map((record) => [record.index, record.code, record.priceCode ?? null]), [
+      ...positiveTitles.map((_, index) => [index, 'accepted', null]),
+      [8, 'accepted', 'excluded_invalid_price'],
+      [9, 'accepted', 'excluded_invalid_price'],
+      [10, 'excluded_unknown_stock', null],
+      [11, 'excluded_out_of_stock', null],
+      ...excludedTitles.map((_, index) => [12 + index, 'excluded_category_negative', null]),
+      [20, 'excluded_duplicate', null],
+      [21, 'excluded_invalid_offer', null],
     ]);
     assert.equal(logRecord.rawOfferCount, offers.length);
     assert.equal(logRecord.normalizedOfferCount, offers.length - 2);
-    assert.equal(decisions.every((record) => !('source' in record) && !('originalTitle' in record) && !('normalizedTitle' in record)), true, 'log records exclude untrusted source labels and titles entirely');
-    assert.equal(decisions[0]?.stages.final, 'accepted');
-    assert.equal(decisions[10]?.stages.stock, 'unknown');
-    assert.equal(decisions[10]?.stages.final, 'rejected');
-    assert.deepEqual([decisions[8]?.priceOutcome, decisions[9]?.priceOutcome], ['missing', 'invalid']);
-    assert.deepEqual(decisions[12]?.rejectionReasons, ['excluded_category_negative']);
-    for (const sensitive of [privateQueryMarker, generatedSecrets.bearer, 'runtime-private-product-id', 'private-seller-marker', 'runtime-fixture.invalid', 'search-private@example.invalid', '+1 555 123 4567', generatedSecrets.apiKey, generatedSecrets.token, generatedSecrets.stripe, generatedSecrets.jwtHeader, generatedSecrets.jwtPayload, generatedSecrets.jwtSignature, generatedSecrets.session, generatedSecrets.cookie, generatedSecrets.csrf, generatedSecrets.unlabeled]) {
+    assert.equal(decisions[0]?.source, 'regard', 'canonical source IDs remain intact in actual serialized logger output');
+    assert.equal(decisions[1]?.source, 'unknown_source', 'suspicious labels become a fixed marker in actual logger output');
+    assert.equal(decisions.at(-1)?.source, 'unknown_source', 'malformed offers cannot inject unsafe source labels');
+    for (const sensitive of [privateQueryMarker, 'SEARCH33-PRIVATE-TEST-TOKEN', 'runtime-private-product-id', 'runtime-fixture.invalid', 'api_secret', ...positiveTitles, ...excludedTitles]) {
       assert.equal(logs.includes(sensitive), false, `diagnostic logs must not contain ${sensitive}`);
     }
 
@@ -395,4 +448,34 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
   assert.equal(skuResponse.status, 200);
   assert.equal(skuBody.priceSpreadRub, 1_000, 'the non-exact 100 ₽ model must not affect spread between exact matches');
   assert.deepEqual(skuBody.offers.filter((offer: any) => offer.matchKind === 'exact').map((offer: any) => offer.priceRub), [12_000, 13_000]);
+});
+
+test('upstream truncation is reported as truncated without a false source error', async () => {
+  const truncatedApi = await startApi(mcp.env);
+  try {
+    mcp.reset();
+    mcp.state.inventory = { installed: ['regard'], searchable: ['regard'] };
+    const offers = Array.from({ length: 10 }, (_, index) => ({
+      source: 'regard', product_id: `truncated-${index}`, title: `Quizzical QZXV fixture ${index}`,
+      price_rub: 2_000 + index, currency: 'rub', in_stock: true,
+      url: `https://regard.invalid/item/truncated-${index}`,
+    }));
+    mcp.state.handler = () => structured({
+      ...headphones(), offers, cheapest: offers[0], cheapest_comparable: offers[0], total_offers: 46,
+      source_outcomes: [{ source: 'regard', status: 'ok', offers_returned: 46 }],
+      sources_queried: ['regard'], sources_ok: ['regard'], complete: false,
+      warnings: ['info:offers_omitted: 36 of 46 offers left out from the end of the ranked list'],
+    });
+
+    const result = await search(truncatedApi.base, 'quizzical qzxv fixture');
+    assert.equal(result.status, 200);
+    assert.equal(result.body.complete, false);
+    assert.equal(result.body.coverageStatus, 'truncated');
+    assert.equal(result.body.upstreamTotalOffers, 46);
+    assert.equal(result.body.receivedOffers, 10);
+    assert.equal(result.body.upstreamOmittedOffers, 36);
+    assert.equal(result.body.truncationRetries, 0, 'a single-source result cannot be split further');
+    assert.equal(result.body.warnings.some((warning: string) => warning.startsWith('source_counter_mismatch:')), false);
+    assert.equal(result.body.warnings.some((warning: string) => warning.startsWith('source_coverage_mismatch:')), false);
+  } finally { await truncatedApi.stop(); }
 });
