@@ -63,6 +63,7 @@ export async function collectBasketSourceOffers(
       const index = cursor++;
       if (index >= input.items.length) return;
       const query = input.items[index];
+      if (query === undefined) return;
       try {
         const response = await search(query, input.source, options.signal);
         const sourceOutcome = response.sourceOutcomes.find(
