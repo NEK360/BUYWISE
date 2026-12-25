@@ -93,17 +93,17 @@ test('synthetic DOM end-to-end: compare, duplicate quantity guard, error recover
 
     // Add two fixture offers through the real browser UI before comparing.
     await act(async () => {
-      const favoritesNav = [...dom.window.document.querySelectorAll('.desktop-nav button')].find((button) => button.textContent?.trim().startsWith('Избранное'));
+      const favoritesNav = [...dom.window.document.querySelectorAll('.header-nav-actions button')].find((button) => button.textContent?.trim().startsWith('Избранное'));
       assert.ok(favoritesNav);
       favoritesNav.click();
       await turn();
       for (const offer of [itemA, itemB]) {
         const card = [...dom.window.document.querySelectorAll('article.offer-card')].find((node) => node.textContent?.includes(offer.title));
         assert.ok(card);
-        card.querySelector<HTMLButtonElement>('.add-cart-button')!.click();
+        card.querySelector<HTMLButtonElement>('.card-cart-fab')!.click();
         await turn();
       }
-      const cartNav = [...dom.window.document.querySelectorAll('.desktop-nav button')].find((button) => button.textContent?.trim().startsWith('Корзина'));
+      const cartNav = [...dom.window.document.querySelectorAll('.header-nav-actions button')].find((button) => button.textContent?.trim().startsWith('Корзина'));
       assert.ok(cartNav);
       cartNav.click();
       await turn();
@@ -124,15 +124,15 @@ test('synthetic DOM end-to-end: compare, duplicate quantity guard, error recover
 
     // Scenario 2: add the same saved real-offer object again through the Add-to-cart UI.
     await act(async () => {
-      const favoritesNav = [...dom.window.document.querySelectorAll('.desktop-nav button')].find((button) => button.textContent?.trim().startsWith('Избранное'));
+      const favoritesNav = [...dom.window.document.querySelectorAll('.header-nav-actions button')].find((button) => button.textContent?.trim().startsWith('Избранное'));
       assert.ok(favoritesNav);
       favoritesNav.click();
       await turn();
-      const addAgain = dom.window.document.querySelector<HTMLButtonElement>('.add-cart-button');
+      const addAgain = dom.window.document.querySelector<HTMLButtonElement>('.card-cart-fab');
       assert.ok(addAgain);
       addAgain.click();
       await turn();
-      const cartNav = [...dom.window.document.querySelectorAll('.desktop-nav button')].find((button) => button.textContent?.trim().startsWith('Корзина'));
+      const cartNav = [...dom.window.document.querySelectorAll('.header-nav-actions button')].find((button) => button.textContent?.trim().startsWith('Корзина'));
       assert.ok(cartNav);
       cartNav.click();
       await turn();
