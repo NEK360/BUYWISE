@@ -840,7 +840,7 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
           onDetail={() => onDetail(offer)} onFavorite={() => onFavorite(offer)}
           onAddCart={() => onAddCart(offer)} onSimilar={() => onSimilar(offer)}
           onImageAvailability={(state) => onImageAvailability(offer, state)} />)}</div>
-      : !loading && <EmptyState icon={<PackageSearch size={24} />} title="Подбираем товары" description="Сначала запрашиваем реальные предложения у доступных магазинов. Демонстрационные товары в обычной версии не добавляются." />}
+      : !loading && <EmptyState icon={<PackageSearch size={24} />} title="Подбираем товары" description="Сначала запрашиваем реальные предложения у доступных магазинов. Демонстрационные товары в обычной версии не добавляются." />
     }
     {error && <div className="notice notice-info discovery-feed-notice" role="status"><CircleAlert size={16} /><p>{error}</p></div>}
     <div className="discovery-feed-more" ref={sentinelRef}>
