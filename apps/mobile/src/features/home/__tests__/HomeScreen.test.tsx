@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, render, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { useRouter } from 'expo-router';
 import { ThemeProvider } from '../../../theme/ThemeProvider';
 import { HomeScreen } from '../HomeScreen';
@@ -11,7 +11,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(searchService, 'searchText').mockRejectedValue(new Error('offline'));
   useShopStore.setState({
-    favorites: [], cart: [], history: [], themeMode: 'dark',
+    favorites: [], cart: [], history: [], viewedOffers: [], searchIntroSeen: true, themeMode: 'dark',
     profile: { firstName: '', lastName: '', city: 'Изобильный' },
     marketplaceKeys: [], adultOnly: false, hydrated: true,
   });
@@ -21,17 +21,32 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 describe('HomeScreen reference layout', () => {
-  it('shows the four live search modes and query ideas without inventing collection offers', async () => {
+  it('shows one unified search entry, a photo action and query ideas without inventing collection offers', async () => {
+    useShopStore.setState({ searchIntroSeen: true, hydrated: true });
     await render(<ThemeProvider><HomeScreen /></ThemeProvider>);
+    await waitFor(() => expect(screen.getByLabelText('Поиск')).toBeTruthy());
     expect(screen.getByLabelText('BUYWISE')).toBeTruthy();
     expect(screen.getByLabelText('Город: Изобильный')).toBeTruthy();
-    expect(screen.getByLabelText('Текст')).toBeTruthy();
-    expect(screen.getByLabelText('Фото')).toBeTruthy();
-    expect(screen.getByLabelText('Ссылка')).toBeTruthy();
-    expect(screen.getByLabelText('Артикул')).toBeTruthy();
+    expect(screen.getByLabelText('Найти товары по фото')).toBeTruthy();
+    expect(screen.queryByLabelText('Текст')).toBeNull();
+    expect(screen.queryByLabelText('Фото')).toBeNull();
+    expect(screen.queryByLabelText('Ссылка')).toBeNull();
+    expect(screen.queryByLabelText('Артикул')).toBeNull();
     expect(screen.getByText('Популярные запросы')).toBeTruthy();
     await waitFor(() => expect(screen.getByText(/Подборки пока не загрузились/)).toBeTruthy());
     expect(screen.queryByText(/\d+\s?₽/)).toBeNull();
+  });
+
+  it('shows the four search modes in the first-run guide after local settings hydrate', async () => {
+    useShopStore.setState({ searchIntroSeen: false, hydrated: false });
+    await render(<ThemeProvider><HomeScreen /></ThemeProvider>);
+    expect(screen.queryByText('Поиск BUYWISE')).toBeNull();
+    await act(async () => { useShopStore.setState({ hydrated: true }); });
+    await waitFor(() => expect(screen.getByText('Поиск BUYWISE')).toBeTruthy());
+    expect(screen.getByText('Текст')).toBeTruthy();
+    expect(screen.getByText('Фото')).toBeTruthy();
+    expect(screen.getByText('Ссылка')).toBeTruthy();
+    expect(screen.getByText('Артикул')).toBeTruthy();
   });
 
   it('starts a real text search when a popular query is tapped', async () => {

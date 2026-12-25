@@ -154,6 +154,8 @@ export function TextSearchScreen() {
   const [query, setQuery] = useState('');
   const [budget, setBudget] = useState('');
   const [marketplaces, setMarketplaces] = useState<string[]>(() => nowSettings());
+  const history = useShopStore((s) => s.history);
+  const [showRecent, setShowRecent] = useState(false);
   const valid = query.trim().length >= 2;
   const budgetValue = budget.trim() ? Number(budget.replace(/[^\d]/g, '')) : null;
   const budgetValid = budgetValue === null || (Number.isFinite(budgetValue) && budgetValue >= 1 && budgetValue <= MAX_BUDGET_RUB);
@@ -188,7 +190,8 @@ export function TextSearchScreen() {
   return (
     <ScreenShell title="Поиск" subtitle="Текст, название или бренд — найдём предложения магазинов." mode="text">
       <View style={{ paddingHorizontal: theme.spacing.screen, marginTop: theme.spacing.lg, gap: theme.spacing.xl }}>
-        <SearchBar value={query} onChangeText={setQuery} onSubmit={() => submit(query)} placeholder="Что ищите?" autoFocus testID="search-input" />
+        <SearchBar value={query} onChangeText={setQuery} onSubmit={() => submit(query)} onFocus={() => setShowRecent(true)} onPhotoPress={() => router.push('/photo')} placeholder="Поиск" autoFocus testID="search-input" />
+        {showRecent && !query.trim() && history.length > 0 ? <View style={{ gap: theme.spacing.xs }}><SectionLabel>Недавние поиски</SectionLabel>{history.slice(0, 8).map((item) => <Pressable key={item.id} accessibilityRole="button" onPress={() => { setShowRecent(false); if (item.mode === 'text' && item.query) submit(item.query); else router.push(item.mode === 'photo' ? '/photo' : item.mode === 'link' ? '/link' : '/sku'); }} style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm }}><Icon name="clock" size={15} color={theme.colors.textSecondary} /><Text style={[theme.typography.bodySm, { flex: 1 }]} numberOfLines={1}>{item.label}</Text></Pressable>)}</View> : null}
         {!valid && query.length > 0 ? (
           <Text style={[theme.typography.caption, { color: theme.colors.error }]}>Минимум 2 символа.</Text>
         ) : null}
@@ -432,8 +435,8 @@ export function PhotoSearchScreen() {
               })}
             >
               <Icon name="imageOff" size={34} color={theme.colors.accent} />
-              <Text style={theme.typography.title3}>Выбрать из галереи</Text>
-              <Text style={theme.typography.caption}>JPEG или PNG со снимком товара</Text>
+              <Text style={theme.typography.title3}>Выбрать фото</Text>
+              <Text style={theme.typography.caption}>Откроется галерея устройства</Text>
             </Pressable>
           </View>
         )}

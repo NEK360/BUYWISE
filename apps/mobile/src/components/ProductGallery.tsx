@@ -13,6 +13,7 @@ interface ProductGalleryProps {
   height?: number;
   width?: number;
   radius?: number;
+  onPress?: () => void;
 }
 
 /**
@@ -20,7 +21,7 @@ interface ProductGalleryProps {
  * Tap opens the original store page. No photo is ever fabricated:
  * an absent photo renders a neutral placeholder block.
  */
-export function ProductGallery({ images, storeUrl, height = 112, width, radius = 14 }: ProductGalleryProps) {
+export function ProductGallery({ images, storeUrl, height = 112, width, radius = 14, onPress }: ProductGalleryProps) {
   const theme = useTheme();
   const reduceMotion = useReduceMotion();
   const [index, setIndex] = useState(0);
@@ -29,9 +30,11 @@ export function ProductGallery({ images, storeUrl, height = 112, width, radius =
   const frameWidth = width ?? height;
   const safeStoreUrl = httpsUrlOrNull(storeUrl ?? undefined);
 
-  const openStore = () => {
+  const handlePress = () => {
+    if (onPress) { onPress(); return; }
     if (safeStoreUrl) void Linking.openURL(safeStoreUrl).catch(() => undefined);
   };
+  const canPress = Boolean(onPress || safeStoreUrl);
 
   if (valid.length === 0) {
     return (
@@ -54,9 +57,9 @@ export function ProductGallery({ images, storeUrl, height = 112, width, radius =
     return (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={safeStoreUrl ? 'Открыть товар в магазине' : 'Фотография товара'}
-        onPress={openStore}
-        disabled={!safeStoreUrl}
+        accessibilityLabel={onPress ? 'Открыть товар' : safeStoreUrl ? 'Открыть товар в магазине' : 'Фотография товара'}
+        onPress={handlePress}
+        disabled={!canPress}
       >
         <Image
           source={{ uri: valid[0] }}
@@ -84,7 +87,7 @@ export function ProductGallery({ images, storeUrl, height = 112, width, radius =
           setIndex(Math.round(offset / frameWidth));
         }}
         renderItem={({ item }) => (
-          <Pressable accessibilityRole="button" accessibilityLabel="Открыть товар в магазине" onPress={openStore} disabled={!safeStoreUrl}>
+          <Pressable accessibilityRole="button" accessibilityLabel={onPress ? 'Открыть товар' : 'Открыть товар в магазине'} onPress={handlePress} disabled={!canPress}>
             <Image
               source={{ uri: item }}
               style={{ width: frameWidth, height, borderRadius: radius }}

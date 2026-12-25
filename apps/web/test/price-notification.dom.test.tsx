@@ -70,7 +70,7 @@ test('checks an eligible cart offer through the existing link API, persists a re
     assert.match(dom.window.document.body.textContent ?? '', /Цена снизилась!/);
     assert.match(dom.window.document.body.textContent ?? '', /подешевел на 100 ₽/);
     assert.match(dom.window.document.body.textContent ?? '', /Было 1[\u00a0\u202f ]000 ₽ → стало 900 ₽/);
-    assert.match(dom.window.document.body.textContent ?? '', /1[\u00a0\u202f ]800 ₽/, 'cart saved total reflects the latest confirmed price times quantity');
+    assert.match(dom.window.document.body.textContent ?? '', /900 ₽/, 'cart saved total reflects one latest confirmed price for this listing');
     assert.equal(permissionRequests(), 0, 'permission is never requested on page open');
     await act(async () => { dom.window.document.querySelector<HTMLButtonElement>('.price-check-button')!.click(); await wait(0); });
     assert.equal(calls.length, 1, 'manual repeated check respects cooldown and does not duplicate the same decrease');

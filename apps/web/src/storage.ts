@@ -9,6 +9,7 @@ const KEYS = {
   city: 'buywise-city-v1',
   sources: 'buywise-preferred-sources-v1',
   priceDrops: 'buywise-price-drop-notifications-v1',
+  viewedOffers: 'buywise-viewed-offers-v1',
 } as const;
 
 function readJson<T>(key: string, fallback: T): T {
@@ -28,7 +29,7 @@ function writeJson<T>(key: string, value: T): void {
 export function loadCart(): CartItem[] {
   const current = readJson<unknown | null>(KEYS.cart, null);
   if (Array.isArray(current) && current.every((item) => item?.offer && typeof item.offer.title === 'string' && Number.isInteger(item.quantity) && item.quantity > 0)) {
-    return (current as CartItem[]).map(normalizeCartItemTracking);
+    return (current as CartItem[]).map((item) => normalizeCartItemTracking({ ...item, quantity: 1 }));
   }
   // Migrate the earlier web list without inventing prices or sources.
   const legacy = readJson<unknown>('buywise-cart', []);
@@ -93,4 +94,16 @@ export const savePreferredSources = (sources: string[]) => writeJson(KEYS.source
 
 export function recordSearch(item: SearchHistoryItem, current: SearchHistoryItem[]): SearchHistoryItem[] {
   return [item, ...current.filter((entry) => !(entry.mode === item.mode && entry.label.toLocaleLowerCase() === item.label.toLocaleLowerCase()))].slice(0, 50);
+}
+
+export function loadViewedOffers(): Offer[] {
+  const stored = readJson<unknown>(KEYS.viewedOffers, []);
+  return Array.isArray(stored)
+    ? stored.filter((offer): offer is Offer => Boolean(offer && typeof offer.title === 'string' && typeof offer.source === 'string')).slice(0, 64)
+    : [];
+}
+export const saveViewedOffers = (value: Offer[]) => writeJson(KEYS.viewedOffers, value.slice(0, 64));
+export function recordViewedOffer(offer: Offer, current: Offer[]): Offer[] {
+  const key = (item: Offer) => item.source.trim().toLocaleLowerCase('ru-RU') + '|' + ((item.url ?? '').trim().toLocaleLowerCase('ru-RU') || item.title.trim().toLocaleLowerCase('ru-RU'));
+  return [offer, ...current.filter((item) => key(item) !== key(offer))].slice(0, 64);
 }

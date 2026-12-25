@@ -47,17 +47,23 @@ describe('useShopStore favorites/cart', () => {
     expect(useShopStore.getState().favorites).toHaveLength(0);
   });
 
-  it('adds to cart, increments qty and clamps it', async () => {
+  it('migrates previously saved quantities to one per cart item', async () => {
+    await AsyncStorage.setItem('buywise.cart.v1', JSON.stringify([{ ...offer, qty: 4, addedAt: '2026-12-22T00:00:00.000Z' }]));
+    await useShopStore.getState().hydrate();
+    expect(useShopStore.getState().cart).toHaveLength(1);
+    expect(useShopStore.getState().cart[0]?.qty).toBe(1);
+    await flush();
+    const raw = await AsyncStorage.getItem('buywise.cart.v1');
+    expect(JSON.parse(raw ?? '[]')[0]?.qty).toBe(1);
+  });
+
+  it('keeps one cart entry per offer and does not expose quantity changes', async () => {
     const s = useShopStore.getState();
     s.addToCart(offer);
     s.addToCart(offer);
     expect(useShopStore.getState().cart).toHaveLength(1);
-    expect(useShopStore.getState().cart[0]?.qty).toBe(2);
-    expect(useShopStore.getState().cartCount()).toBe(2);
-    s.setCartQty(offer.stableKey, 500);
-    expect(useShopStore.getState().cart[0]?.qty).toBe(99);
-    s.setCartQty(offer.stableKey, 0);
     expect(useShopStore.getState().cart[0]?.qty).toBe(1);
+    expect(useShopStore.getState().cartCount()).toBe(1);
     await flush();
     const raw = await AsyncStorage.getItem('buywise.cart.v1');
     expect(JSON.parse(raw ?? '[]')).toHaveLength(1);

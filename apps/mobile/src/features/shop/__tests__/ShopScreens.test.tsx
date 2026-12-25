@@ -69,11 +69,15 @@ describe('FavoritesScreen', () => {
     expect((useRouter() as unknown as { push: jest.Mock }).push).toHaveBeenCalledWith('/search');
   });
 
-  it('lists saved offers', async () => {
+  it('lists saved offers as rows with a heart and an add-to-cart action', async () => {
     useShopStore.setState({ favorites: [fav] });
     await wrap(<FavoritesScreen />);
     expect(await screen.findByText('Наушники X200')).toBeTruthy();
     expect(screen.getByText('1 товар')).toBeTruthy();
+    expect(screen.getByLabelText('Убрать из избранного')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Добавить из избранного в корзину'));
+    expect(useShopStore.getState().cart).toHaveLength(1);
+    expect(useShopStore.getState().cart[0]?.stableKey).toBe(fav.stableKey);
   });
 });
 
@@ -88,21 +92,21 @@ describe('CartScreen', () => {
     await wrap(<CartScreen />);
     expect((await screen.findAllByText('Wildberries')).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Ozon').length).toBeGreaterThanOrEqual(1);
-    // WB subtotal counts only the priced line: 2 x 1000. Unknown price is never 0.
+    // Each cart row counts once even if old local data had qty > 1. Unknown price is never 0.
     expect(screen.getAllByText(/итого/).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/Товары с известной ценой: 1\s?500/)).toBeTruthy();
     expect(screen.getByText(/цена не указана/)).toBeTruthy();
     expect(screen.getByText('Товар без цены')).toBeTruthy();
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1);
   });
 
-  it('supports quantity changes and removal', async () => {
+  it('shows a centered buy action without quantity controls and keeps removal', async () => {
     useShopStore.setState({ cart: [wbPriced] });
     await wrap(<CartScreen />);
     expect(await screen.findByText('Наушники X200')).toBeTruthy();
-    await fireEvent.press(screen.getAllByLabelText('Увеличить количество')[0]!);
-    expect(useShopStore.getState().cart[0]?.qty).toBe(3);
-    await fireEvent.press(screen.getAllByLabelText('Уменьшить количество')[0]!);
-    expect(useShopStore.getState().cart[0]?.qty).toBe(2);
+    expect(screen.getByLabelText('Купить в магазине')).toBeTruthy();
+    expect(screen.queryByLabelText('Увеличить количество')).toBeNull();
+    expect(screen.queryByLabelText('Уменьшить количество')).toBeNull();
     await fireEvent.press(screen.getByLabelText('Удалить из корзины'));
     expect(useShopStore.getState().cart).toHaveLength(0);
   });
