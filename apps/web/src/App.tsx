@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import {
   ArrowDownUp, ArrowLeft, ArrowRight, BadgeCheck, Bell, Camera, Check, CircleAlert,
-  Clock3, ExternalLink, Heart, Home, LoaderCircle, MapPin, Minus, PackageCheck,
+  Clock3, ExternalLink, Heart, Home, Image as ImageIcon, LoaderCircle, MapPin, Minus, PackageCheck,
   PackageSearch, Plus, Search, Settings2, ShoppingBag, ShoppingCart, SlidersHorizontal, Star, Store,
   Sun, Moon, Monitor, Trash2, UserRound, X, Link2, Hash, RotateCcw, ShieldCheck,
 } from 'lucide-react';
