@@ -66,8 +66,9 @@ jobs:
       - name: Checkout exact upstream source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: Vladimir-Human/ru-marketplace-mcp
-          ref: ${{ steps.pin.outputs.sha }}
+          repository: NEK360/ru-marketplace-mcp
+          ref: feature/marketplace-search-images
+          fetch-depth: 0
           path: upstream
           persist-credentials: false
 
@@ -75,8 +76,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          actual="$(git -C upstream rev-parse HEAD)"
           expected="${{ steps.pin.outputs.sha }}"
+          git -C upstream checkout --detach "$expected"
+          actual="$(git -C upstream rev-parse HEAD)"
           test "$actual" = "$expected"
           patch="$GITHUB_WORKSPACE/patches/upstream-currency-provenance.patch"
           test -s "$patch"
