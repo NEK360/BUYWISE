@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import {
   ArrowDownUp, ArrowLeft, ArrowRight, BadgeCheck, Bell, Camera, Check, CircleAlert,
   Clock3, ExternalLink, Heart, Home, LoaderCircle, MapPin, Minus, PackageCheck,
@@ -646,6 +646,8 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
   photoSearchAvailable: boolean; onPhotoUnavailable: () => void; onSubmit: (event?: FormEvent) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [photoDropOpen, setPhotoDropOpen] = useState(false);
+  const [isDraggingPhoto, setIsDraggingPhoto] = useState(false);
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 760px)').matches);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const photoRef = useRef<HTMLInputElement | null>(null);
@@ -671,7 +673,19 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
     setMode('photo');
     setQuery('');
     setOpen(false);
-    photoRef.current?.click();
+    setPhotoDropOpen(true);
+  };
+  const selectDroppedPhoto = (file: File) => {
+    const target = { files: [file], value: '' } as unknown as HTMLInputElement;
+    onImage({ target } as ChangeEvent<HTMLInputElement>);
+    setPhotoDropOpen(false);
+    setIsDraggingPhoto(false);
+  };
+  const dropPhoto = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const file = event.dataTransfer.files?.[0];
+    if (file) selectDroppedPhoto(file);
+    else setIsDraggingPhoto(false);
   };
   return <div className="unified-search-root" ref={rootRef}>
     <form className="search-panel unified-search-panel" onSubmit={(event) => { setOpen(false); onSubmit(event); }}>
@@ -683,7 +697,7 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
         <button className="primary-button search-submit" type="submit" disabled={loading || (mode === 'photo' ? !image : query.trim().length < (mode === 'text' ? 2 : 3))} aria-label="Найти">
           {loading ? <LoaderCircle className="spin" size={18} /> : <Search size={19} />}
         </button>
-        <input ref={photoRef} className="visually-hidden-file" type="file" accept="image/png,image/webp,image/jpeg,image/bmp,image/gif" capture="environment" onChange={(event) => { onImage(event); setOpen(false); }} />
+        <input ref={photoRef} className="visually-hidden-file" type="file" accept="image/png,image/webp,image/jpeg,image/bmp,image/gif" capture="environment" onChange={(event) => { onImage(event); setOpen(false); setPhotoDropOpen(false); }} />
       </div>
       {error && <div className="inline-error" role="alert"><CircleAlert size={16} />{error}</div>}
     </form>
@@ -704,6 +718,27 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
         })}</div>
       </section>
       <p className="search-dropdown-footnote">Один поиск: по названию, фотографии, ссылке или артикулу.</p>
+    </div>}
+    {photoDropOpen && <div className="photo-upload-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPhotoDropOpen(false); }}>
+      <section className="photo-upload-dialog" role="dialog" aria-modal="true" aria-label="Найти товары по фото">
+        <div className="photo-upload-heading">
+          <div><span className="eyebrow">ПОИСК BUYWISE</span><h2>Найти товары по фото</h2></div>
+          <button type="button" className="icon-quiet" onClick={() => setPhotoDropOpen(false)} aria-label="Закрыть окно"><X size={20} /></button>
+        </div>
+        <div
+          className={'photo-dropzone' + (isDraggingPhoto ? ' is-dragging' : '')}
+          onDragEnter={(event) => { event.preventDefault(); setIsDraggingPhoto(true); }}
+          onDragOver={(event) => { event.preventDefault(); setIsDraggingPhoto(true); }}
+          onDragLeave={(event) => { if (event.currentTarget === event.target) setIsDraggingPhoto(false); }}
+          onDrop={dropPhoto}
+        >
+          <span className="photo-dropzone-icon"><Camera size={30} /></span>
+          <strong>Перетащите или выберите фото</strong>
+          <span>Добавьте изображение товара, чтобы найти предложения магазинов.</span>
+          <button type="button" className="primary-button" onClick={() => photoRef.current?.click()}>Выбрать фото</button>
+          <small>Поддерживаются фото в формате PNG, WEBP, JPG, JPEG, BMP, GIF</small>
+        </div>
+      </section>
     </div>}
   </div>;
 }
