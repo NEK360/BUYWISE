@@ -147,7 +147,12 @@ export function ProductTile({ offer, onPressDetails, index = 0, width, onSimilar
     <Animated.View entering={cardEntering(index, reduceMotion)} style={[shadows.card, { flex: 1, width: '100%', minWidth: 0, borderRadius: radii.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, overflow: 'visible' }]}>
       <View style={{ position: 'relative', width: '100%' }}>
         <ProductGallery images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []} storeUrl={storeUrl} width={imageSize} height={imageSize} radius={radii.lg} />
-        <View style={{ position: 'absolute', top: 4, right: 4 }}><FavoriteButton active={isFav} onPress={() => toggleFavorite(offer)} size={34} /></View>
+        <Pressable accessibilityRole="button" accessibilityLabel={isFav ? 'Убрать из избранного' : 'В избранное'} accessibilityState={{ selected: isFav }} onPress={() => toggleFavorite(offer)} hitSlop={6} style={({ pressed }) => ({ position: 'absolute', top: 7, right: 7, width: 38, height: 38, borderRadius: 19, backgroundColor: '#FFFFFF', borderWidth: 1.5, borderColor: '#181818', alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.82 : 1 })}>
+          <View style={{ position: 'relative', width: 23, height: 23, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="heart" size={22} color={isFav ? colors.accent : '#FFFFFF'} filled />
+            <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0 }}><Icon name="heart" size={22} color="#181818" /></View>
+          </View>
+        </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Добавить в корзину" onPress={() => addToCart(offer)} style={({ pressed }) => ({ position: 'absolute', right: -5, bottom: -7, width: 46, height: 46, borderRadius: 15, borderWidth: 3, borderColor: colors.surface, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.82 : 1 })}>
           <Icon name="bag" size={21} color={colors.onAccent} />
         </Pressable>

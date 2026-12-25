@@ -51,8 +51,8 @@ export function HomeScreen() {
   const [introOpen, setIntroOpen] = useState(false);
   const [collections, setCollections] = useState<CollectionState>({ status: 'loading' });
   const window = useWindowDimensions();
-  const gridGap = spacing.sm;
-  const contentWidth = window.width - spacing.screen * 2;
+  const gridGap = theme.spacing.sm;
+  const contentWidth = window.width - theme.spacing.screen * 2;
   const columns = Math.max(2, Math.floor((contentWidth + gridGap) / (172 + gridGap)));
   const tileWidth = (contentWidth - gridGap * (columns - 1)) / columns;
 

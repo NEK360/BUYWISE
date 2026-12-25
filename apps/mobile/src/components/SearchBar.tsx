@@ -64,6 +64,17 @@ export function SearchBar({
           <Icon name="x" size={20} color={colors.textSecondary} />
         </Pressable>
       ) : null}
+      {!onPress && onPhotoPress ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Найти товары по фото"
+          onPress={onPhotoPress}
+          hitSlop={6}
+          style={{ width: 40, height: 44, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Icon name="camera" size={20} color={colors.textSecondary} />
+        </Pressable>
+      ) : null}
       {!onPress ? (
         <Pressable
           accessibilityRole="button"
