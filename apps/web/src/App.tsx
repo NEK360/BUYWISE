@@ -1162,6 +1162,8 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
   const [selectedKeys, setSelectedKeys] = useState<string[]>(() => itemKeys);
   const [comparisonOpen, setComparisonOpen] = useState(false);
   const [comparisonOffer, setComparisonOffer] = useState<Offer | null>(null);
+  const comparisonOfferRef = useRef<Offer | null>(null);
+  comparisonOfferRef.current = comparisonOffer;
   const [compareItems, setCompareItems] = useState<CartItem[]>([]);
   const [activeSource, setActiveSource] = useState<string | null>(null);
   const [sourceOffersData, setSourceOffersData] = useState<BasketSourceOffersResponse | null>(null);
@@ -1185,7 +1187,7 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
     if (!comparisonOpen) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') closeComparison(); };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') { if (comparisonOfferRef.current) setComparisonOffer(null); else closeComparison(); } };
     window.addEventListener('keydown', onKeyDown);
     return () => {
       document.body.style.overflow = previousOverflow;
