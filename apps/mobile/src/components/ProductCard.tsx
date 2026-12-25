@@ -170,7 +170,7 @@ export function ProductTile({
       <View style={{ position: 'relative', width: '100%', paddingBottom: 7 }}>
         <ProductGallery
           images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []}
-          storeUrl={storeUrl}
+          onPress={openDetails}
           width={imageSize}
           height={imageSize}
           radius={radii.lg}
