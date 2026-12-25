@@ -34,7 +34,7 @@ const apiDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fixturePath = process.env.BUYWISE_MCP_CAPTURE_FIXTURE
   ?? resolve(apiDir, 'test/fixtures/mcp-currency-provenance-structured-content.json');
 const proofPath = process.env.BUYWISE_MCP_CAPTURE_PROOF;
-const expectedUpstreamSha = 'ad73bdf87c3ba368a47b9b3ae78bde807cfb955e';
+
 const testToken = 'stage10-7-local-integration-token';
 const testTenant = 'stage10-7-local-integration-tenant';
 
@@ -256,6 +256,10 @@ test('real upstream MCP capture traverses MarketplaceClient, search pipeline, an
   assert.equal(proof.call_tool_completed, true);
   assert.equal(proof.is_error, false);
   assert.equal(proof.structured_content_object, true);
+  const expectedUpstreamSha = (
+    await readFile(resolve(apiDir, '../../patches/upstream-currency-provenance.base-sha'), 'utf8')
+  ).trim();
+  assert.match(expectedUpstreamSha, /^[0-9a-f]{40}$/);
   assert.equal(proof.upstream_sha, expectedUpstreamSha);
   assert.ok(proof.python_version.startsWith('3.12.'), `unexpected Python version ${proof.python_version}`);
   assert.ok(proof.uv_version.startsWith('uv '), `unexpected uv version ${proof.uv_version}`);
