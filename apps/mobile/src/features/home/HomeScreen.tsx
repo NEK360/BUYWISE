@@ -47,6 +47,7 @@ export function HomeScreen() {
   const profile = useShopStore((s) => s.profile);
   const marketplaceKeys = useShopStore((s) => s.marketplaceKeys);
   const searchIntroSeen = useShopStore((s) => s.searchIntroSeen);
+  const hydrated = useShopStore((s) => s.hydrated);
   const markSearchIntroSeen = useShopStore((s) => s.markSearchIntroSeen);
   const [introOpen, setIntroOpen] = useState(false);
   const [collections, setCollections] = useState<CollectionState>({ status: 'loading' });
@@ -100,7 +101,7 @@ export function HomeScreen() {
 
   const { colors, typography, spacing, radii } = theme;
   const city = profile.city?.trim() || 'Город не указан';
-  useEffect(() => { if (!searchIntroSeen) setIntroOpen(true); }, [searchIntroSeen]);
+  useEffect(() => { if (hydrated && !searchIntroSeen) setIntroOpen(true); }, [hydrated, searchIntroSeen]);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
