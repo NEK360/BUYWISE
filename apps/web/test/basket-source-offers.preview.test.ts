@@ -18,6 +18,7 @@ test('preview source-offers endpoint is local and returns only the selected sour
     assert.ok(data.items.every((item) => item.offers.every((offer) => offer.source === 'ozon')));
     assert.ok(data.items[0].offers.length >= 2);
     assert.ok(data.items[0].offers.some((offer) => offer.seller?.includes('продавец B')));
+    assert.equal(data.items[1].offers.length, 0, 'Ozon must not return a different product under the Nike basket query');
   } finally {
     globalThis.fetch = originalFetch;
   }
