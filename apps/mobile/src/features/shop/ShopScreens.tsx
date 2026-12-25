@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/ThemeProvider';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { ProductCard, ProductTile } from '../../components/ProductCard';
+import { FavoriteButton } from '../../components/FavoriteButton';
 import { ProductGallery } from '../../components/ProductGallery';
 import { FilterChip } from '../../components/FilterChip';
 import { GlassContainer } from '../../components/GlassContainer';
@@ -23,11 +24,12 @@ export function FavoritesScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const favorites = useShopStore((s) => s.favorites);
+  const isFavorite = useShopStore((s) => s.isFavorite);
+  const toggleFavorite = useShopStore((s) => s.toggleFavorite);
+  const addToCart = useShopStore((s) => s.addToCart);
   const [filter, setFilter] = useState<'all' | 'stock' | 'rated'>('all');
   const window = useWindowDimensions();
-  const gap = theme.spacing.sm;
   const gridWidth = window.width - theme.spacing.screen * 2;
-  const tileWidth = gridWidth;
   const hasStock = favorites.some((f) => f.inStock !== null && f.inStock !== undefined);
   const hasRating = favorites.some((f) => f.rating != null);
   const visibleFavorites = favorites.filter((f) => filter === 'stock' ? f.inStock === true : filter === 'rated' ? f.rating != null : true);
@@ -42,10 +44,7 @@ export function FavoritesScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <View style={{ paddingTop: insets.top + 8 }}>
-        <ScreenHeader
-          title="Избранное"
-          subtitle={favorites.length ? `${favorites.length} ${favorites.length === 1 ? 'товар' : 'товаров'}` : undefined}
-        />
+        <ScreenHeader title="Избранное" subtitle={favorites.length ? `${favorites.length} ${favorites.length === 1 ? 'товар' : 'товаров'}` : undefined} />
       </View>
       <ScrollView
         showsVerticalScrollIndicator={false}
@@ -66,11 +65,70 @@ export function FavoritesScreen() {
             actionLabel="Перейти к поиску"
             onAction={() => router.push('/search')}
           />
+        ) : visibleFavorites.length === 0 ? (
+          <Text style={theme.typography.caption}>Нет избранных товаров с такими данными.</Text>
         ) : (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap }}>
-            {visibleFavorites.length === 0 ? <Text style={theme.typography.caption}>Нет избранных товаров с такими данными.</Text> : visibleFavorites.map((f, i) => (
-              <View key={f.stableKey} style={{ width: tileWidth }}><ProductTile offer={f} index={i} width={tileWidth} onPressDetails={openOffer} onSimilar={searchSimilar} /></View>
-            ))}
+          <View style={{ gap: theme.spacing.sm }}>
+            {visibleFavorites.map((offer, index) => {
+              const imageWidth = Math.min(132, Math.max(100, Math.round(gridWidth * 0.32)));
+              return (
+                <View
+                  key={offer.stableKey}
+                  style={{
+                    width: '100%',
+                    minWidth: 0,
+                    flexDirection: 'row',
+                    alignItems: 'stretch',
+                    gap: theme.spacing.md,
+                    padding: theme.spacing.sm,
+                    borderRadius: theme.radii.xl,
+                    backgroundColor: theme.colors.surface,
+                    borderWidth: 1,
+                    borderColor: theme.colors.border,
+                  }}
+                >
+                  <ProductGallery
+                    images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []}
+                    onPress={() => openOffer(offer)}
+                    width={imageWidth}
+                    height={imageWidth}
+                    radius={theme.radii.md}
+                  />
+                  <View style={{ flex: 1, minWidth: 0, justifyContent: 'space-between', gap: theme.spacing.sm }}>
+                    <View style={{ minWidth: 0, paddingRight: 34 }}>
+                      <PriceLabel value={offer.priceRub} size="md" />
+                      <Pressable accessibilityRole="button" accessibilityLabel={offer.title} onPress={() => openOffer(offer)} style={({ pressed }) => ({ opacity: pressed ? 0.76 : 1, marginTop: 4 })}>
+                        <Text style={theme.typography.cardTitle} numberOfLines={3}>{offer.title}</Text>
+                      </Pressable>
+                      <Text style={[theme.typography.caption, { color: theme.colors.textSecondary, marginTop: 3 }]} numberOfLines={1}>
+                        {offer.source}{offer.seller ? ` · ${offer.seller}` : ''}
+                      </Text>
+                      {offer.inStock === false ? <Text style={[theme.typography.caption, { color: theme.colors.error, marginTop: 3 }]}>Нет в наличии</Text> : null}
+                      {offer.rating != null ? <Text style={[theme.typography.caption, { color: theme.colors.textSecondary, marginTop: 3 }]}>{offer.rating.toFixed(1).replace('.', ',')}{offer.ratingCount != null ? ` · ${offer.ratingCount} оценок` : ''}</Text> : null}
+                    </View>
+                    <View style={{ alignItems: 'center', justifyContent: 'center' }}>
+                      <AddToCartButton
+                        variant="compact"
+                        label="В корзину"
+                        onPress={() => addToCart(offer)}
+                        accessibilityLabel="Добавить из избранного в корзину"
+                      />
+                    </View>
+                  </View>
+                  <View style={{ position: 'absolute', top: 3, right: 3, zIndex: 2 }}>
+                    <FavoriteButton active={isFavorite(offer.stableKey)} onPress={() => toggleFavorite(offer)} size={30} />
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Похожие товары"
+                    onPress={() => searchSimilar(offer)}
+                    style={{ position: 'absolute', bottom: 8, left: imageWidth + theme.spacing.md + theme.spacing.sm }}
+                  >
+                    <Text style={[theme.typography.caption, { color: theme.colors.accent }]}>Похожие</Text>
+                  </Pressable>
+                </View>
+              );
+            })}
           </View>
         )}
       </ScrollView>
@@ -113,7 +171,6 @@ function groupCart(cart: CartItem[]): StoreGroup[] {
 function CartLineRow({ line, width }: { line: CartItem; width: number }) {
   const theme = useTheme();
   const router = useRouter();
-  const setQty = useShopStore((s) => s.setCartQty);
   const remove = useShopStore((s) => s.removeFromCart);
   const { colors, typography, spacing, radii } = theme;
   const offer = line;
@@ -177,18 +234,16 @@ function CartLineRow({ line, width }: { line: CartItem; width: number }) {
         </Pressable>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: spacing.xs, paddingVertical: 3, borderRadius: radii.full, backgroundColor: colors.surfaceSecondary }}>
-            <QtyButton label="Уменьшить количество" icon="minus" onPress={() => setQty(offer.stableKey, line.qty - 1)} />
-            <Text style={[typography.buttonMd, { minWidth: 20, textAlign: 'center' }]}>{line.qty}</Text>
-            <QtyButton label="Увеличить количество" icon="plus" onPress={() => setQty(offer.stableKey, line.qty + 1)} />
-          </View>
+  
           {storeUrl ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Купить в магазине"
               onPress={() => void Linking.openURL(storeUrl).catch(() => undefined)}
               style={({ pressed }) => ({
-                minHeight: 40,
+                minHeight: 42,
+                width: '88%',
+                alignSelf: 'center',
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -206,28 +261,6 @@ function CartLineRow({ line, width }: { line: CartItem; width: number }) {
         </View>
       </View>
     </View>
-  );
-}
-
-function QtyButton({ label, icon, onPress }: { label: string; icon: 'minus' | 'plus'; onPress: () => void }) {
-  const theme = useTheme();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        width: 40,
-        height: 40,
-        borderRadius: theme.radii.full,
-        backgroundColor: theme.colors.surfaceSecondary,
-        alignItems: 'center',
-        justifyContent: 'center',
-        opacity: pressed ? 0.75 : 1,
-      })}
-    >
-      <Icon name={icon} size={18} color={theme.colors.textPrimary} />
-    </Pressable>
   );
 }
 
@@ -249,7 +282,7 @@ export function CartScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <View style={{ paddingTop: insets.top + 8 }}>
-        <ScreenHeader title="Корзина" subtitle={cart.length ? `${groups.length} ${groups.length === 1 ? 'магазин' : 'магазина'} · ${cart.reduce((n, l) => n + l.qty, 0)} поз.` : undefined} />
+        <ScreenHeader title="Корзина" subtitle={cart.length ? `${groups.length} ${groups.length === 1 ? 'магазин' : 'магазина'} · ${cart.length} товаров` : undefined} />
       </View>
       <ScrollView
         showsVerticalScrollIndicator={false}
