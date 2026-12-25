@@ -646,8 +646,15 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
   photoSearchAvailable: boolean; onPhotoUnavailable: () => void; onSubmit: (event?: FormEvent) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 760px)').matches);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const photoRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 760px)');
+    const update = () => setCompact(media.matches);
+    media.addEventListener?.('change', update);
+    return () => media.removeEventListener?.('change', update);
+  }, []);
   useEffect(() => {
     const close = (event: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
@@ -658,7 +665,7 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
   const placeholder = mode === 'link' ? 'Вставьте ссылку на товар'
     : mode === 'sku' ? 'Введите артикул или модель'
       : mode === 'photo' ? (image?.fileName ?? 'Найти товары по фото')
-        : 'Найти на BUYWISE';
+        : compact ? 'Поиск' : 'Найти на BUYWISE';
   const choosePhoto = () => {
     if (!photoSearchAvailable) { onPhotoUnavailable(); return; }
     setMode('photo');
