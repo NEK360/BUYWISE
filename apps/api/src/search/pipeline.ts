@@ -268,8 +268,9 @@ export class SearchPipeline {
           photos: record.photos, image: record.image, image_url: record.image_url, imageUrl: record.imageUrl,
           images: record.images, pictures: record.pictures, photo: record.photo, thumbnail: record.thumbnail, gallery: record.gallery,
         });
-        if (urls.length) {
-          offer.imageUrl = urls[0];
+        const primaryUrl = urls[0];
+        if (primaryUrl) {
+          offer.imageUrl = primaryUrl;
           offer.images = urls;
         }
       } catch {
