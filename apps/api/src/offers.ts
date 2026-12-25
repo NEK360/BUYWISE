@@ -141,14 +141,17 @@ const IMAGE_VALUE_KEYS = new Set([
   'imageurl', 'image_url', 'thumbnail', 'preview',
 ]);
 const MAX_PRODUCT_IMAGES = 12;
+const IMAGE_FIELD_PATTERN = /(?:^|[_-])(?:image|img|photo|picture|pic|thumbnail|thumb|preview|gallery|tileimage|coverimage)(?:$|[_-])/i;
+const IMAGE_FIELD_TOKEN_PATTERN = /^(?:image|img|photo|picture|pic|thumbnail|thumb|preview|gallery|tileimage|coverimage)(?:url|urls|src|source|link|href|path|file|files|list|items|data)?$/i;
+const IMAGE_EXCLUDED_FIELD_PATTERN = /(?:avatar|seller|merchant|shop|logo|icon|badge|author|review|video)/i;
 
 /**
  * Extract only URLs nested under explicitly image-named fields. Marketplace
- * payloads differ: some send strings, others objects such as {image:{link}},
- * {images:[{url}]} or {tileImage:{items:[{image:{link}}]}}. Do not recursively
- * scrape arbitrary product data, descriptions or seller metadata for URLs.
+ * payloads differ in naming and nesting; accept common image/photo/media keys
+ * while refusing seller branding, avatars, logos, descriptions and arbitrary
+ * links. This is source-agnostic: no marketplace hostname is hard-coded.
  */
-function collectImageUrls(...values: unknown[]): string[] {
+export function collectImageUrls(...values: unknown[]): string[] {
   const unique = new Set<string>();
   const addUrl = (value: unknown) => {
     if (typeof value !== 'string' || !value.trim() || unique.size >= MAX_PRODUCT_IMAGES) return;
@@ -179,8 +182,12 @@ function collectImageUrls(...values: unknown[]): string[] {
     if (typeof value !== 'object') return;
     for (const [rawKey, nested] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
       const key = rawKey.toLowerCase().replace(/[-_\\s]/g, '');
-      if (IMAGE_CONTAINER_KEYS.has(key)) visit(nested, depth + 1, true);
-      else if (imageContext && (IMAGE_VALUE_KEYS.has(key) || key === 'items')) visit(nested, depth + 1, true);
+      const imageField = !IMAGE_EXCLUDED_FIELD_PATTERN.test(key)
+        && (IMAGE_CONTAINER_KEYS.has(key) || IMAGE_FIELD_TOKEN_PATTERN.test(key) || IMAGE_FIELD_PATTERN.test(rawKey));
+      if (imageField) visit(nested, depth + 1, true);
+      else if (imageContext && (IMAGE_VALUE_KEYS.has(key) || key === 'items' || key === 'data' || key === 'content')) {
+        visit(nested, depth + 1, true);
+      }
     }
   };
 
