@@ -1185,3 +1185,26 @@ test('generic image extraction supports camelCase and nested source-specific med
     'https://cdn.shop.example/item/second.webp',
   ]);
 });
+
+test('reserved Avito listings are not treated as purchasable after card enrichment', async () => {
+  const offer = { source: 'avito', product_id: '1234567890', title: 'Наушники Sony WH-1000XM5', price_rub: 18000, currency: 'rub', in_stock: null, url: 'https://www.avito.ru/moskva/audio/sony_1234567890' };
+  const payload = {
+    ...comparePayload,
+    offers: [offer],
+    cheapest: offer,
+    cheapest_comparable: null,
+    total_offers: 1,
+    sources_queried: ['avito'],
+    sources_ok: ['avito'],
+    source_outcomes: [{ source: 'avito', status: 'ok', offers_returned: 1 }],
+    complete: true,
+  };
+  const caller = fakeCaller((name) => {
+    if (name === 'compare_prices') return payload;
+    if (name === 'avito_card') return { availability: 'reserved', photos: [{ url: 'https://90.img.avito.st/image/123.webp' }] };
+    return {};
+  });
+  const result = await new SearchPipeline(caller, null).executeText({ mode: 'text', query: 'наушники Sony WH-1000XM5' });
+  assert.equal(result.offers.some((item) => item.source === 'avito'), false);
+  assert.equal(result.acceptedOffers, 0);
+});
