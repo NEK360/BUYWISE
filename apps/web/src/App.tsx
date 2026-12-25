@@ -576,7 +576,7 @@ function App() {
   }
   function replayHistory(item: SearchHistoryItem) {
     openView('home'); setQuery(item.label); setImage(null);
-    if (item.mode === 'photo') { setPhotoPaywallOpen(true); return; }
+    if (item.mode === 'photo') { if (photoSearchAvailable) setMode('photo'); else setPhotoPaywallOpen(true); return; }
     setMode(item.mode);
     void searchProducts(undefined, item.label, item.mode);
   }
@@ -592,7 +592,7 @@ function App() {
           </button>
           <UnifiedSearchBar mode={mode} setMode={setMode} query={query} setQuery={setQuery} image={image}
             onImage={handleImage} onRemoveImage={() => setImage(null)} loading={loading} error={error}
-            history={history} onReplay={(item) => { setQuery(item.label); setImage(null); if (item.mode === 'photo') { setPhotoPaywallOpen(true); return; } setMode(item.mode); void searchProducts(undefined, item.label, item.mode); }}
+            history={history} onReplay={(item) => { setQuery(item.label); setImage(null); setMode(item.mode); if (item.mode !== 'photo') void searchProducts(undefined, item.label, item.mode); }}
             photoSearchAvailable={photoSearchAvailable} onPhotoUnavailable={() => setPhotoPaywallOpen(true)} onSubmit={searchProducts} />
           <nav className="header-nav-actions" aria-label="Профиль и списки">
             <NavButton view="favorites" active={view === 'favorites'} onClick={openView} icon={<Heart size={18} />}>Избранное{favorites.length > 0 && <CountBadge>{favorites.length}</CountBadge>}</NavButton>
@@ -711,7 +711,7 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
     {open && <div className="search-dropdown" role="dialog" aria-label="История и способы поиска">
       <section className="search-dropdown-section">
         <div className="search-dropdown-heading"><b>Недавние поиски</b><span>{history.length ? history.length + ' сохранено' : 'Пока пусто'}</span></div>
-        {history.length ? <div className="recent-search-list">{history.slice(0, 10).map((item) => <button type="button" key={item.id} className="recent-search-option" onClick={() => { setOpen(false); onReplay(item); }}>
+        {history.length ? <div className="recent-search-list">{history.slice(0, 10).map((item) => <button type="button" key={item.id} className="recent-search-option" onClick={() => { setOpen(false); if (item.mode === 'photo') { choosePhoto(); return; } onReplay(item); }}>
           <span className="recent-search-icon"><Clock3 size={15} /></span><span><b>{item.label}</b><small>{item.mode === 'photo' ? 'По фото · выберите снимок заново' : item.mode === 'link' ? 'По ссылке' : item.mode === 'sku' ? 'По артикулу' : 'По названию'}</small></span><ArrowRight size={14} />
         </button>)}</div> : <p className="search-dropdown-empty">Ваши поисковые запросы будут появляться здесь.</p>}
       </section>
