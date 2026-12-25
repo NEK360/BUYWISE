@@ -1,3 +1,4 @@
+import { previewApiFetch } from './previewApi';
 type ApiBase = { origin: string; path: '' | '/api' };
 
 export function normalizeApiBase(value: string): ApiBase {
@@ -28,6 +29,8 @@ export function joinApiUrl(path: string, base: ApiBase): string {
   return `${base.origin}${base.path}${route}`;
 }
 
+export const IS_BUYWISE_PREVIEW_MODE = import.meta.env?.VITE_BUYWISE_PREVIEW_MODE === 'true';
+
 const configuredBase = normalizeApiBase(import.meta.env?.VITE_API_BASE_URL ?? '');
 /** Empty uses relative URLs; otherwise the configured public HTTPS API origin/prefix. */
 export const API_BASE_URL = `${configuredBase.origin}${configuredBase.path}`;
@@ -51,6 +54,7 @@ export async function readApiJson<T>(response: Response, fallback: string): Prom
 }
 
 export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+  if (IS_BUYWISE_PREVIEW_MODE) return previewApiFetch(path, init);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(new DOMException('Request timed out', 'TimeoutError')), apiTimeoutMs(path));
   const callerSignal = init?.signal;

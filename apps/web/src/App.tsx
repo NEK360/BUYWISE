@@ -5,7 +5,7 @@ import {
   PackageSearch, Plus, Search, Settings2, ShoppingBag, SlidersHorizontal, Sparkles, Star, Store,
   Sun, Moon, Monitor, Trash2, UserRound, X, Link2, Hash, RotateCcw, ShieldCheck,
 } from 'lucide-react';
-import { apiFetch, readApiJson, searchFailureMessage } from './api';
+import { apiFetch, IS_BUYWISE_PREVIEW_MODE, readApiJson, searchFailureMessage } from './api';
 import { getBasketCompareIssue, presentBasketResult } from './basketPresentation';
 import { ProductImage } from './ProductImage';
 import { productImageStateKey, sortOffersByPhotoAvailability, type ProductImageAvailability, type ProductImageAvailabilityMap } from './productImages';
@@ -537,6 +537,7 @@ function App() {
 
   return (
     <div className="app-shell">
+      {IS_BUYWISE_PREVIEW_MODE && <div className="preview-mode-banner" role="status"><strong>ТЕСТОВАЯ ВЕРСИЯ BUYWISE</strong><span>Все товары, магазины и цены — демонстрационные. Снижение цены имитируется; реальные маркетплейсы и production API не используются.</span></div>}
       <header className="site-header">
         <div className="header-inner">
           <button className="brand" onClick={() => openView('home')} aria-label="BUYWISE — главная">

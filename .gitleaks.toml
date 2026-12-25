@@ -23,3 +23,68 @@ useDefault = true
 [allowlist]
 description = "Known historical compromised MCP token in d3615e41d67c3ce746e4f938188fd63520ffe112:.env:2 (never used by a running server per owner; treat as compromised, never reuse). Exact-commit allowlist only; new commits are scanned normally."
 commits = ["d3615e41d67c3ce746e4f938188fd63520ffe112"]
+
+
+# These credential-shaped values occurred only in historical sanitizer regression
+# fixtures. Current tests construct them dynamically with syntheticMarker().
+# The exclusions are AND-scoped to exact test-file paths AND exact fixture tokens;
+# they do not exempt other content in these files or any other repository path.
+
+[[rules]]
+id = "github-pat"
+  [[rules.allowlists]]
+  description = "Exact synthetic GitHub-token fixture used by diagnostics sanitization tests"
+  condition = "AND"
+  regexTarget = "line"
+  paths = ['''^apps/api/test/diagnostics\.test\.ts$''', '''^apps/api/test/search-mock-mcp\.test\.ts$''']
+  regexes = ['''ghp_abcdefghijklmnopqrstuvwxyz0123456789''']
+
+[[rules]]
+id = "jwt"
+  [[rules.allowlists]]
+  description = "Exact synthetic JWT fixture used by diagnostics sanitization tests"
+  condition = "AND"
+  regexTarget = "line"
+  paths = ['''^apps/api/test/diagnostics\.test\.ts$''', '''^apps/api/test/search-mock-mcp\.test\.ts$''']
+  regexes = ['''eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIn0\.signaturetoken12345''']
+
+[[rules]]
+id = "stripe-access-token"
+  [[rules.allowlists]]
+  description = "Exact synthetic Stripe-shaped fixture used by diagnostics sanitization tests"
+  condition = "AND"
+  regexTarget = "line"
+  paths = ['''^apps/api/test/diagnostics\.test\.ts$''', '''^apps/api/test/search-mock-mcp\.test\.ts$''']
+  regexes = ['''sk_live_1234567890abcdefghijklm''']
+
+[[rules]]
+id = "aws-access-token"
+  [[rules.allowlists]]
+  description = "Exact synthetic AWS-shaped fixture used by diagnostics sanitization tests"
+  condition = "AND"
+  regexTarget = "line"
+  paths = ['''^apps/api/test/diagnostics\.test\.ts$''']
+  regexes = ['''AKIAIOSFODNN7EXAMPLE''', '''AKIA1234567890ABCDEF''']
+
+[[rules]]
+id = "generic-api-key"
+  [[rules.allowlists]]
+  description = "Exact synthetic generic-key fixture values used by sanitizer regression tests"
+  condition = "AND"
+  regexTarget = "line"
+  paths = ['''^apps/api/test/diagnostics\.test\.ts$''', '''^apps/api/test/search-mock-mcp\.test\.ts$''', '''^apps/api/test/safe-error-handler\.test\.ts$''']
+  regexes = [
+    '''api_secret''',
+    '''secret_token''',
+    '''a'\.repeat\(32\)''',
+    '''opaque_identifier_that_is_long_enough_to_be_secret_1234567890''',
+    '''private-key-value''',
+    '''private-token-value''',
+    '''S60-QUERY-SECRET-30c1''',
+    '''S60-AUTH-SECRET-42a8''',
+    '''S60-HEADER-SECRET-4fe2''',
+    '''S60-BODY-SECRET-55d7''',
+    '''S60-REQ-URL-44d0''',
+    '''S60-REQ-AUTH-55a1''',
+    '''S60-REQ-HEADER-65b2''',
+  ]
