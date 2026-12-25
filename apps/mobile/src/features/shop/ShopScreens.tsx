@@ -68,7 +68,7 @@ export function FavoritesScreen() {
         ) : (
           <View style={{ gap: theme.spacing.sm }}>
             {visibleFavorites.map((offer) => {
-              const imageWidth = Math.min(132, Math.max(100, Math.round(gridWidth * 0.32)));
+              const imageWidth = Math.min(124, Math.max(88, Math.round(gridWidth * 0.3)));
               return (
                 <View
                   key={offer.stableKey}
@@ -175,7 +175,7 @@ function CartLineRow({ line, width }: { line: CartItem; width: number }) {
   const { colors, typography, spacing, radii } = theme;
   const offer = line;
   const storeUrl = httpsUrlOrNull(offer.url ?? undefined);
-  const imageWidth = Math.min(144, Math.max(104, Math.round(width * 0.34)));
+  const imageWidth = Math.min(144, Math.max(90, Math.round(width * 0.24)));
   const openOffer = () => router.push(`/product/${encodeURIComponent(offer.stableKey)}` as never);
 
   return (
@@ -242,7 +242,9 @@ function CartLineRow({ line, width }: { line: CartItem; width: number }) {
               onPress={() => void Linking.openURL(storeUrl).catch(() => undefined)}
               style={({ pressed }) => ({
                 minHeight: 42,
-                width: '88%',
+                width: '100%',
+                minWidth: 112,
+                maxWidth: 240,
                 alignSelf: 'center',
                 flexDirection: 'row',
                 alignItems: 'center',
@@ -276,7 +278,7 @@ export function CartScreen() {
   const tileWidth = gridWidth;
   const knownPrices = cart.filter((l) => l.priceRub !== null && l.priceRub !== undefined);
   const unknownCount = cart.length - knownPrices.length;
-  const knownTotal = knownPrices.reduce((sum, l) => sum + (l.priceRub as number) * l.qty, 0);
+  const knownTotal = knownPrices.reduce((sum, l) => sum + (l.priceRub as number), 0);
   const { colors, typography, spacing, radii } = theme;
 
   return (
