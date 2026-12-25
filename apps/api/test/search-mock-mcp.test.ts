@@ -481,3 +481,26 @@ test('upstream truncation is reported as truncated without a false source error'
     assert.equal(result.body.warnings.some((warning: string) => warning.startsWith('source_coverage_mismatch:')), false);
   } finally { await truncatedApi.stop(); }
 });
+
+test('marketplace product photos survive the real API normalization path for Ozon, Yandex Market and AliExpress', async () => {
+  const sources = ['wildberries', 'ozon', 'aliexpress', 'yandex_market'];
+  mcp.state.inventory = { installed: sources, searchable: sources };
+  const offers = [
+    { source: 'wildberries', title: 'Наушники Sony WH-1000XM5 WB', price_rub: 29990, currency: 'rub', in_stock: true, product_id: '12345' },
+    { source: 'ozon', title: 'Наушники Sony WH-1000XM5 Ozon', price_rub: 28990, currency: 'rub', in_stock: true, image_url: 'https://cdn.ozon.ru/main.webp' },
+    { source: 'aliexpress', title: 'Наушники Sony WH-1000XM5 AliExpress', price_rub: 27990, currency: 'rub', in_stock: true, image_url: 'https://ae01.alicdn.com/kf/main.webp' },
+    { source: 'yandex_market', title: 'Наушники Sony WH-1000XM5 Яндекс Маркет', price_rub: 30990, currency: 'rub', in_stock: true, image: { url: 'http://avatars.mds.yandex.net/get-mpic/123/orig' } },
+  ];
+  mcp.state.handler = () => structured({
+    ...headphones(), offers, cheapest: offers[2], cheapest_comparable: null, total_offers: offers.length,
+    source_outcomes: sources.map((source) => ({ source, status: 'ok', offers_returned: 1 })),
+    sources_queried: sources, sources_ok: sources, complete: true,
+  });
+  const result = await search(api.base);
+  assert.equal(result.status, 200);
+  const bySource = new Map(result.body.offers.map((offer: any) => [offer.source, offer]));
+  assert.equal((bySource.get('ozon') as any)?.imageUrl, 'https://cdn.ozon.ru/main.webp');
+  assert.equal((bySource.get('aliexpress') as any)?.imageUrl, 'https://ae01.alicdn.com/kf/main.webp');
+  assert.equal((bySource.get('yandex_market') as any)?.imageUrl, 'https://avatars.mds.yandex.net/get-mpic/123/orig');
+  assert.equal((bySource.get('wildberries') as any)?.imageUrl ?? null, null, 'the pinned WB connector does not include image URLs in its search offer schema');
+});
