@@ -69,7 +69,7 @@ export function FavoritesScreen() {
           <Text style={theme.typography.caption}>Нет избранных товаров с такими данными.</Text>
         ) : (
           <View style={{ gap: theme.spacing.sm }}>
-            {visibleFavorites.map((offer, index) => {
+            {visibleFavorites.map((offer) => {
               const imageWidth = Math.min(132, Math.max(100, Math.round(gridWidth * 0.32)));
               return (
                 <View
