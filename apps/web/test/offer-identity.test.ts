@@ -53,5 +53,5 @@ test('favorites and cart restore distinct same-title offers from localStorage', 
   assert.equal(new Set(favorites.map(offerKey)).size, 2);
   assert.equal(cart.length, 2);
   assert.equal(new Set(cart.map((item) => offerKey(item.offer))).size, 2);
-  assert.deepEqual(cart.map((item) => item.quantity), [1, 2]);
+  assert.deepEqual(cart.map((item) => item.quantity), [1, 1], 'restored cart listings normalize to one unit each');
 }));
