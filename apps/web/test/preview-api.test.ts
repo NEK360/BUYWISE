@@ -68,7 +68,7 @@ test('preview cart marketplace offer lookup returns grouped fixture results inst
   const response = await previewApiFetch('/api/basket/source-offers', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ source: 'yandex_market', items: ['Marshall Major IV', 'товар вне демо-каталога'] }),
+    body: JSON.stringify({ source: 'yandex_market', items: ['Marshall Major IV', 'кроссовки'] }),
   });
   const data = await readJson(response);
   assert.equal(response.status, 200);
