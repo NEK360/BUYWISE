@@ -1,4 +1,4 @@
-import type { CartItem, FavoriteItem, HistoryEntry } from '../types/offer';
+import type { CartItem, FavoriteItem, HistoryEntry, Offer } from '../types/offer';
 import type { ThemeMode } from '../theme/tokens';
 import { asyncStorageAdapter, type StorageAdapter } from './adapter';
 
@@ -12,6 +12,8 @@ export const STORAGE_KEYS = {
   favorites: 'buywise.favorites.v1',
   cart: 'buywise.cart.v1',
   history: 'buywise.history.v1',
+  viewedOffers: 'buywise.viewedOffers.v1',
+  searchIntroSeen: 'buywise.searchIntroSeen.v1',
   themeMode: 'buywise.themeMode.v1',
   profile: 'buywise.profile.v1',
   marketplaces: 'buywise.marketplaces.v1',
@@ -31,6 +33,7 @@ export interface ShopSettings {
   marketplaceKeys: string[];
   /** Local filter preference: show adult-only categories where the shop supports it. */
   adultOnly?: boolean;
+  searchIntroSeen?: boolean;
 }
 
 const DEFAULT_SETTINGS: ShopSettings = {
@@ -38,6 +41,7 @@ const DEFAULT_SETTINGS: ShopSettings = {
   profile: { firstName: '', lastName: '', city: 'Изобильный' },
   marketplaceKeys: [],
   adultOnly: false,
+  searchIntroSeen: false,
 };
 
 async function readJson<T>(adapter: StorageAdapter, key: string, fallback: T): Promise<T> {
@@ -62,6 +66,10 @@ export interface CartRepository {
   load(): Promise<CartItem[]>;
   save(items: CartItem[]): Promise<void>;
 }
+export interface ViewedOffersRepository {
+  load(): Promise<Offer[]>;
+  save(items: Offer[]): Promise<void>;
+}
 export interface HistoryRepository {
   load(): Promise<HistoryEntry[]>;
   save(entries: HistoryEntry[]): Promise<void>;
@@ -80,6 +88,10 @@ export function createRepositories(adapter: StorageAdapter = asyncStorageAdapter
     load: () => readJson<CartItem[]>(adapter, STORAGE_KEYS.cart, []),
     save: (items) => writeJson(adapter, STORAGE_KEYS.cart, items),
   };
+  const viewedOffers: ViewedOffersRepository = {
+    load: async () => (await readJson<Offer[]>(adapter, STORAGE_KEYS.viewedOffers, [])).slice(0, 64),
+    save: (items) => writeJson(adapter, STORAGE_KEYS.viewedOffers, items.slice(0, 64)),
+  };
   const history: HistoryRepository = {
     load: () => readJson<HistoryEntry[]>(adapter, STORAGE_KEYS.history, []),
     save: (entries) => writeJson(adapter, STORAGE_KEYS.history, entries),
@@ -90,11 +102,13 @@ export function createRepositories(adapter: StorageAdapter = asyncStorageAdapter
       const profile = await readJson<LocalProfile>(adapter, STORAGE_KEYS.profile, DEFAULT_SETTINGS.profile);
       const marketplaceKeys = await readJson<string[]>(adapter, STORAGE_KEYS.marketplaces, []);
       const adultOnlyRaw = await adapter.getItem(STORAGE_KEYS.adultOnly);
+      const searchIntroSeenRaw = await adapter.getItem(STORAGE_KEYS.searchIntroSeen);
       return {
         themeMode: themeMode === 'light' || themeMode === 'dark' || themeMode === 'system' ? themeMode : 'dark',
         profile,
         marketplaceKeys,
         adultOnly: adultOnlyRaw === 'true',
+        searchIntroSeen: searchIntroSeenRaw === 'true',
       };
     },
     save: async (next) => {
@@ -102,9 +116,10 @@ export function createRepositories(adapter: StorageAdapter = asyncStorageAdapter
       await writeJson(adapter, STORAGE_KEYS.profile, next.profile);
       await writeJson(adapter, STORAGE_KEYS.marketplaces, next.marketplaceKeys);
       await adapter.setItem(STORAGE_KEYS.adultOnly, next.adultOnly ? 'true' : 'false');
+      await adapter.setItem(STORAGE_KEYS.searchIntroSeen, next.searchIntroSeen ? 'true' : 'false');
     },
   };
-  return { favorites, cart, history, settings };
+  return { favorites, cart, history, viewedOffers, settings };
 }
 
 /** Default repositories bound to device AsyncStorage. */

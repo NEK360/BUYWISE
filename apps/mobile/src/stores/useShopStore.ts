@@ -12,6 +12,8 @@ interface ShopState {
   favorites: FavoriteItem[];
   cart: CartItem[];
   history: HistoryEntry[];
+  viewedOffers: Offer[];
+  searchIntroSeen: boolean;
   themeMode: ShopSettings['themeMode'];
   profile: LocalProfile;
   marketplaceKeys: string[];
@@ -26,6 +28,8 @@ interface ShopState {
   clearCart(): void;
   cartCount(): number;
   addHistory(entry: Omit<HistoryEntry, 'id' | 'createdAt'>): void;
+  addViewedOffer(offer: Offer): void;
+  markSearchIntroSeen(): void;
   removeHistoryEntry(id: string): void;
   clearHistory(): void;
   setThemeMode(mode: ShopSettings['themeMode']): void;
@@ -41,6 +45,7 @@ function persistSettings(get: () => ShopState): void {
     profile: s.profile,
     marketplaceKeys: s.marketplaceKeys,
     adultOnly: s.adultOnly,
+    searchIntroSeen: s.searchIntroSeen,
   }).catch(() => undefined);
 }
 
@@ -48,6 +53,8 @@ export const useShopStore = create<ShopState>((set, get) => ({
   favorites: [],
   cart: [],
   history: [],
+  viewedOffers: [],
+  searchIntroSeen: false,
   themeMode: 'dark',
   profile: { firstName: '', lastName: '', city: 'Изобильный' },
   marketplaceKeys: [],
@@ -56,16 +63,19 @@ export const useShopStore = create<ShopState>((set, get) => ({
 
   async hydrate() {
     try {
-      const [favorites, cart, history, settings] = await Promise.all([
+      const [favorites, cart, history, viewedOffers, settings] = await Promise.all([
         repositories.favorites.load(),
         repositories.cart.load(),
         repositories.history.load(),
+        repositories.viewedOffers.load(),
         repositories.settings.load(),
       ]);
       set({
         favorites,
         cart,
         history,
+        viewedOffers: viewedOffers.slice(0, 64),
+        searchIntroSeen: settings.searchIntroSeen ?? false,
         themeMode: settings.themeMode,
         profile: settings.profile,
         marketplaceKeys: settings.marketplaceKeys,
@@ -137,6 +147,17 @@ export const useShopStore = create<ShopState>((set, get) => ({
     const next = [full, ...deduped].slice(0, 50);
     set({ history: next });
     void repositories.history.save(next).catch(() => undefined);
+  },
+
+  addViewedOffer(offer) {
+    const next = [offer, ...get().viewedOffers.filter((item) => item.stableKey !== offer.stableKey)].slice(0, 64);
+    set({ viewedOffers: next });
+    void repositories.viewedOffers.save(next).catch(() => undefined);
+  },
+
+  markSearchIntroSeen() {
+    set({ searchIntroSeen: true });
+    persistSettings(get);
   },
 
   removeHistoryEntry(id) {
