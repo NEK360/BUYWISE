@@ -180,7 +180,7 @@ function collectImageUrls(...values: unknown[]): string[] {
     for (const [rawKey, nested] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
       const key = rawKey.toLowerCase().replace(/[-_\\s]/g, '');
       if (IMAGE_CONTAINER_KEYS.has(key)) visit(nested, depth + 1, true);
-      else if (imageContext && IMAGE_VALUE_KEYS.has(key)) visit(nested, depth + 1, true);
+      else if (imageContext && (IMAGE_VALUE_KEYS.has(key) || key === 'items')) visit(nested, depth + 1, true);
     }
   };
 
