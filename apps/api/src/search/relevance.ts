@@ -20,7 +20,7 @@ const CATEGORY_RULES: Record<string, CategoryRule> = {
   },
   smartphone: {
     positive: /(?:^|[^\p{L}\p{N}])(?:смартфон\p{L}*|мобильн\p{L}+\s+телефон\p{L}*|телефон\p{L}*|iphone|айфон|(?:samsung\s+)?galaxy\s+[a-z]?\d+|redmi\s+(?:note\s*)?\d+|poco\s+[a-z]?\d+|oneplus\s+\d+|pixel\s+\d+|xperia\s+\d+|huawei\s+(?:p|mate|nova|pura)\s*\d+|honor\s+(?:magic|x|v)\s*\d+|xiaomi\s+\d{1,2}(?:\s+t)?)(?=$|[^\p{L}\p{N}])/iu,
-    negative: /(?:чехол|case\b|защитн\p{L}*\s+(?:стекл|пленк)|стекло\s+(?:для|на)\s+(?:смартфон|телефон|iphone|айфон)|пленк\p{L}*\s+(?:для|на)\s+(?:смартфон|телефон|iphone|айфон)|зарядн\p{L}*|зарядк\p{L}*|адаптер\s+питан|держател\p{L}*|аккумулятор\p{L}*|батаре\p{L}*|кабел\p{L}*|запчаст\p{L}*|ремонт\p{L}*|цифров\p{L}*|обои\s+(?:для|на)\s+(?:смартфон|телефон|iphone|айфон)|steam\s*(?:ключ|аккаунт|предмет|item|key))/iu,
+    negative: /(?:чехол|case\b|защитн\p{L}*\s+(?:стекл|пленк)|стекло\s+(?:для|на)\s+(?:смартфон|телефон|iphone|айфон)|пленк\p{L}*\s+(?:для|на)\s+(?:смартфон|телефон|iphone|айфон)|зарядн\p{L}*|зарядк\p{L}*|адаптер\s+питан|держател\p{L}*|аккумулятор\p{L}*|батаре\p{L}*|кабел\p{L}*|запчаст\p{L}*|ремонт\p{L}*|цифров\p{L}*|обои\s+(?:для|на)\s+(?:смартфон|телефон|iphone|айфон)|steam\s*(?:ключ|аккаунт|предмет|item|key)|сенс\p{L}*|гироскоп\p{L}*|app\s*store|ipad\b|аренд\p{L}*|прокат\p{L}*)/iu,
   },
   laptop: {
     positive: /(?:^|[^\p{L}\p{N}])(?:ноутбук\p{L}*|лэптоп\p{L}*|laptops?|notebooks?|macbooks?|макбук\p{L}*|thinkpad\p{L}*|ideapad\p{L}*|matebook\p{L}*|zenbook\p{L}*|vivobook\p{L}*|xps|aspire|pavilion|latitude|elitebook|legion|surface\s+laptop|chromebook|msi\s+(?:katana|stealth|modern|prestige|cyborg|raider)\b|asus\s+rog\s+(?:zephyrus|strix|flow)\b|acer\s+(?:nitro|predator)\s+\d)/iu,

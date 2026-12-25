@@ -169,6 +169,20 @@ test('text relevance matrix keeps target products and removes accessory, adjacen
       ambiguous: ['Samsung', 'Galaxy'],
     },
     {
+      query: 'iphone 17',
+      relevant: ['Смартфон Apple iPhone 17 256GB Black'],
+      incomplete: [
+        'Смартфон Apple iPhone 17 Pro 256GB Orange',
+        'Смартфон Apple iPhone 17 Pro Max 256GB Blue',
+      ],
+      related: ['Чехол для iPhone 17', 'Защитное стекло для iPhone 17'],
+      unrelated: [
+        '⭐Сенса+гироскоп для всех iPhone 11 до 17 pro max⭐',
+        'Optical Inquisitor 17+ - IOS | IPHONE | APP STORE | IPAD | АРЕНДА НА 24 ЧАСА',
+      ],
+      ambiguous: ['Apple iPhone', 'iPhone 17 review'],
+    },
+    {
       query: 'ноутбук',
       relevant: ['Ноутбук Lenovo ThinkPad X1 Carbon'],
       incomplete: ['ASUS ROG Zephyrus G14 2024', 'Lenovo ThinkPad X1 Carbon Gen 12', 'Игровой ноутбук ASUS ROG Zephyrus G14', 'Gaming laptop ASUS ROG Zephyrus G14'],
@@ -467,6 +481,43 @@ test('surfaces upstream image/rating/product fields, null when not reported', ()
   const wb = offers.find((o) => o.source === 'wildberries');
   assert.equal(wb?.imageUrl, null);
   assert.equal(wb?.rating, null);
+});
+
+test('normalizes multiple source-provided image URLs and upgrades only the verified Yandex CDN to HTTPS', () => {
+  const [offer] = collectOffers({ offers: [{
+    source: 'yandex_market',
+    title: 'Телефон из теста',
+    currency: 'rub',
+    price_rub: 1000,
+    in_stock: true,
+    image_url: 'http://avatars.mds.yandex.net/get-mpic/example/main',
+    images: [
+      'https://avatars.mds.yandex.net/get-mpic/example/main',
+      'https://avatars.mds.yandex.net/get-mpic/example/alt',
+      'https://user:pass@avatars.mds.yandex.net/private.jpg',
+      'http://unverified-cdn.example/photo.jpg',
+      'javascript:alert(1)',
+      '/relative/photo.jpg',
+    ],
+  }] });
+  assert.equal(offer?.imageUrl, 'https://avatars.mds.yandex.net/get-mpic/example/main');
+  assert.deepEqual(offer?.images, [
+    'https://avatars.mds.yandex.net/get-mpic/example/main',
+    'https://avatars.mds.yandex.net/get-mpic/example/alt',
+  ]);
+});
+
+test('uses the first valid image-array entry when the primary image field is absent or invalid', () => {
+  const [offer] = collectOffers({ offers: [{
+    source: 'ozon',
+    title: 'Товар с резервным фото',
+    currency: 'rub',
+    price_rub: 1000,
+    image_url: 'http://unverified-cdn.example/no-tls.jpg',
+    image_urls: ['javascript:alert(1)', 'https://cdn.example/first.webp', 'https://cdn.example/second.webp'],
+  }] });
+  assert.equal(offer?.imageUrl, 'https://cdn.example/first.webp');
+  assert.deepEqual(offer?.images, ['https://cdn.example/first.webp', 'https://cdn.example/second.webp']);
 });
 
 test('validates vision images by magic bytes and size cap', () => {

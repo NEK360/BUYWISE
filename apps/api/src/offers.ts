@@ -25,6 +25,8 @@ export type NormalizedOffer = {
   // Additive fields (Stage 3): surfaced only when the upstream offer actually
   // reports them; null means "not reported", never an invented value.
   imageUrl: string | null;
+  /** Additional source-provided images; omitted when only one safe URL exists. */
+  images?: string[];
   rating: number | null;
   ratingCount: number | null;
   brand: string | null;
@@ -124,6 +126,37 @@ const httpsOnly = (value: string | null): string | null => {
   }
 };
 
+/**
+ * Image URLs are not product URLs: Yandex may expose the public image CDN as
+ * HTTP in an otherwise valid marketplace payload. Upgrade only that verified
+ * CDN host to HTTPS; reject every other HTTP host rather than allowing mixed
+ * content or guessing that an arbitrary host supports TLS.
+ */
+function collectImageUrls(...values: unknown[]): string[] {
+  const candidates: unknown[] = [];
+  for (const value of values) {
+    if (Array.isArray(value)) candidates.push(...value);
+    else candidates.push(value);
+  }
+  const unique = new Set<string>();
+  for (const value of candidates) {
+    if (typeof value !== 'string' || !value.trim()) continue;
+    const raw = value.trim().startsWith('//') ? `https:${value.trim()}` : value.trim();
+    try {
+      const parsed = new URL(raw);
+      if (parsed.username || parsed.password) continue;
+      if (parsed.protocol === 'http:' && parsed.hostname.toLowerCase() === 'avatars.mds.yandex.net') {
+        parsed.protocol = 'https:';
+      }
+      if (parsed.protocol !== 'https:') continue;
+      unique.add(parsed.toString());
+    } catch {
+      // Invalid, relative, or unsupported image values are not exposed.
+    }
+  }
+  return [...unique];
+}
+
 const ratingValue = (value: unknown): number | null => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 5) return null;
   return value;
@@ -170,6 +203,7 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
     currency: str(evidenceRaw.currency) ?? '',
   } : null;
   const unitPriceUnit = str(item.unit_price_unit, item.unitPriceUnit);
+  const imageUrls = collectImageUrls(item.image_url, item.imageUrl, item.image_urls, item.imageUrls, item.images);
   return {
     id: [source.toLowerCase(), url ?? title.toLowerCase(), priceRub ?? 'unknown', index].join(':'),
     source,
@@ -180,7 +214,8 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
     inStock,
     observedAt,
     comparable: item.is_comparable === true || item.comparable === true,
-    imageUrl: httpsOnly(str(item.image_url, item.imageUrl)),
+    imageUrl: imageUrls[0] ?? null,
+    ...(imageUrls.length > 1 ? { images: imageUrls } : {}),
     rating: ratingValue(item.rating),
     ratingCount: countValue(item.rating_count ?? item.ratingCount),
     brand: str(item.brand),
