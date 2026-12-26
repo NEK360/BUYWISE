@@ -69,6 +69,14 @@ test('photo sorting never changes the server-provided match groups', () => {
   assert.deepEqual(groups.similar.map((item) => item.id), ['s']);
 });
 
+test('shows unverified availability by default but can restrict to confirmed stock', () => {
+  const available = offer('available', { inStock: true });
+  const uncertain = offer('uncertain', { inStock: null });
+  const unavailable = offer('unavailable', { inStock: false });
+  assert.deepEqual(applyResultFilters([available, uncertain, unavailable], filters()).map((item) => item.id), ['available', 'uncertain']);
+  assert.deepEqual(applyResultFilters([available, uncertain, unavailable], filters({ inStockOnly: true })).map((item) => item.id), ['available']);
+});
+
 test('filters only supplied prices, stock values and observed source names, then sorts available prices', () => {
   const results = [
     offer('unknown-price', { inStock: true }),

@@ -300,7 +300,7 @@ test('text offer diagnostics classify each pipeline exclusion without retaining 
   );
 
   assert.deepEqual(diagnostics?.records.map(({ index, code, priceCode }) => [index, code, priceCode ?? null]), [
-    [0, 'excluded_unknown_stock', null],
+    [0, 'accepted', null],
     [1, 'excluded_out_of_stock', null],
     [2, 'excluded_category_positive', null],
     [3, 'excluded_category_negative', null],
@@ -315,14 +315,14 @@ test('text offer diagnostics classify each pipeline exclusion without retaining 
   assert.deepEqual(diagnostics?.records[0]?.stages, {
     title: 'accepted', offer: 'accepted', duplicate: 'accepted', intent: 'accepted',
     stock: 'unknown', category: 'accepted', price: 'valid_rub',
-    link: 'missing', final: 'rejected',
+    link: 'missing', final: 'accepted',
   });
-  assert.deepEqual(diagnostics?.records[0]?.rejectionReasons, ['excluded_unknown_stock']);
+  assert.deepEqual(diagnostics?.records[0]?.rejectionReasons, []);
   assert.equal(diagnostics?.records[6]?.priceOutcome, 'invalid');
   assert.equal(diagnostics?.records[6]?.stages.price, 'invalid');
   assert.equal(diagnostics?.records.every((record) => !('url' in record) && !('productId' in record) && !('seller' in record)), true);
-  assert.deepEqual(result.offers.map((offer) => offer.title), ['Кроссовки Nike Air Max 90', 'Кроссовки Nike Pegasus 41']);
-  assert.equal(result.totalOffers, 2);
+  assert.deepEqual(result.offers.map((offer) => offer.title), ['Кроссовки Nike Air Max 90', 'Кроссовки Nike Air Max 90', 'Кроссовки Nike Pegasus 41']);
+  assert.equal(result.totalOffers, 3);
   assert.equal(result.cheapest?.priceRub, 100);
   assert.equal(result.cheapestComparable, null);
   assert.equal(result.priceSpreadRub, null);
@@ -511,9 +511,9 @@ test('normalizes multiple source-provided image URLs and upgrades only the verif
     currency: 'rub',
     price_rub: 1000,
     in_stock: true,
-    image_url: 'http://avatars.mds.yandex.net/get-mpic/example/main',
+    image: 'http://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/orig',
     images: [
-      'https://avatars.mds.yandex.net/get-mpic/example/main',
+      'https://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/orig',
       'https://avatars.mds.yandex.net/get-mpic/example/alt',
       'https://user:pass@avatars.mds.yandex.net/private.jpg',
       'http://unverified-cdn.example/photo.jpg',
@@ -521,9 +521,9 @@ test('normalizes multiple source-provided image URLs and upgrades only the verif
       '/relative/photo.jpg',
     ],
   }] });
-  assert.equal(offer?.imageUrl, 'https://avatars.mds.yandex.net/get-mpic/example/main');
+  assert.equal(offer?.imageUrl, 'https://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/orig');
   assert.deepEqual(offer?.images, [
-    'https://avatars.mds.yandex.net/get-mpic/example/main',
+    'https://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/orig',
     'https://avatars.mds.yandex.net/get-mpic/example/alt',
   ]);
 });
@@ -590,20 +590,28 @@ test('text pipeline preserves legacy intent fields and adds mode', async () => {
   assert.equal(caller.calls.find((call) => call.name === 'compare_prices')?.args.in_stock_only, true);
 });
 
-test('search pipeline excludes false and unknown stock from returned offers and winner fields', async () => {
+test('keeps listings with unknown availability visible without using them as price winners', async () => {
   const payload = { ...comparePayload,
     offers: [
-      { source: 'unknown-store', title: 'No stock field', currency: 'rub', price_rub: 100 },
-      { source: 'out-store', title: 'Unavailable', currency: 'rub', price_rub: 90, in_stock: false },
+      { source: 'unknown-store', title: 'Товар с неизвестным наличием', currency: 'rub', price_rub: 100, url: 'https://unknown.example/item' },
+      { source: 'unpriced-store', title: 'Товар без подтверждённой цены', url: 'https://unpriced.example/item' },
+      { source: 'confirmed-store', title: 'Товар в наличии', currency: 'rub', price_rub: 200, in_stock: true, url: 'https://confirmed.example/item' },
+      { source: 'out-store', title: 'Товар отсутствует', currency: 'rub', price_rub: 90, in_stock: false, url: 'https://out.example/item' },
     ],
-    cheapest: { source: 'unknown-store', title: 'No stock field', currency: 'rub', price_rub: 100 },
-    cheapest_comparable: { source: 'unknown-store', title: 'No stock field', currency: 'rub', price_rub: 100 },
+    cheapest: { source: 'unknown-store', title: 'Товар с неизвестным наличием', currency: 'rub', price_rub: 100, url: 'https://unknown.example/item' },
+    cheapest_comparable: { source: 'unknown-store', title: 'Товар с неизвестным наличием', currency: 'rub', price_rub: 100, url: 'https://unknown.example/item' },
   };
-  const pipeline = new SearchPipeline(fakeCaller(() => payload), null);
+  const caller = fakeCaller(() => payload);
+  const pipeline = new SearchPipeline(caller, null);
   const result = await pipeline.executeText({ mode: 'text', query: 'товар' });
-  assert.deepEqual(result.offers, []);
-  assert.equal(result.cheapest, null);
+  assert.deepEqual(result.offers.map((offer) => offer.source), ['unknown-store', 'unpriced-store', 'confirmed-store']);
+  assert.equal(result.offers[0]?.inStock, null);
+  assert.equal(result.offers[1]?.priceRub, null);
+  assert.equal(result.cheapest?.source, 'confirmed-store');
   assert.equal(result.cheapestComparable, null);
+  assert.equal(result.acceptedOffers, 3);
+  assert.equal(result.rejectedOffers, 1);
+  assert.equal(caller.calls.find((call) => call.name === 'compare_prices')?.args.in_stock_only, true);
 });
 
 test('typed query understanding corrects only a high-confidence contextual typo and preserves the text API shape', async () => {

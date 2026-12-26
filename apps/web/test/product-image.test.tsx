@@ -86,8 +86,10 @@ test('shows an honest unavailable-photo placeholder after all URLs fail and when
 test('Yandex Market CDN images do not send a referrer', async () => {
   const { dom, restore } = browser();
   try {
-    const root = await mount(dom, { ...base, imageUrl: 'https://avatars.mds.yandex.net/get-marketpic/1/orig' });
+    const imageUrl = 'https://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/orig';
+    const root = await mount(dom, { ...base, source: 'yandex_market', imageUrl });
     const image = dom.window.document.querySelector('img')!;
+    assert.equal(image.getAttribute('src'), imageUrl);
     assert.equal(image.getAttribute('referrerpolicy'), 'no-referrer');
     await act(async () => root.unmount());
   } finally { restore(); }

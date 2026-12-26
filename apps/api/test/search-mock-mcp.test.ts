@@ -376,8 +376,9 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
     assert.equal('offerDiagnostics' in body, false);
     assert.deepEqual(body.offers.map((offer: any) => offer.title), [
       ...baseOffers.map((offer) => offer.title),
+      'Кроссовки: неизвестный остаток',
     ]);
-    assert.equal(body.totalOffers, baseOffers.length);
+    assert.equal(body.totalOffers, baseOffers.length + 1);
     assert.equal(body.cheapest?.title, baseOffers[7]?.title);
     assert.equal(body.cheapest?.priceRub, 6_500);
     assert.equal(body.cheapestComparable?.title, baseOffers[0]?.title);
@@ -394,7 +395,7 @@ test('runtime text search emits per-offer diagnostics that match its filtered re
       ...positiveTitles.map((_, index) => [index, 'accepted', null]),
       [8, 'accepted', 'excluded_invalid_price'],
       [9, 'accepted', 'excluded_invalid_price'],
-      [10, 'excluded_unknown_stock', null],
+      [10, 'accepted', null],
       [11, 'excluded_out_of_stock', null],
       ...excludedTitles.map((_, index) => [12 + index, 'excluded_category_negative', null]),
       [20, 'excluded_duplicate', null],

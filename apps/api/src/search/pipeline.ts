@@ -141,7 +141,9 @@ const attachSourceObservedAt = (offer: NormalizedOffer | null, observed: Map<str
   return observedAt ? { ...offer, observedAt } : offer;
 };
 
-/** Unknown and explicitly unavailable stock are not eligible for any search result. */
+/** Explicitly unavailable listings stay out of results; unknown availability remains visible. */
+const displayableOffers = (offers: NormalizedOffer[]): NormalizedOffer[] => offers.filter((offer) => offer.inStock !== false);
+/** Only confirmed in-stock listings may determine the best price or comparable winner. */
 const confirmedInStock = (offers: NormalizedOffer[]): NormalizedOffer[] => offers.filter((offer) => offer.inStock === true);
 
 const sourceNames = (payload: unknown, key: string, camelKey: string): string[] => asStringList(findField(payload, key, camelKey));
@@ -269,7 +271,6 @@ export class SearchPipeline {
       const categoryOutcome = diagnoseProductCategory(offer, productType, understanding.normalizedQuery);
       let code: OfferDiagnosticRecord['code'];
       if (!passedIntent) code = 'excluded_intent_filter';
-      else if (offer.inStock === null) code = 'excluded_unknown_stock';
       else if (offer.inStock === false) code = 'excluded_out_of_stock';
       else code = categoryOutcome;
       record.category = productType;
@@ -282,7 +283,6 @@ export class SearchPipeline {
       record.code = code;
       record.rejectionReasons = [
         ...intentReasons,
-        ...(offer.inStock === null ? ['excluded_unknown_stock' as const] : []),
         ...(offer.inStock === false ? ['excluded_out_of_stock' as const] : []),
         ...(categoryOutcome === 'accepted' ? [] : [categoryOutcome]),
       ];
@@ -290,7 +290,7 @@ export class SearchPipeline {
     diagnosticRecords.sort((left, right) => left.index - right.index);
     const upstreamComplete = resolveComplete(findField(payload, 'complete'), sourceOutcomes);
     const completion = coverageStatus(grouped.coverage, upstreamComplete, sourceOutcomes);
-    const filtered = confirmedInStock(intentFiltered)
+    const filtered = displayableOffers(intentFiltered)
       .filter((offer) => matchesProductCategory(offer, productType, understanding.normalizedQuery))
       .map((offer) => attachSourceObservedAt(offer, observed)!);
     const warnings = asStringList((asObject(payload) ?? {}).warnings);
@@ -306,7 +306,7 @@ export class SearchPipeline {
     // unrelated cheapest_comparable payload from bypassing relevance checks.
     const candidate = candidateFromOffers && candidateFromOffers.priceRub !== null
       && matchesProductCategory(candidateFromOffers, productType, understanding.normalizedQuery)
-      ? filtered.find((offer) => sameComparableListing(offer, candidateFromOffers)) ?? null
+      ? filtered.find((offer) => offer.inStock === true && sameComparableListing(offer, candidateFromOffers)) ?? null
       : null;
     const cheapestComparableRaw = candidate ? { ...candidate, comparable: true } : null;
     const relevanceRanked = rankOffersByProtectedTerms(filtered, intent.protectedTerms, { newConditionOnly: intent.newConditionOnly });
@@ -318,10 +318,10 @@ export class SearchPipeline {
     // Do not trust a separate upstream `cheapest` slot to bypass relevance.
     // Choose the minimum only from the same in-stock, budget/brand/category-
     // filtered listings returned to the caller.
-    const cheapest = cheapestPricedOffer(filtered);
+    const cheapest = cheapestPricedOffer(confirmedInStock(filtered));
     // This contract's spread is for identity-confirmed exact offers only.
     // Category-relevant but distinct models are not interchangeable price points.
-    const priceSpreadRub = priceSpreadFor(classified.filter((offer) => offer.matchKind === 'exact'));
+    const priceSpreadRub = priceSpreadFor(confirmedInStock(classified).filter((offer) => offer.matchKind === 'exact'));
     const summary = compareSummary(payload, classified.length);
     try {
       onDiagnostics?.({
@@ -394,7 +394,7 @@ export class SearchPipeline {
     const sourceTitle = outcomeString(findField(root, 'source_title', 'sourceTitle'), 300) ?? '';
     const sourceIntent = parseIntent(sourceTitle);
     const sourceUnderstanding = understandQuery(sourceIntent.query, sourceIntent.query, sourceIntent.searchQuery, null);
-    const collected = confirmedInStock(collectOffers({ offers: rawOffers }))
+    const collected = displayableOffers(collectOffers({ offers: rawOffers }))
       .filter((offer) => matchesProductCategory(offer, sourceUnderstanding.category?.value ?? null, sourceUnderstanding.normalizedQuery))
       .map((offer) => {
         const marked = comparableCandidates.some((candidate) => sameComparableListing(offer, candidate))
@@ -406,11 +406,11 @@ export class SearchPipeline {
 
     const bestCandidate = bestRaw ? attachSourceObservedAt(normalizeOffer(bestRaw), observed) : null;
     const bestNormalized = bestCandidate?.inStock === true && bestCandidate.priceRub !== null ? bestCandidate : null;
-    const listedBest = bestNormalized ? collected.find((offer) => sameComparableListing(offer, bestNormalized) && offer.comparable) ?? null : null;
-    const comparableWinner = listedBest ?? cheapestPricedOffer(collected.filter((offer) => offer.comparable));
+    const listedBest = bestNormalized ? collected.find((offer) => offer.inStock === true && sameComparableListing(offer, bestNormalized) && offer.comparable) ?? null : null;
+    const comparableWinner = listedBest ?? cheapestPricedOffer(confirmedInStock(collected.filter((offer) => offer.comparable)));
     const cheapestComparable = comparableWinner ? classifyOffers([comparableWinner], {})[0] ?? null : null;
-    const cheapest = cheapestPricedOffer(collected);
-    const priceSpreadRub = priceSpreadFor(classified.filter((offer) => offer.matchKind === 'exact'));
+    const cheapest = cheapestPricedOffer(confirmedInStock(collected));
+    const priceSpreadRub = priceSpreadFor(confirmedInStock(classified).filter((offer) => offer.matchKind === 'exact'));
     const sourceCard: SourceCardInfo = {
       source: typeof root.resolved_source === 'string' ? root.resolved_source : resolved.source,
       title: typeof root.source_title === 'string' ? root.source_title : '',
@@ -461,17 +461,17 @@ export class SearchPipeline {
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const observed = sourceObservedAt(sourceOutcomes);
     const normalized = collectOffers(payload);
-    const collected = confirmedInStock(normalized).map((offer) => attachSourceObservedAt(offer, observed)!);
+    const collected = displayableOffers(normalized).map((offer) => attachSourceObservedAt(offer, observed)!);
     const candidate = attachSourceObservedAt(normalizeOffer(findField(payload, 'cheapest_comparable')), observed);
     const rawCandidate = candidate?.inStock === true && candidate.priceRub !== null ? candidate : null;
-    const listedCandidate = rawCandidate ? collected.find((offer) => sameComparableListing(offer, rawCandidate)) ?? null : null;
+    const listedCandidate = rawCandidate ? collected.find((offer) => offer.inStock === true && sameComparableListing(offer, rawCandidate)) ?? null : null;
     const promoted = promoteComparableOffer(collected, listedCandidate);
     const classified = classifyOffers(promoted, { code });
     const cheapestComparable = listedCandidate
       ? classifyOffers([{ ...listedCandidate, comparable: true }], { code })[0] ?? null
       : null;
-    const cheapest = cheapestPricedOffer(collected);
-    const priceSpreadRub = priceSpreadFor(classified.filter((offer) => offer.matchKind === 'exact'));
+    const cheapest = cheapestPricedOffer(confirmedInStock(collected));
+    const priceSpreadRub = priceSpreadFor(confirmedInStock(classified).filter((offer) => offer.matchKind === 'exact'));
     const summary = compareSummary(payload, classified.length);
     const response = asObject(payload) ?? {};
     const upstreamComplete = resolveComplete(findField(payload, 'complete'), sourceOutcomes);
@@ -539,21 +539,21 @@ export class SearchPipeline {
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const observed = sourceObservedAt(sourceOutcomes);
     const normalized = collectOffers(payload);
-    const collected = confirmedInStock(normalized)
+    const collected = displayableOffers(normalized)
       .filter((offer) => matchesProductCategory(offer, photoUnderstanding.category?.value ?? null, photoUnderstanding.normalizedQuery))
       .map((offer) => attachSourceObservedAt(offer, observed)!);
     const candidate = attachSourceObservedAt(normalizeOffer(findField(payload, 'cheapest_comparable')), observed);
     const rawCandidate = candidate?.inStock === true && candidate.priceRub !== null
       && matchesProductCategory(candidate, photoUnderstanding.category?.value ?? null, photoUnderstanding.normalizedQuery)
       ? candidate : null;
-    const listedCandidate = rawCandidate ? collected.find((offer) => sameComparableListing(offer, rawCandidate)) ?? null : null;
+    const listedCandidate = rawCandidate ? collected.find((offer) => offer.inStock === true && sameComparableListing(offer, rawCandidate)) ?? null : null;
     const promoted = promoteComparableOffer(collected, listedCandidate);
     const classified = classifyOffers(promoted, {});
     const cheapestComparable = listedCandidate
       ? classifyOffers([{ ...listedCandidate, comparable: true }], {})[0] ?? null
       : null;
-    const cheapest = cheapestPricedOffer(collected);
-    const priceSpreadRub = priceSpreadFor(classified.filter((offer) => offer.matchKind === 'exact'));
+    const cheapest = cheapestPricedOffer(confirmedInStock(collected));
+    const priceSpreadRub = priceSpreadFor(confirmedInStock(classified).filter((offer) => offer.matchKind === 'exact'));
     const summary = compareSummary(payload, classified.length);
     const response = asObject(payload) ?? {};
     const upstreamComplete = resolveComplete(findField(payload, 'complete'), sourceOutcomes);

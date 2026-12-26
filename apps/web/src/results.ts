@@ -15,6 +15,7 @@ export function applyResultFilters(offers: Offer[], filters: ResultFilters, imag
   const filtered = offers.filter((offer) => {
     if (minimum !== null && (!Number.isFinite(minimum) || offer.priceRub === null || offer.priceRub < minimum)) return false;
     if (maximum !== null && (!Number.isFinite(maximum) || offer.priceRub === null || offer.priceRub > maximum)) return false;
+    if (offer.inStock === false) return false;
     if (filters.inStockOnly && offer.inStock !== true) return false;
     if (filters.stores.length > 0 && !filters.stores.includes(offer.source)) return false;
     return true;
