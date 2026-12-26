@@ -12,13 +12,13 @@
   "icons": [
     {
       "src": "/icons/buywise-dark.png",
-      "sizes": "128x128",
+      "sizes": "1024x1024",
       "type": "image/png",
       "purpose": "any"
     },
     {
       "src": "/icons/buywise-light.png",
-      "sizes": "128x128",
+      "sizes": "1024x1024",
       "type": "image/png",
       "purpose": "any"
     }
