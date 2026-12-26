@@ -15,7 +15,7 @@ const BOOK_CATALOG_SOURCE_KEYS = new Set([
 
 function sourceIsIncompatibleWithCategory(offer: NormalizedOffer, productType: string): boolean {
   if (!CATEGORY_RULES[productType]) return false;
-  const sourceKey = offer.source.toLocaleLowerCase('ru-RU').replace(/[^\\p{L}\\p{N}]+/gu, '');
+  const sourceKey = offer.source.toLocaleLowerCase('ru-RU').replace(/[^\p{L}\p{N}]+/gu, '');
   return DIGITAL_ONLY_SOURCE_KEYS.has(sourceKey) || BOOK_CATALOG_SOURCE_KEYS.has(sourceKey);
 }
 
