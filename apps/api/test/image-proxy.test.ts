@@ -70,7 +70,6 @@ test('redirects are followed only when the destination remains on an approved HT
   assert.deepEqual(image.bytes, PNG);
   assert.deepEqual(requested, ['https://www.regard.ru/image/one', 'https://cdn.kns.ru/images/item.png']);
 
-  let foreignRequested = false;
   const unsafeFetcher: typeof fetch = async () => new Response(null, {
     status: 302,
     headers: { location: 'https://example.com/steal' },
@@ -79,7 +78,6 @@ test('redirects are followed only when the destination remains on an approved HT
     () => fetchAllowedImage('https://www.regard.ru/image/one', unsafeFetcher),
     /image_redirect_rejected/u,
   );
-  assert.equal(foreignRequested, false);
 });
 
 test('invalid media, SVG and oversized bodies are rejected', async () => {
