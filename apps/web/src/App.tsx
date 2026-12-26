@@ -826,6 +826,8 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
   const [error, setError] = useState('');
   const [hasMore, setHasMore] = useState(true);
   const [completedQueries, setCompletedQueries] = useState(0);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const initialLoadObserverRef = useRef<IntersectionObserver | null>(null);
   const queryQueue = useRef<string[]>([]);
   const queuedQueries = useRef<Set<string>>(new Set());
   const seenOffers = useRef<Set<string>>(new Set());
@@ -840,6 +842,10 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
 
   async function loadNext() {
     if (loadingRef.current || pausedRef.current) return;
+    // The automatic observer may start only one nearby batch.
+    // Once any batch starts, further pages are always user-triggered.
+    initialLoadObserverRef.current?.disconnect();
+    initialLoadObserverRef.current = null;
     const query = queryQueue.current.shift();
     if (!query) { setHasMore(false); return; }
     const generation = requestGeneration.current;
@@ -949,7 +955,23 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
     setError('');
     setCompletedQueries(0);
     setHasMore(queryQueue.current.length > 0);
-    if (!pausedRef.current && queryQueue.current.length > 0) void loadNextRef.current();
+  }, [resetKey]);
+
+  useEffect(() => {
+    const target = sentinelRef.current;
+    if (!target || typeof IntersectionObserver === 'undefined' || pausedRef.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      if (initialLoadObserverRef.current === observer) initialLoadObserverRef.current = null;
+      void loadNextRef.current();
+    }, { rootMargin: '700px 0px' });
+    initialLoadObserverRef.current = observer;
+    observer.observe(target);
+    return () => {
+      observer.disconnect();
+      if (initialLoadObserverRef.current === observer) initialLoadObserverRef.current = null;
+    };
   }, [resetKey]);
 
   const wasPaused = useRef(paused);
@@ -993,7 +1015,7 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
       : !loading && <EmptyState icon={<PackageSearch size={24} />} title="Подбираем товары" description="Сначала запрашиваем реальные предложения у доступных магазинов. Демонстрационные товары в обычной версии не добавляются." />
     }
     {error && <div className="notice notice-info discovery-feed-notice" role="status"><CircleAlert size={16} /><p>{error}</p></div>}
-    <div className="discovery-feed-more">
+    <div className="discovery-feed-more" ref={sentinelRef}>
       {loading
         ? <span className="discovery-feed-loading"><CatLoader size={48} />Загружаем товары из магазинов…</span>
         : hasMore
