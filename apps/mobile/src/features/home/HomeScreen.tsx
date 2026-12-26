@@ -6,7 +6,7 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { Logo } from '../../components/Logo';
 import { SearchBar } from '../../components/SearchBar';
 import { ProductTile } from '../../components/ProductCard';
-import { SkeletonCard } from '../../components/Skeleton';
+import { CatLoader } from '../../components/CatLoader';
 import { Icon, type IconName } from '../../components/Icon';
 import { GlassContainer } from '../../components/GlassContainer';
 import { useShopStore } from '../../stores/useShopStore';
@@ -163,7 +163,7 @@ export function HomeScreen() {
 
       <View style={{ marginTop: spacing.md }}>
         {collections.status === 'loading' ? (
-          <View style={{ paddingHorizontal: spacing.screen }}><SkeletonCard /></View>
+          <View style={{ paddingHorizontal: spacing.screen }}><CatLoader size={220} /></View>
         ) : collections.status === 'ideas' ? (
           <View style={{ marginHorizontal: spacing.screen, padding: spacing.lg, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
             <Text style={typography.bodySm}>Подборки пока не загрузились. Попробуйте поиск по одной из тем:</Text>

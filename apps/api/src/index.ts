@@ -12,7 +12,7 @@ import { SearchPipeline } from './search/pipeline.js';
 import { diagnosticSource } from './search/diagnostics.js';
 import { installSafeErrorHandler, SafeFastifyLogController, safeErrorSerializer, safeErrorType, safeRequestSerializer } from './safe-error-handler.js';
 import { JobStore, runSearchJob } from './search/jobs.js';
-import { canAccessFeature, featureAccessSnapshot } from './search/entitlements.js';
+import { featureAccessSnapshot } from './search/entitlements.js';
 import { resolveMarketplaceUrl, unsupportedUrlError } from './search/link.js';
 import { normalizeCompareSources, normalizeOfferVerification, parseVerifyOfferInput } from './search/sourceTools.js';
 import { normalizeProductCode, parseCommonOptions, SearchValidationError } from './search/normalize.js';
@@ -133,14 +133,14 @@ function sendError(reply: import('fastify').FastifyReply, error: unknown): void 
 
 app.get('/healthz', async () => ({ status: 'ok', service: 'buywise-api' }));
 
-app.get('/api/features', async () => featureAccessSnapshot());
+app.get('/api/features', async () => featureAccessSnapshot(vision !== null));
 
-function sendPhotoSubscriptionRequired(reply: import('fastify').FastifyReply) {
-  return reply.code(403).send({
-    error: 'Поиск по фото доступен по подписке. Оформление подписки пока не подключено.',
-    code: 'subscription_required',
+function sendPhotoProviderNotConfigured(reply: import('fastify').FastifyReply) {
+  return reply.code(503).send({
+    error: 'Поиск по фото бесплатный, но на сервере пока не настроено распознавание изображений.',
+    code: 'vision_not_configured',
     feature: 'photo_search',
-    purchaseAvailable: false,
+    requiresSubscription: false,
   });
 }
 
@@ -326,7 +326,7 @@ app.post<{ Body: { imageBase64?: unknown; imageMimeType?: unknown; sources?: unk
   bodyLimit: PHOTO_BODY_LIMIT,
   config: { rateLimit: { max: 6, timeWindow: '1 minute' } },
 }, async (request, reply) => {
-  if (!(await canAccessFeature('photo_search', request.headers))) return sendPhotoSubscriptionRequired(reply);
+  if (!vision) return sendPhotoProviderNotConfigured(reply);
   try {
     const image = validateVisionImage(request.body?.imageBase64, request.body?.imageMimeType);
     const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
@@ -378,9 +378,7 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
   config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
 }, async (request, reply) => {
   const body = request.body ?? {};
-  if (body.mode === 'photo' && !(await canAccessFeature('photo_search', request.headers))) {
-    return sendPhotoSubscriptionRequired(reply);
-  }
+  if (body.mode === 'photo' && !vision) return sendPhotoProviderNotConfigured(reply);
   try {
     const searchRequest = parseJobRequest(body);
     pipeline.assertRunnable(searchRequest.mode);
