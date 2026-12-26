@@ -43,6 +43,20 @@ export function productImageUrls(offer: Pick<Offer, 'imageUrl' | 'images'>): str
   return [...unique];
 }
 
+/** Hide a Yandex optimize URL from gallery navigation when its original URL is present. */
+export function productImageGalleryUrls(offer: Pick<Offer, 'imageUrl' | 'images'>): string[] {
+  const urls = productImageUrls(offer);
+  const available = new Set(urls);
+  const yandexHosts = ['avatars.mds.yandex.net', 'avatars.mdst.yandex.net'];
+  const suffix = '/optimize';
+  return urls.filter((value) => {
+    const url = new URL(value);
+    if (!yandexHosts.includes(url.hostname.toLowerCase()) || !url.pathname.endsWith(suffix)) return true;
+    url.pathname = url.pathname.slice(0, -suffix.length) + '/orig';
+    return !available.has(url.toString());
+  });
+}
+
 /** Includes the listing identity and image set so stale load state cannot affect a changed offer. */
 export function productImageStateKey(offer: Offer): string {
   return JSON.stringify([offerKey(offer), productImageUrls(offer)]);
