@@ -13,7 +13,7 @@ import { productImageStateKey, sortOffersByPhotoAvailability, type ProductImageA
 import { buildSearchApiRequest, buildSimilarProductQuery, searchCoverageView } from './searchApi';
 import { createCartPriceTracking, evaluatePriceCheck, getPriceTrackability, normalizeCartItemTracking, offerKey } from './priceTracking';
 import { applyResultFilters, groupResultOffers } from './results';
-import { buildDiscoveryFollowUpQueries, buildDiscoveryQueryPlan, DISCOVERY_REQUEST_INTERVAL_MS, rankDiscoveryOffers } from './discoveryFeed';
+import { buildDiscoveryFollowUpQueries, buildDiscoveryQueryPlan, DISCOVERY_REQUEST_INTERVAL_MS, MAX_DISCOVERY_QUERIES, rankDiscoveryOffers } from './discoveryFeed';
 import {
   loadCart, loadCity, loadFavorites, loadHistory, loadPriceDropNotifications, loadPreferredSources, loadThemeMode, loadViewedOffers,
   recordSearch, recordViewedOffer, saveCart, saveCity, saveFavorites, saveHistory, savePriceDropNotifications, savePreferredSources, saveThemeMode, saveViewedOffers,
@@ -826,14 +826,12 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
   const [error, setError] = useState('');
   const [hasMore, setHasMore] = useState(true);
   const [completedQueries, setCompletedQueries] = useState(0);
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
   const queryQueue = useRef<string[]>([]);
   const queuedQueries = useRef<Set<string>>(new Set());
   const seenOffers = useRef<Set<string>>(new Set());
   const loadingRef = useRef(false);
   const lastRequestAt = useRef(0);
   const resetSignature = useRef('');
-  const sentinelIsNear = useRef(false);
   const requestGeneration = useRef(0);
   const requestController = useRef<AbortController | null>(null);
   const pausedRef = useRef(paused);
@@ -903,7 +901,7 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
         const related = buildDiscoveryFollowUpQueries(returned).reverse();
         for (const nextQuery of related) {
           const key = nextQuery.toLocaleLowerCase('ru-RU').replace(/ё/gu, 'е');
-          if (!queuedQueries.current.has(key) && queryQueue.current.length < 120) {
+          if (!queuedQueries.current.has(key) && queuedQueries.current.size < MAX_DISCOVERY_QUERIES) {
             queuedQueries.current.add(key);
             queryQueue.current.unshift(nextQuery);
           }
@@ -947,8 +945,8 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
     setLoading(false);
     setError('');
     setCompletedQueries(0);
-    setHasMore(true);
-    if (sentinelIsNear.current && !pausedRef.current) void loadNextRef.current();
+    setHasMore(queryQueue.current.length > 0);
+    if (!pausedRef.current && queryQueue.current.length > 0) void loadNextRef.current();
   }, [resetKey]);
 
   const wasPaused = useRef(paused);
@@ -964,17 +962,6 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
     }
     wasPaused.current = paused;
   }, [paused, items.length, hasMore]);
-
-  useEffect(() => {
-    const target = sentinelRef.current;
-    if (!target || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver((entries) => {
-      sentinelIsNear.current = entries.some((entry) => entry.isIntersecting);
-      if (sentinelIsNear.current) void loadNextRef.current();
-    }, { rootMargin: '700px 0px' });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, []);
 
   const recommended = history.some((entry) => entry.mode === 'text' || (entry.mode === 'photo' && !/^поиск по фото$/iu.test(entry.label)));
   return <section className="discovery-feed section-block" aria-busy={loading}>
@@ -1003,11 +990,11 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
       : !loading && <EmptyState icon={<PackageSearch size={24} />} title="Подбираем товары" description="Сначала запрашиваем реальные предложения у доступных магазинов. Демонстрационные товары в обычной версии не добавляются." />
     }
     {error && <div className="notice notice-info discovery-feed-notice" role="status"><CircleAlert size={16} /><p>{error}</p></div>}
-    <div className="discovery-feed-more" ref={sentinelRef}>
+    <div className="discovery-feed-more">
       {loading
         ? <span className="discovery-feed-loading"><CatLoader size={48} />Загружаем товары из магазинов…</span>
         : hasMore
-          ? <button type="button" className="secondary-button" onClick={() => void loadNextRef.current()}>Загрузить ещё товары <ArrowDownUp size={15} /></button>
+          ? <button type="button" className="secondary-button" onClick={() => void loadNextRef.current()}>Загрузить ещё рекомендации <ArrowDownUp size={15} /></button>
           : <p>{items.length ? 'Показаны все новые предложения, которые удалось получить по текущей подборке. Выполните новый поиск, чтобы расширить рекомендации.' : 'Пока нет новых предложений от доступных магазинов.'}</p>}
       {completedQueries > 0 && <small>Проверено поисковых запросов: {completedQueries} · уникальных карточек: {items.length}</small>}
     </div>
