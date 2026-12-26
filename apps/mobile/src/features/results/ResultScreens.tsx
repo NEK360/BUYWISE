@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FlatList, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -6,6 +6,7 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { ProductCard } from '../../components/ProductCard';
 import { CatLoader } from '../../components/CatLoader';
+import { AdBanner } from '../../components/AdBanner';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { Icon } from '../../components/Icon';
@@ -205,6 +206,8 @@ export function ResultsScreen() {
     }
   };
 
+  let renderedCards = 0;
+
   if (!result) {
     return (
       <View style={{ flex: 1, backgroundColor: theme.colors.background, paddingTop: insets.top }}>
@@ -317,9 +320,13 @@ export function ResultsScreen() {
                     {GROUP_TITLES[group.key]?.subtitle}
                   </Text>
                   <View style={{ gap: theme.spacing.md }}>
-                    {group.offers.map((offer, i) => (
-                      <ProductCard key={offer.stableKey} offer={offer} index={i} onPressDetails={openOffer} />
-                    ))}
+                    {group.offers.map((offer, i) => {
+                      const position = ++renderedCards;
+                      return <Fragment key={offer.stableKey}>
+                        <ProductCard offer={offer} index={i} onPressDetails={openOffer} />
+                        {(position === 5 || position === 9) ? <AdBanner /> : null}
+                      </Fragment>;
+                    })}
                   </View>
                 </View>
               ))

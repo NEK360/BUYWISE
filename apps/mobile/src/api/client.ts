@@ -28,6 +28,29 @@ export interface RequestOptions {
   timeoutMs?: number;
 }
 
+export interface BasketComparisonResult {
+  items?: Array<{
+    query?: string;
+    best_offer?: { source?: string; title?: string; price_rub?: number | null; in_stock?: boolean | null; url?: string } | null;
+    sources_failed?: string[];
+    warnings?: string[];
+  }>;
+  single_store_totals?: Array<{
+    source?: string;
+    complete_coverage?: boolean;
+    total_rub?: number | null;
+    matched_items?: string[];
+    missing_items?: string[];
+  }>;
+  best_single_store?: string | null;
+  best_single_store_total_rub?: number | null;
+  split_basket_total_rub?: number | null;
+  split_complete?: boolean;
+  split_missing_items?: string[];
+  split_savings_rub?: number | null;
+  warnings?: string[];
+}
+
 type FetchFn = typeof fetch;
 
 export class BuywiseApiClient {
@@ -234,6 +257,26 @@ export class BuywiseApiClient {
         opts.signal?.addEventListener('abort', () => { clearTimeout(timer); resolveSleep(); }, { once: true });
       });
     }
+  }
+
+  /** POST /api/basket/compare — compare 2–15 distinct cart positions using the real backend. */
+  async compareBasket(items: string[], sources?: string[], opts: RequestOptions = {}): Promise<BasketComparisonResult> {
+    const normalizedItems = items.map((item) => item.trim());
+    const keys = normalizedItems.map((item) => item.toLocaleLowerCase('ru-RU'));
+    if (normalizedItems.length < 2 || normalizedItems.length > 15
+      || normalizedItems.some((item) => item.length < 2 || item.length > 200)
+      || new Set(keys).size !== keys.length) {
+      throw new ApiError('validation', 'Для сравнения добавьте от 2 до 15 разных товаров. Повторяющиеся названия и количество больше одной единицы пока не поддерживаются.', { code: 'invalid_basket_items' });
+    }
+    const { body } = await this.requestJson('/api/basket/compare', {
+      method: 'POST',
+      body: JSON.stringify({ items: normalizedItems, ...(sources?.length ? { sources } : {}) }),
+    }, { timeoutMs: 155_000, ...opts });
+    const result = (body as { result?: unknown } | null)?.result;
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+      throw new ApiError('backend', 'Сервис вернул некорректный ответ сравнения корзины.', { code: 'invalid_basket_response' });
+    }
+    return result as BasketComparisonResult;
   }
 
   /** GET /api/features — access is supplied by the server and defaults to denied for paid features. */

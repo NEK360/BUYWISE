@@ -29,7 +29,9 @@ const distDirectory = resolve(scriptDirectory, '../dist');
 await writeFile(resolve(distDirectory, '.htaccess'), htaccess);
 await copyFile(resolve(scriptDirectory, '../public/sw.js'), resolve(distDirectory, 'sw.js'));
 for (const path of [
-  'index.html', '.htaccess', 'manifest.webmanifest', 'sw.js',
+  'index.html', '.htaccess', 'manifest.webmanifest', 'site.webmanifest', 'sw.js',
+  'favicon.svg', 'favicon-96x96.png', 'favicon.ico', 'apple-touch-icon.png',
+  'web-app-manifest-192x192.png', 'web-app-manifest-512x512.png', 'buywise-cat.gif',
   'icons/buywise.svg', 'icons/buywise-192.png', 'icons/buywise-512.png',
 ]) {
   await access(resolve(distDirectory, path));

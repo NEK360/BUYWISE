@@ -25,12 +25,12 @@ test('migrates the previous web cart without inventing price or source details',
   assert.equal(data.has('buywise-cart'), true, 'migration never deletes the existing storage key');
 }));
 
-test('migrates saved web cart quantities to one per listing', () => withStorage((data) => {
+test('preserves saved web cart quantity up to the local limit', () => withStorage((data) => {
   const offer: Offer = { id: 'legacy', source: 'store', title: 'Saved listing', priceRub: 1_000, url: 'https://example.com/item', seller: null, inStock: true, observedAt: null, comparable: true, currencyExplicit: true };
   data.set('buywise-cart-v2', JSON.stringify([{ offer, quantity: 3, addedAt: '2026-12-22T00:00:00.000Z' }]));
   const [item] = loadCart();
   assert.equal(item?.offer.id, 'legacy');
-  assert.equal(item?.quantity, 1);
+  assert.equal(item?.quantity, 3);
 }));
 
 test('corrupt local browser data degrades to empty lists', () => withStorage((data) => {

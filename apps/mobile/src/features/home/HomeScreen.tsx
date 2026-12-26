@@ -7,6 +7,7 @@ import { Logo } from '../../components/Logo';
 import { SearchBar } from '../../components/SearchBar';
 import { ProductTile } from '../../components/ProductCard';
 import { CatLoader } from '../../components/CatLoader';
+import { AdBanner } from '../../components/AdBanner';
 import { Icon, type IconName } from '../../components/Icon';
 import { GlassContainer } from '../../components/GlassContainer';
 import { useShopStore } from '../../stores/useShopStore';
@@ -148,6 +149,10 @@ export function HomeScreen() {
               </Pressable>
             ))}
           </View>
+        </View>
+
+        <View style={{ paddingHorizontal: spacing.screen, marginTop: spacing.lg }}>
+          <AdBanner />
         </View>
 
         <View style={{ marginTop: spacing.xl, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>

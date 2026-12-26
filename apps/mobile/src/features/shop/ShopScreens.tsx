@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Linking, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Linking, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -11,11 +11,12 @@ import { EmptyState } from '../../components/EmptyState';
 import { Icon } from '../../components/Icon';
 import { PriceLabel, formatRub } from '../../components/PriceLabel';
 import { AddToCartButton } from '../../components/AddToCartButton';
-import { useShopStore } from '../../stores/useShopStore';
+import { MAX_CART_ITEMS, useShopStore } from '../../stores/useShopStore';
 import { useSearchStore } from '../../stores/useSearchStore';
 import { sourcesForKeys } from '../marketplaces/marketplaces';
 import { httpsUrlOrNull } from '../../api/mappers';
 import type { CartItem, Offer } from '../../types/offer';
+import { apiClient, type BasketComparisonResult } from '../../api/client';
 
 export function FavoritesScreen() {
   const theme = useTheme();
@@ -25,6 +26,7 @@ export function FavoritesScreen() {
   const isFavorite = useShopStore((s) => s.isFavorite);
   const toggleFavorite = useShopStore((s) => s.toggleFavorite);
   const addToCart = useShopStore((s) => s.addToCart);
+  const cart = useShopStore((s) => s.cart);
   const [filter, setFilter] = useState<'all' | 'stock' | 'rated'>('all');
   const window = useWindowDimensions();
   const gridWidth = window.width - theme.spacing.screen * 2;
@@ -120,9 +122,10 @@ export function FavoritesScreen() {
                       </Pressable>
                       <AddToCartButton
                         variant="compact"
-                        label="В корзину"
+                        label={cart.some((item) => item.stableKey === offer.stableKey) ? 'В корзине' : cart.length >= MAX_CART_ITEMS ? 'Лимит 15' : 'В корзину'}
                         onPress={() => addToCart(offer)}
-                        accessibilityLabel="Добавить из избранного в корзину"
+                        disabled={cart.some((item) => item.stableKey === offer.stableKey) || cart.length >= MAX_CART_ITEMS}
+                        accessibilityLabel={cart.some((item) => item.stableKey === offer.stableKey) ? 'Товар уже в корзине' : 'Добавить из избранного в корзину'}
                       />
                     </View>
                   </View>
@@ -172,6 +175,7 @@ function CartLineRow({ line, width }: { line: CartItem; width: number }) {
   const theme = useTheme();
   const router = useRouter();
   const remove = useShopStore((s) => s.removeFromCart);
+  const setQuantity = useShopStore((s) => s.setCartQuantity);
   const { colors, typography, spacing, radii } = theme;
   const offer = line;
   const storeUrl = httpsUrlOrNull(offer.url ?? undefined);
@@ -234,7 +238,31 @@ function CartLineRow({ line, width }: { line: CartItem; width: number }) {
         </Pressable>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm }}>
-  
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, borderWidth: 1, borderColor: colors.border, borderRadius: radii.full, padding: 3, backgroundColor: colors.surfaceSecondary }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={'Уменьшить количество ' + offer.title}
+              accessibilityState={{ disabled: line.qty <= 1 }}
+              disabled={line.qty <= 1}
+              onPress={() => setQuantity(offer.stableKey, line.qty - 1)}
+              style={({ pressed }) => ({ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radii.full, backgroundColor: colors.surface, opacity: line.qty <= 1 ? 0.4 : pressed ? 0.7 : 1 })}
+            ><Text style={typography.title3}>−</Text></Pressable>
+            <Text accessibilityLiveRegion="polite" style={typography.buttonMd}>{line.qty}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={'Увеличить количество ' + offer.title}
+              accessibilityState={{ disabled: line.qty >= 99 }}
+              disabled={line.qty >= 99}
+              onPress={() => setQuantity(offer.stableKey, line.qty + 1)}
+              style={({ pressed }) => ({ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radii.full, backgroundColor: colors.surface, opacity: line.qty >= 99 ? 0.4 : pressed ? 0.7 : 1 })}
+            ><Text style={typography.title3}>+</Text></Pressable>
+          </View>
+          <Text style={[typography.bodySm, { color: colors.accent }]}>
+            {typeof offer.priceRub === 'number' && Number.isFinite(offer.priceRub) ? formatRub(offer.priceRub * line.qty) : 'Сумма неизвестна'}
+          </Text>
+        </View>
+
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm }}>
           {storeUrl ? (
             <Pressable
               accessibilityRole="button"
@@ -271,14 +299,79 @@ export function CartScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const cart = useShopStore((s) => s.cart);
+  const clearCart = useShopStore((s) => s.clearCart);
+  const setCartQuantity = useShopStore((s) => s.setCartQuantity);
+  const marketplaceKeys = useShopStore((s) => s.marketplaceKeys);
   const groups = useMemo(() => groupCart(cart), [cart]);
+  const [basketResult, setBasketResult] = useState<BasketComparisonResult | null>(null);
+  const [basketLoading, setBasketLoading] = useState(false);
+  const [basketError, setBasketError] = useState('');
+  const basketRequestId = useRef(0);
+  const basketAbortController = useRef<AbortController | null>(null);
+  const compareIssue = useMemo(() => {
+    if (cart.length < 2) return 'Добавьте минимум два разных товара, чтобы сравнить корзину.';
+    if (cart.length > MAX_CART_ITEMS) return `Для сравнения доступно не более ${MAX_CART_ITEMS} позиций. Удалите лишние товары.`;
+    const seen = new Set<string>();
+    for (const item of cart) {
+      if (item.qty !== 1) return 'Сравнение API учитывает только одну штуку каждой позиции. Уменьшите количество до 1, чтобы сравнить корзину.';
+      const title = item.title.trim();
+      if (title.length < 2 || title.length > 200) return 'Название одной из позиций не подходит для сравнения. Проверьте карточку товара.';
+      const key = title.toLocaleLowerCase('ru-RU');
+      if (seen.has(key)) return 'В корзине есть разные предложения с одинаковым названием. Сравнение API пока не поддерживает повторяющиеся позиции — удалите один из дублей.';
+      seen.add(key);
+    }
+    return null;
+  }, [cart]);
+
+  useEffect(() => {
+    basketRequestId.current += 1;
+    basketAbortController.current?.abort();
+    basketAbortController.current = null;
+    setBasketResult(null);
+    setBasketError('');
+    setBasketLoading(false);
+  }, [cart]);
+
+  useEffect(() => () => {
+    basketRequestId.current += 1;
+    basketAbortController.current?.abort();
+  }, []);
+
+  const compareBasket = async () => {
+    if (compareIssue) { setBasketError(compareIssue); return; }
+    if (basketLoading) return;
+    const requestId = ++basketRequestId.current;
+    const controller = new AbortController();
+    basketAbortController.current?.abort();
+    basketAbortController.current = controller;
+    setBasketLoading(true);
+    setBasketError('');
+    setBasketResult(null);
+    try {
+      const result = await apiClient.compareBasket(
+        cart.map((item) => item.title),
+        marketplaceKeys.length ? sourcesForKeys(marketplaceKeys) : undefined,
+        { signal: controller.signal, timeoutMs: 155_000 },
+      );
+      if (requestId === basketRequestId.current) setBasketResult(result);
+    } catch (error) {
+      if (!controller.signal.aborted && requestId === basketRequestId.current) {
+        setBasketError(error instanceof Error ? error.message : 'Не удалось сравнить корзину. Попробуйте ещё раз.');
+      }
+    } finally {
+      if (requestId === basketRequestId.current) {
+        basketAbortController.current = null;
+        setBasketLoading(false);
+      }
+    }
+  };
   const window = useWindowDimensions();
   const gap = theme.spacing.sm;
   const gridWidth = window.width - theme.spacing.screen * 2;
   const tileWidth = gridWidth;
   const knownPrices = cart.filter((l) => l.priceRub !== null && l.priceRub !== undefined);
   const unknownCount = cart.length - knownPrices.length;
-  const knownTotal = knownPrices.reduce((sum, l) => sum + (l.priceRub as number), 0);
+  const knownTotal = knownPrices.reduce((sum, l) => sum + (l.priceRub as number) * l.qty, 0);
   const { colors, typography, spacing, radii } = theme;
 
   return (
@@ -342,7 +435,80 @@ export function CartScreen() {
                 Доставка и итоговая стоимость подтверждаются магазином при оформлении. Покупка совершается на сайте
                 магазина: BUYWISE не принимает оплату и не оформляет единый заказ.
               </Text>
+              <Text style={typography.caption}>Количество хранится локально и учитывается в сумме. Сравнение через API поддерживает только одну штуку каждой позиции; при количестве больше 1 сравнение временно недоступно.</Text>
             </View>
+
+            <View style={{ marginTop: spacing.lg, gap: spacing.sm }}>
+              <AddToCartButton
+                variant="primary"
+                label={basketLoading ? 'Сравниваем корзину…' : 'Сравнить корзину'}
+                accessibilityLabel="Сравнить корзину"
+                onPress={() => void compareBasket()}
+                disabled={basketLoading || Boolean(compareIssue)}
+              />
+              {compareIssue ? <Text style={[typography.caption, { color: colors.textSecondary }]}>{compareIssue}</Text> : null}
+              {basketError ? <Text accessibilityRole="alert" style={[typography.bodySm, { color: colors.error }]}>{basketError}</Text> : null}
+              {basketResult ? (
+                <View style={{ padding: spacing.lg, borderRadius: radii.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, gap: spacing.sm }}>
+                  <Text style={typography.title3}>Результат сравнения BUYWISE</Text>
+                  <Text style={typography.bodySm}>
+                    Разделённая корзина: {typeof basketResult.split_basket_total_rub === 'number' && Number.isFinite(basketResult.split_basket_total_rub) && basketResult.split_basket_total_rub > 0 ? formatRub(basketResult.split_basket_total_rub) : 'сумма не подтверждена'}
+                  </Text>
+                  <Text style={typography.caption}>{basketResult.split_complete === true ? 'Все позиции найдены.' : 'Частичное покрытие: не все позиции удалось сопоставить.'}</Text>
+                  {basketResult.split_missing_items?.length ? <Text style={[typography.caption, { color: colors.error }]}>Не найдены: {basketResult.split_missing_items.join(', ')}</Text> : null}
+                  {basketResult.items?.map((row, index) => (
+                    <View key={`${row.query ?? 'position'}-${index}`} style={{ paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, gap: 3 }}>
+                      <Text style={typography.headline}>{row.query ?? `Позиция ${index + 1}`}</Text>
+                      {row.best_offer ? (
+                        <>
+                          <Text style={typography.caption}>{row.best_offer.title ?? 'Предложение'} · {row.best_offer.source ?? 'магазин не указан'}</Text>
+                          <Text style={typography.bodySm}>{typeof row.best_offer.price_rub === 'number' && Number.isFinite(row.best_offer.price_rub) && row.best_offer.price_rub > 0 ? formatRub(row.best_offer.price_rub) : 'Цена не указана'}</Text>
+                          {row.best_offer.in_stock === false ? <Text style={[typography.caption, { color: colors.error }]}>Источник сообщил, что товара нет в наличии.</Text> : null}
+                        </>
+                      ) : <Text style={typography.caption}>Сопоставимое предложение не найдено.</Text>}
+                    </View>
+                  ))}
+                  {basketResult.single_store_totals?.length ? (
+                    <View style={{ gap: spacing.sm, marginTop: spacing.sm }}>
+                      <Text style={typography.headline}>Варианты по магазинам</Text>
+                      {basketResult.single_store_totals.map((row, index) => (
+                        <View key={`${row.source ?? 'store'}-${index}`} style={{ paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border }}>
+                          <Text style={typography.bodySm}>{row.source ?? 'Магазин не указан'} · {row.complete_coverage === true ? 'полное покрытие' : 'частичное покрытие'}</Text>
+                          <Text style={typography.caption}>{typeof row.total_rub === 'number' && Number.isFinite(row.total_rub) && row.total_rub > 0 ? formatRub(row.total_rub) : 'Полная сумма не подтверждена'}</Text>
+                          {row.missing_items?.length ? <Text style={[typography.caption, { color: colors.error }]}>Не найдены: {row.missing_items.join(', ')}</Text> : null}
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                  {basketResult.warnings?.map((warning, index) => <Text key={index} style={typography.caption}>{warning}</Text>)}
+                  <Text style={typography.caption}>Это сравнение доступных предложений, а не оформление заказа. Доставка, дополнительные сборы и итог к оплате неизвестны — проверьте их на сайте магазина.</Text>
+                </View>
+              ) : null}
+            </View>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Очистить корзину"
+              onPress={() => Alert.alert(
+                'Очистить корзину?',
+                'Все сохранённые в этой корзине товары будут удалены с этого устройства.',
+                [
+                  { text: 'Отмена', style: 'cancel' },
+                  { text: 'Очистить', style: 'destructive', onPress: clearCart },
+                ],
+              )}
+              style={({ pressed }) => ({
+                minHeight: 48,
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderRadius: radii.full,
+                borderWidth: 1,
+                borderColor: colors.error,
+                opacity: pressed ? 0.72 : 1,
+              })}
+            >
+              <Text style={[typography.buttonMd, { color: colors.error }]}>Очистить корзину</Text>
+            </Pressable>
 
             <View style={{ marginTop: spacing.lg }}>
               <AddToCartButton

@@ -192,7 +192,7 @@ function App() {
   // returns this field only when relevance and comparability were both checked.
   const displayedPrice = result?.cheapestComparable?.priceRub ?? null;
   const flatCart = cart.length;
-  const cartSubtotal = cart.reduce((sum, item) => sum + (cartSavedPrice(item) ?? 0), 0);
+  const cartSubtotal = cart.reduce((sum, item) => sum + (cartSavedPrice(item) ?? 0) * item.quantity, 0);
   const cartHasUnknownPrice = cart.some((item) => cartSavedPrice(item) === null);
   const chosenBasketTotal = basketMode === 'save'
     ? (basketResult?.split_complete ? basketResult.split_basket_total_rub ?? null : null)
@@ -384,6 +384,11 @@ function App() {
   function removeCart(key: string) {
     invalidateBasketComparison();
     setCart((current) => current.filter((item) => offerKey(item.offer) !== key));
+  }
+  function setCartQuantity(key: string, value: number) {
+    const quantity = Math.min(99, Math.max(1, Math.trunc(value)));
+    invalidateBasketComparison();
+    setCart((current) => current.map((item) => offerKey(item.offer) === key ? { ...item, quantity } : item));
   }
   function clearCart() {
     invalidateBasketComparison();
@@ -607,7 +612,7 @@ function App() {
           {!result && <DiscoveryFeed history={history} preferredSources={preferredSources} availableSources={availableSources} favorites={favorites} cart={cart} paused={loading} onDetail={setSelectedOffer} onFavorite={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} />}
         </>}
         {view === 'favorites' && <FavoritesView items={favorites} filter={favoriteFilter} setFilter={setFavoriteFilter} sort={favoriteSort} setSort={setFavoriteSort} onDetail={setSelectedOffer} onRemove={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} imageAvailability={imageAvailability} cart={cart} onSearch={() => openView('home')} />}
-        {view === 'cart' && <CartView items={cart} total={flatCart} subtotal={cartSubtotal} hasUnknown={cartHasUnknownPrice} notifications={priceDrops} priceChecking={priceChecking} checkProgress={priceCheckProgress} checkMessage={priceCheckMessage} notificationPermission={notificationPermission} onCheckPrices={() => { void checkPrices(true); }} onEnableNotifications={enableBrowserNotifications} onOpenNotification={(notification) => setSelectedOffer(notification.offer)} basket={basketResult} basketLoading={basketLoading} basketError={basketError} basketMode={basketMode} setBasketMode={setBasketMode} recommendedTotal={chosenBasketTotal} onCompare={compareBasket} onAddCart={addToCart} onFavorite={toggleFavorite} favorites={favorites} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} onRemove={removeCart} onClear={clearCart} onDetail={setSelectedOffer} onSearch={() => openView('home')} />}
+        {view === 'cart' && <CartView items={cart} total={flatCart} subtotal={cartSubtotal} hasUnknown={cartHasUnknownPrice} notifications={priceDrops} priceChecking={priceChecking} checkProgress={priceCheckProgress} checkMessage={priceCheckMessage} notificationPermission={notificationPermission} onCheckPrices={() => { void checkPrices(true); }} onEnableNotifications={enableBrowserNotifications} onOpenNotification={(notification) => setSelectedOffer(notification.offer)} basket={basketResult} basketLoading={basketLoading} basketError={basketError} basketMode={basketMode} setBasketMode={setBasketMode} recommendedTotal={chosenBasketTotal} onCompare={compareBasket} onAddCart={addToCart} onFavorite={toggleFavorite} favorites={favorites} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} onRemove={removeCart} onSetQuantity={setCartQuantity} onClear={clearCart} onDetail={setSelectedOffer} onSearch={() => openView('home')} />}
         {view === 'profile' && <ProfileView themeMode={themeMode} setThemeMode={setThemeMode} city={city} setCity={setCity} preferredSources={preferredSources} knownStores={availableSources} sourceInventoryError={sourceInventoryError} onToggleSource={togglePreferredSource} onAllSources={() => setPreferredSources([])} onHistory={() => openView('history')} favoritesCount={favorites.length} cartCount={flatCart} statusLabel={apiStatusLabel} viewedOffers={viewedOffers} favorites={favorites} cart={cart} onDetail={setSelectedOffer} onFavorite={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} />}
         {view === 'history' && <HistoryView history={history} onReplay={replayHistory} onClear={() => setHistory([])} onBack={() => openView('profile')} />}
       </main>
@@ -1018,6 +1023,18 @@ function ResultsView({ result, similarContext, offers, exact, similar, alternati
     || (coverageView.emptyState === null && result.receivedOffers === undefined && !sourcesHadOffers && result.offers.length === 0);
   const noRelevantOffers = coverageView.emptyState === 'no_relevant_offers'
     || (!noCardsReceived && result.receivedOffers === undefined && sourcesHadOffers && result.offers.length === 0);
+  const groupsToRender = (groupMode
+    ? [
+        { title: 'Точные совпадения', note: 'Классифицированы сервисом как точные', offers: exact },
+        { title: 'Похожие товары', note: 'Группа присутствует в ответе сервиса', offers: similar },
+        { title: 'Альтернативы', note: 'Группа присутствует в ответе сервиса', offers: alternatives },
+        { title: 'Другие предложения', note: 'Тип совпадения не уточнён источником', offers: others },
+      ]
+    : [
+        { title: 'Подтверждённо сопоставимые', note: 'Отмечены источником как comparable', offers: exact },
+        { title: 'Другие предложения', note: 'Сервис не присвоил категорию совпадения', offers: others },
+      ]).filter((group) => group.offers.length > 0);
+  let renderedOfferCount = 0;
   return <section className="results-section" id="results" aria-live="polite">
     <div className="results-heading-row">
       <div>{similarContext && <button className="back-link similar-origin-link" onClick={() => onRestoreOrigin(similarContext.offer, similarContext.previousResult)}><ArrowLeft size={15} />К исходному товару</button>}<button className="back-link" onClick={() => document.getElementById('product-search')?.focus()}><ArrowLeft size={15} />Изменить запрос</button><div className="eyebrow">РЕЗУЛЬТАТЫ ПОИСКА</div><h2>{similarContext ? `Похожие товары на ${similarContext.offer.title}` : result.query || result.recognizedProduct?.title || 'Результаты'}</h2>
@@ -1056,27 +1073,29 @@ function ResultsView({ result, similarContext, offers, exact, similar, alternati
     {result.warnings.length > 0 && <div className="notice notice-warning" role="status"><CircleAlert size={17} /><div>{result.warnings.map((warning, index) => <p key={`${index}-${warning}`}>{warning}</p>)}</div></div>}
     {result.offers.length > 0 && !result.cheapestComparable && <div className="notice notice-info"><ShieldCheck size={17} /><p>Сервис не подтвердил точное совпадение. Сравните комплектацию и состояние у продавца перед покупкой.</p></div>}
     {offers.length === 0 ? <EmptyState icon={<PackageSearch size={24} />} title={result.offers.length ? 'По этим условиям ничего не найдено' : noRelevantOffers ? 'Карточки получены, но подходящих предложений нет' : noCardsReceived ? 'Источники не вернули предложений' : sourcesHadOffers ? 'Подходящих предложений не найдено' : 'Источники не вернули предложений'} description={result.offers.length ? 'Измените фильтры, чтобы снова увидеть доступные результаты.' : noRelevantOffers || sourcesHadOffers ? 'Источники вернули карточки, но ни одна не прошла фильтры доступности и релевантности.' : 'Пустой результат: BUYWISE не добавляет демонстрационные товары.'} /> : <div className="result-groups">
-      {groupMode ? <>
-        {exact.length > 0 && <OfferGroup title="Точные совпадения" note="Классифицированы сервисом как точные" offers={exact} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} onSimilar={onSimilar} onImageAvailability={(offer, state) => onImageAvailability(offer, state)} />}
-        {similar.length > 0 && <OfferGroup title="Похожие товары" note="Группа присутствует в ответе сервиса" offers={similar} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} onSimilar={onSimilar} onImageAvailability={(offer, state) => onImageAvailability(offer, state)} />}
-        {alternatives.length > 0 && <OfferGroup title="Альтернативы" note="Группа присутствует в ответе сервиса" offers={alternatives} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} onSimilar={onSimilar} onImageAvailability={(offer, state) => onImageAvailability(offer, state)} />}
-        {others.length > 0 && <OfferGroup title="Другие предложения" note="Тип совпадения не уточнён источником" offers={others} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} onSimilar={onSimilar} onImageAvailability={(offer, state) => onImageAvailability(offer, state)} />}
-      </> : <>
-        {exact.length > 0 && <OfferGroup title="Подтверждённо сопоставимые" note="Отмечены источником как comparable" offers={exact} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} onSimilar={onSimilar} onImageAvailability={(offer, state) => onImageAvailability(offer, state)} />}
-        {others.length > 0 && <OfferGroup title="Другие предложения" note="Сервис не присвоил категорию совпадения" offers={others} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} onSimilar={onSimilar} onImageAvailability={(offer, state) => onImageAvailability(offer, state)} />}
-      </>}
+      {groupsToRender.map((group) => {
+        const startIndex = renderedOfferCount;
+        renderedOfferCount += group.offers.length;
+        return <OfferGroup key={group.title} title={group.title} note={group.note} offers={group.offers} startIndex={startIndex} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} onSimilar={onSimilar} onImageAvailability={(offer, state) => onImageAvailability(offer, state)} />;
+      })}
       {!hasBackendClassification && <p className="classification-note"><CircleAlert size={15} />Категории «похожие» и «альтернативы» не создаются на клиенте — текущий ответ не содержит таких меток.</p>}
     </div>}
     <p className="results-footnote">Цены, наличие и условия доставки могут измениться или быть неполными. Сверяйте итог и комплектацию на странице продавца.</p>
   </section>;
 }
 
-function OfferGroup({ title, note, offers, favorites, cart, onDetail, onFavorite, onAddCart, onSimilar, onImageAvailability }: {
-  title: string; note: string; offers: Offer[]; favorites: Offer[]; cart: CartItem[];
+function OfferGroup({ title, note, offers, startIndex = 0, favorites, cart, onDetail, onFavorite, onAddCart, onSimilar, onImageAvailability }: {
+  title: string; note: string; offers: Offer[]; startIndex?: number; favorites: Offer[]; cart: CartItem[];
   onDetail: (offer: Offer) => void; onFavorite: (offer: Offer) => void; onAddCart: (offer: Offer) => void; onSimilar: (offer: Offer) => void;
   onImageAvailability: (offer: Offer, state: ProductImageAvailability) => void;
 }) {
-  return <section className="offer-group"><div className="group-heading"><div><h3>{title}</h3><p>{note}</p></div><span className="group-count">{offers.length}</span></div><div className="offer-grid">{offers.map((offer) => <OfferCard key={offer.id || offerKey(offer)} offer={offer} favorite={favorites.some((item) => offerKey(item) === offerKey(offer))} cartItem={cart.find((item) => offerKey(item.offer) === offerKey(offer))} onDetail={() => onDetail(offer)} onFavorite={() => onFavorite(offer)} onAddCart={() => onAddCart(offer)} onSimilar={() => onSimilar(offer)} onImageAvailability={(state) => onImageAvailability(offer, state)} />)}</div></section>;
+  return <section className="offer-group"><div className="group-heading"><div><h3>{title}</h3><p>{note}</p></div><span className="group-count">{offers.length}</span></div><div className="offer-grid">{offers.map((offer, index) => {
+    const absolutePosition = startIndex + index + 1;
+    return <Fragment key={offer.id || offerKey(offer)}>
+      <OfferCard offer={offer} favorite={favorites.some((item) => offerKey(item) === offerKey(offer))} cartItem={cart.find((item) => offerKey(item.offer) === offerKey(offer))} onDetail={() => onDetail(offer)} onFavorite={() => onFavorite(offer)} onAddCart={() => onAddCart(offer)} onSimilar={() => onSimilar(offer)} onImageAvailability={(state) => onImageAvailability(offer, state)} />
+      {(absolutePosition === 5 || absolutePosition === 9) && <AdCarousel variant="feed-wide" />}
+    </Fragment>;
+  })}</div></section>;
 }
 
 function OfferCard({ offer, favorite, cartItem, onDetail, onFavorite, onAddCart, onSimilar, onImageAvailability }: {
@@ -1147,7 +1166,7 @@ function FavoritesView({ items, filter, setFilter, sort, setSort, onDetail, onRe
   </section>;
 }
 
-function CartView({ items, total, subtotal, hasUnknown, notifications, priceChecking, checkProgress, checkMessage, notificationPermission, onCheckPrices, onEnableNotifications, onOpenNotification, basket, basketLoading, basketError, basketMode, setBasketMode, recommendedTotal, onCompare, onAddCart, onFavorite, favorites, onSimilar, onImageAvailability, onRemove, onClear, onDetail, onSearch }: {
+function CartView({ items, total, subtotal, hasUnknown, notifications, priceChecking, checkProgress, checkMessage, notificationPermission, onCheckPrices, onEnableNotifications, onOpenNotification, basket, basketLoading, basketError, basketMode, setBasketMode, recommendedTotal, onCompare, onAddCart, onFavorite, favorites, onSimilar, onImageAvailability, onRemove, onSetQuantity, onClear, onDetail, onSearch }: {
   items: CartItem[]; total: number; subtotal: number; hasUnknown: boolean; notifications: PriceDropNotification[]; priceChecking: boolean;
   checkProgress: { completed: number; total: number } | null; checkMessage: string; notificationPermission: 'default' | 'granted' | 'denied' | 'unsupported';
   onCheckPrices: () => void; onEnableNotifications: () => void; onOpenNotification: (notification: PriceDropNotification) => void;
@@ -1155,9 +1174,10 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
   basketMode: 'save' | 'balanced' | 'easy'; setBasketMode: (value: 'save' | 'balanced' | 'easy') => void; recommendedTotal: number | null;
   onCompare: () => void; onAddCart: (offer: Offer) => void; onFavorite: (offer: Offer) => void; favorites: Offer[];
   onSimilar: (offer: Offer) => void; onImageAvailability: (offer: Offer, state: ProductImageAvailability) => void;
-  onRemove: (key: string) => void; onClear: () => void; onDetail: (offer: Offer) => void; onSearch: () => void;
+  onRemove: (key: string) => void; onSetQuantity: (key: string, quantity: number) => void; onClear: () => void; onDetail: (offer: Offer) => void; onSearch: () => void;
 }) {
   const byStore = useMemo(() => items.reduce<Record<string, CartItem[]>>((groups, item) => { (groups[item.offer.source || 'Источник не указан'] ??= []).push(item); return groups; }, {}), [items]);
+  const compareIssue = getBasketCompareIssue(items.map((item) => ({ title: item.offer.title, quantity: item.quantity })));
   const basketView = basket ? presentBasketResult(basket) : null;
   const [activeSource, setActiveSource] = useState<string | null>(null);
   const [sourceOffersData, setSourceOffersData] = useState<BasketSourceOffersResponse | null>(null);
@@ -1223,11 +1243,17 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
         <div className="cart-product-cell">
           <ProductImage offer={item.offer} className="cart-thumbnail" interactive onClick={() => onDetail(item.offer)} />
           <div className="cart-product-copy">
-            <strong className="cart-line-price">{cartSavedPrice(item) === null ? 'Цена не указана' : rub(cartSavedPrice(item))}</strong>
+            <strong className="cart-line-price">{cartSavedPrice(item) === null ? 'Цена за штуку не указана' : rub(cartSavedPrice(item)) + ' / шт.'}</strong>
             <button className="cart-line-title" onClick={() => onDetail(item.offer)}>{item.offer.title}</button>
             <span className="cart-line-source">{item.offer.source}</span>
           </div>
         </div>
+        <div className="quantity-control" role="group" aria-label={'Количество · ' + item.offer.title}>
+          <button type="button" aria-label={'Уменьшить количество ' + item.offer.title} disabled={item.quantity <= 1} onClick={() => onSetQuantity(offerKey(item.offer), item.quantity - 1)}>−</button>
+          <span aria-live="polite">{item.quantity}</span>
+          <button type="button" aria-label={'Увеличить количество ' + item.offer.title} disabled={item.quantity >= 99} onClick={() => onSetQuantity(offerKey(item.offer), item.quantity + 1)}>+</button>
+        </div>
+        <strong className="line-total">{cartSavedPrice(item) === null ? 'Сумма неизвестна' : rub((cartSavedPrice(item) ?? 0) * item.quantity)}</strong>
         <div className="cart-buy-action">
           {safeUrl(item.offer.url) ? <a className="cart-buy-link" href={safeUrl(item.offer.url)!} target="_blank" rel="noopener noreferrer">Купить <ExternalLink size={14} /></a> : <span className="cart-buy-link unavailable">Ссылка недоступна</span>}
         </div>
@@ -1235,8 +1261,8 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
       </article>)}</div></section>)}
         <button className="text-action clear-all" onClick={onClear}>Очистить корзину</button></div>
       <aside className="cart-summary surface-panel"><span className="eyebrow">ИТОГ ПО СОХРАНЁННЫМ ДАННЫМ</span><h2>Известные цены</h2><strong className="summary-total">{rub(subtotal)}</strong><p>{hasUnknown ? 'Часть позиций без подтверждённой цены не включена в сумму.' : 'Сумма рассчитана по сохранённым ценам на момент последней проверки.'}</p><div className="delivery-disclaimer"><CircleAlert size={16} /><span>Доставка, минимальный заказ и дополнительные сборы могут уточняться на стороне продавца. Они не включены.</span></div><button className="secondary-button price-check-button" onClick={onCheckPrices} disabled={priceChecking}>{priceChecking ? <><CatLoader size={48} />Проверяем цены{checkProgress ? ` · ${checkProgress.completed}/${checkProgress.total}` : '…'}</> : <>Проверить цены <RotateCcw size={15} /></>}</button>{checkMessage && <small className="price-check-message" role="status">{checkMessage}</small>}<div className="summary-divider" /><span className="summary-label">Реальное сравнение корзины</span><p>Отправить названия позиций в действующий API сравнения. Будут переданы только запросы, без подмены цен.</p>
-        <button className="primary-button compare-button" onClick={onCompare} disabled={total < 2 || basketLoading}>{basketLoading ? <><CatLoader size={48} />Сравниваем…</> : <>Сравнить через BUYWISE <ArrowRight size={16} /></>}</button>
-        {total < 2 && <small className="compare-hint">Для API сравнения требуется минимум 2 позиции.</small>}
+        <button className="primary-button compare-button" onClick={onCompare} disabled={total < 2 || basketLoading || Boolean(compareIssue)}>{basketLoading ? <><CatLoader size={48} />Сравниваем…</> : <>Сравнить через BUYWISE <ArrowRight size={16} /></>}</button>
+        {compareIssue ? <small className="compare-hint" role="status">{compareIssue}</small> : total < 2 && <small className="compare-hint">Для API сравнения требуется минимум 2 позиции.</small>}
         {basketError && <div className="notice notice-error" role="alert"><CircleAlert size={16} />{basketError}</div>}
         {basket && basketView && <div className="basket-result-card">
           <div className="basket-result-title"><BadgeCheck size={17} /><b>Ответ сервиса сравнения</b></div>

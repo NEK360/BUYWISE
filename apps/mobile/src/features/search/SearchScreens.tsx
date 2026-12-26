@@ -162,7 +162,7 @@ export function TextSearchScreen() {
 
   const submit = (q: string) => {
     const trimmed = q.trim();
-    if (trimmed.length < 2) return;
+    if (trimmed.length < 2 || !budgetValid) return;
     useShopStore.getState().addHistory({ mode: 'text', label: trimmed, query: trimmed });
     useSearchStore.getState().start({
       mode: 'text',
@@ -235,7 +235,8 @@ export function TextSearchScreen() {
         <Text style={[theme.typography.caption, { color: theme.colors.textSecondary }]}>Показываем только предложения с подтверждённым наличием.</Text>
         <AddToCartButton
           variant="primary"
-          label={valid && budgetValid ? 'Найти' : 'Найти'}
+          label="Найти"
+          disabled={!valid || !budgetValid}
           onPress={() => submit(query)}
         />
         <Text style={[theme.typography.caption, { color: theme.colors.textSecondary, textAlign: 'center' }]}>

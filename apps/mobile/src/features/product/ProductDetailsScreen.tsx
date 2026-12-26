@@ -13,7 +13,7 @@ import { AddToCartButton } from '../../components/AddToCartButton';
 import { GlassContainer } from '../../components/GlassContainer';
 import { EmptyState } from '../../components/EmptyState';
 import { Icon } from '../../components/Icon';
-import { useShopStore } from '../../stores/useShopStore';
+import { MAX_CART_ITEMS, useShopStore } from '../../stores/useShopStore';
 import { useSearchStore } from '../../stores/useSearchStore';
 import { httpsUrlOrNull } from '../../api/mappers';
 import type { Offer } from '../../types/offer';
@@ -43,6 +43,9 @@ export function ProductDetailsScreen() {
   const offer = id ? findOffer(id) : undefined;
   const toggleFavorite = useShopStore((s) => s.toggleFavorite);
   const addToCart = useShopStore((s) => s.addToCart);
+  const cart = useShopStore((s) => s.cart);
+  const isInCart = Boolean(offer && cart.some((item) => item.stableKey === offer.stableKey));
+  const cartIsFull = cart.length >= MAX_CART_ITEMS;
   const isFav = useShopStore((s) => (offer ? s.favorites.some((f) => f.stableKey === offer.stableKey) : false));
   const allOffers = useSearchStore((s) => s.result?.offers ?? []);
   const addViewedOffer = useShopStore((s) => s.addViewedOffer);
@@ -160,7 +163,7 @@ export function ProductDetailsScreen() {
                     </Text>
                   </View>
                   <PriceLabel value={o.priceRub} size="md" />
-                  <AddToCartButton label="В корзину" onPress={() => addToCart(o)} />
+                  <AddToCartButton label={cart.some((item) => item.stableKey === o.stableKey) ? 'В корзине' : cartIsFull ? 'Лимит 15' : 'В корзину'} disabled={cart.some((item) => item.stableKey === o.stableKey) || cartIsFull} onPress={() => addToCart(o)} />
                 </View>
               ))}
             </View>
@@ -183,7 +186,7 @@ export function ProductDetailsScreen() {
             <PriceLabel value={offer.priceRub} size="md" />
             <Text style={typography.caption} numberOfLines={1}>Цена предложения</Text>
           </View>
-          <AddToCartButton label="В корзину" accessibilityLabel="В корзину BUYWISE" onPress={() => addToCart(offer)} />
+          <AddToCartButton label={isInCart ? 'В корзине' : cartIsFull ? 'Лимит 15' : 'В корзину'} accessibilityLabel={isInCart ? 'Товар уже в корзине' : cartIsFull ? 'Лимит корзины — 15 товаров' : 'В корзину BUYWISE'} disabled={isInCart || cartIsFull} onPress={() => addToCart(offer)} />
           {storeUrl ? <Pressable accessibilityRole="button" accessibilityLabel="Купить в магазине" onPress={openStore} style={{ minHeight: 46, paddingHorizontal: spacing.md, borderRadius: radii.md, backgroundColor: colors.accent, flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={[typography.buttonMd, { color: colors.onAccent }]}>В магазин</Text><Icon name="external" size={18} color={colors.onAccent} /></Pressable> : null}
         </GlassContainer>
       </View>

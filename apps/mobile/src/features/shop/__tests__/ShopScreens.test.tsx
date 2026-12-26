@@ -1,9 +1,11 @@
 import React from 'react';
+import { Alert } from 'react-native';
 import { render, fireEvent, screen } from '@testing-library/react-native';
 import { useRouter } from 'expo-router';
 import { ThemeProvider } from '../../../theme/ThemeProvider';
 import { FavoritesScreen, CartScreen } from '../ShopScreens';
 import { useShopStore } from '../../../stores/useShopStore';
+import { apiClient } from '../../../api/client';
 import type { CartItem, FavoriteItem } from '../../../types/offer';
 
 function wrap(ui: React.ReactElement) {
@@ -82,6 +84,39 @@ describe('FavoritesScreen', () => {
 });
 
 describe('CartScreen', () => {
+  it('store refuses to exceed the 15-position comparison API limit', () => {
+    const fullCart = Array.from({ length: 15 }, (_, index) => ({
+      ...fav,
+      id: String(index),
+      stableKey: `wb|https://example.com/${index}`,
+      title: `Товар ${index}`,
+      qty: 1,
+      addedAt: '2026-12-22T10:00:00.000Z',
+    }));
+    useShopStore.setState({ cart: fullCart });
+    useShopStore.getState().addToCart({ ...fav, id: 'new', stableKey: 'wb|https://example.com/new', title: 'Новый товар' });
+    expect(useShopStore.getState().cart).toHaveLength(15);
+  });
+
+  it('requires confirmation before clearing all cart items', async () => {
+    useShopStore.setState({ cart: [{ ...wbPriced, qty: 1 }, ozonPriced] });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+      buttons?.find((button) => button.style === 'destructive')?.onPress?.();
+    });
+    try {
+      await wrap(<CartScreen />);
+      await fireEvent.press(screen.getByLabelText('Очистить корзину'));
+      expect(alert).toHaveBeenCalledWith(
+        'Очистить корзину?',
+        'Все сохранённые в этой корзине товары будут удалены с этого устройства.',
+        expect.arrayContaining([expect.objectContaining({ text: 'Отмена', style: 'cancel' })]),
+      );
+      expect(useShopStore.getState().cart).toHaveLength(0);
+    } finally {
+      alert.mockRestore();
+    }
+  });
+
   it('shows an honest empty state', async () => {
     await wrap(<CartScreen />);
     expect(screen.getByText('Корзина пуста')).toBeTruthy();
@@ -92,22 +127,78 @@ describe('CartScreen', () => {
     await wrap(<CartScreen />);
     expect((await screen.findAllByText('Wildberries')).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Ozon').length).toBeGreaterThanOrEqual(1);
-    // Each cart row counts once even if old local data had qty > 1. Unknown price is never 0.
+    // Known line totals include the saved quantity; unknown prices are never treated as 0.
     expect(screen.getAllByText(/итого/).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText(/Товары с известной ценой: 1\s?500/)).toBeTruthy();
+    expect(screen.getByText(/Товары с известной ценой: 2\s?500/)).toBeTruthy();
     expect(screen.getByText(/цена не указана/)).toBeTruthy();
     expect(screen.getByText('Товар без цены')).toBeTruthy();
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1);
   });
 
-  it('shows a centered buy action without quantity controls and keeps removal', async () => {
-    useShopStore.setState({ cart: [wbPriced] });
+  it('compares cart positions through BUYWISE API and renders partial coverage', async () => {
+    useShopStore.setState({ cart: [{ ...wbPriced, qty: 1 }, ozonPriced] });
+    const compare = jest.spyOn(apiClient, 'compareBasket').mockResolvedValue({
+      split_basket_total_rub: 1500,
+      split_complete: false,
+      split_missing_items: ['Часы'],
+      items: [
+        { query: wbPriced.title, best_offer: { source: 'Wildberries', title: wbPriced.title, price_rub: 1000, in_stock: true } },
+        { query: ozonPriced.title, best_offer: null },
+      ],
+      single_store_totals: [{ source: 'Wildberries', complete_coverage: false, total_rub: 1000, matched_items: [wbPriced.title], missing_items: [ozonPriced.title] }],
+    });
+    try {
+      await wrap(<CartScreen />);
+      await fireEvent.press(screen.getByLabelText('Сравнить корзину'));
+      expect(compare).toHaveBeenCalledWith(
+        [wbPriced.title, ozonPriced.title],
+        undefined,
+        expect.objectContaining({ signal: expect.any(AbortSignal), timeoutMs: 155_000 }),
+      );
+      expect(await screen.findByText('Результат сравнения BUYWISE')).toBeTruthy();
+      expect(screen.getAllByText('Не найдены: Часы').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText(/частичное покрытие/)).toBeTruthy();
+    } finally {
+      compare.mockRestore();
+    }
+  });
+
+  it('blocks comparison when saved offers have duplicate product titles', async () => {
+    const duplicate = { ...ozonPriced, id: '4', stableKey: 'ozon|https://example.com/4', title: wbPriced.title };
+    useShopStore.setState({ cart: [{ ...wbPriced, qty: 1 }, duplicate] });
+    const compare = jest.spyOn(apiClient, 'compareBasket').mockResolvedValue({ items: [] });
+    try {
+      await wrap(<CartScreen />);
+      expect(screen.getByText(/одинаковым названием/)).toBeTruthy();
+      expect(compare).not.toHaveBeenCalled();
+    } finally {
+      compare.mockRestore();
+    }
+  });
+
+  it('shows local quantity controls, recalculates line totals, and keeps removal', async () => {
+    useShopStore.setState({ cart: [{ ...wbPriced, qty: 1 }] });
     await wrap(<CartScreen />);
     expect(await screen.findByText('Наушники X200')).toBeTruthy();
     expect(screen.getByLabelText('Купить в магазине')).toBeTruthy();
-    expect(screen.queryByLabelText('Увеличить количество')).toBeNull();
-    expect(screen.queryByLabelText('Уменьшить количество')).toBeNull();
+    await fireEvent.press(screen.getByLabelText('Увеличить количество Наушники X200'));
+    expect(useShopStore.getState().cart[0]?.qty).toBe(2);
+    await fireEvent.press(screen.getByLabelText('Уменьшить количество Наушники X200'));
+    expect(useShopStore.getState().cart[0]?.qty).toBe(1);
     await fireEvent.press(screen.getByLabelText('Удалить из корзины'));
     expect(useShopStore.getState().cart).toHaveLength(0);
+  });
+
+  it('blocks comparison when local quantity is greater than one', async () => {
+    useShopStore.setState({ cart: [wbPriced, ozonPriced] });
+    const compare = jest.spyOn(apiClient, 'compareBasket').mockResolvedValue({ items: [] });
+    try {
+      await wrap(<CartScreen />);
+      expect(screen.getByText(/Сравнение API учитывает только одну штуку/)).toBeTruthy();
+      expect(screen.getByLabelText('Сравнить корзину').props.accessibilityState.disabled).toBe(true);
+      expect(compare).not.toHaveBeenCalled();
+    } finally {
+      compare.mockRestore();
+    }
   });
 });

@@ -11,15 +11,39 @@
   "lang": "ru",
   "icons": [
     {
-      "src": "/icons/buywise-dark.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/icons/buywise-dark-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/buywise-light.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/icons/buywise-light-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/buywise-dark-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/buywise-light-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/buywise-dark.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/buywise-light.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
       "purpose": "any"
     }
   ]
