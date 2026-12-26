@@ -76,7 +76,7 @@ function App() {
   const [sourceInventoryError, setSourceInventoryError] = useState('');
   const [photoSearchAvailable, setPhotoSearchAvailable] = useState(false);
   const [photoAccessReason, setPhotoAccessReason] = useState<PhotoAccessReason>('provider_not_configured');
-  const [photoPaywallOpen, setPhotoPaywallOpen] = useState(false);
+  const [photoAccessDialogOpen, setPhotoAccessDialogOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [cart, setCart] = useState<CartItem[]>(loadCart);
@@ -223,7 +223,7 @@ function App() {
     const currentMode = suppliedMode ?? mode;
     const value = (suppliedValue ?? query).trim();
     if (loading) return;
-    if (currentMode === 'photo' && !photoSearchAvailable) { setPhotoPaywallOpen(true); return; }
+    if (currentMode === 'photo' && !photoSearchAvailable) { setPhotoAccessDialogOpen(true); return; }
     if (currentMode === 'photo' && !image) { setError('Выберите фотографию в формате JPEG, PNG или WebP.'); return; }
     if (currentMode !== 'photo' && value.length < (currentMode === 'text' ? 2 : 3)) {
       setError(currentMode === 'text' ? 'Введите не менее двух символов.' : 'Проверьте введённые данные и попробуйте ещё раз.');
@@ -587,7 +587,7 @@ function App() {
   }
   function replayHistory(item: SearchHistoryItem) {
     openView('home'); setQuery(item.label); setImage(null);
-    if (item.mode === 'photo') { if (photoSearchAvailable) setMode('photo'); else setPhotoPaywallOpen(true); return; }
+    if (item.mode === 'photo') { if (photoSearchAvailable) setMode('photo'); else setPhotoAccessDialogOpen(true); return; }
     setMode(item.mode);
     void searchProducts(undefined, item.label, item.mode);
   }
@@ -604,7 +604,7 @@ function App() {
           <UnifiedSearchBar mode={mode} setMode={setMode} query={query} setQuery={setQuery} image={image}
             onImage={handleImage} onRemoveImage={() => setImage(null)} loading={loading} error={error}
             history={history} onReplay={(item) => { setQuery(item.label); setImage(null); setMode(item.mode); if (item.mode !== 'photo') void searchProducts(undefined, item.label, item.mode); }}
-            photoSearchAvailable={photoSearchAvailable} onPhotoUnavailable={() => setPhotoPaywallOpen(true)} onSubmit={searchProducts} />
+            photoSearchAvailable={photoSearchAvailable} onPhotoUnavailable={() => setPhotoAccessDialogOpen(true)} onSubmit={searchProducts} />
           <nav className="header-nav-actions" aria-label="Профиль и списки">
             <NavButton view="favorites" active={view === 'favorites'} onClick={openView} icon={<Heart size={18} />}>Избранное{favorites.length > 0 && <CountBadge>{favorites.length}</CountBadge>}</NavButton>
             <NavButton view="cart" active={view === 'cart'} onClick={openView} icon={<ShoppingBag size={18} />}>Корзина{flatCart > 0 && <CountBadge>{flatCart}</CountBadge>}</NavButton>
@@ -617,7 +617,7 @@ function App() {
       <main className={`page-content page-${view}`}>
         {view === 'home' && <>
           {!result && <AdCarousel />}
-          {loading && <div className="loading-state"><CatLoader size={88} /><div><strong>Ищем предложения</strong><span>Собираем ответы доступных магазинов. Полнота поиска будет отмечена по ответам источников.</span></div><div className="loading-line" /></div>}
+          {loading && <div className="loading-state"><CatLoader size={88} /><div><strong>Ищем предложения</strong><span>Собираем ответы доступных магазинов. Полнота поиска будет отмечена по ответам источников.</span></div></div>}
           {result && <ResultsView result={result} similarContext={similarSearch} offers={matchingOffers} exact={exactOffers} similar={similarOffers} alternatives={alternativeOffers} others={otherOffers} hasBackendClassification={hasBackendClassification} respondedStores={respondedStores} displayedPrice={displayedPrice} filters={filters} onFilters={activateFilter} onFavorite={toggleFavorite} favorites={favorites} onAddCart={addToCart} cart={cart} onDetail={setSelectedOffer} onSimilar={searchSimilarProducts} onRestoreOrigin={restoreOriginOffer} onImageAvailability={setOfferImageAvailability} />}
           {!result && <DiscoveryFeed history={history} preferredSources={preferredSources} availableSources={availableSources} favorites={favorites} cart={cart} paused={loading} onDetail={setSelectedOffer} onFavorite={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} />}
         </>}
@@ -642,7 +642,7 @@ function App() {
 
       {filtersOpen && <FilterDialog draft={filterDraft} setDraft={setFilterDraft} stores={knownStores} onClose={() => setFiltersOpen(false)} onApply={() => { setFilters(filterDraft); setFiltersOpen(false); }} onReset={() => setFilterDraft(emptyFilters())} />}
       {selectedOffer && <OfferDialog offer={selectedOffer} onClose={() => setSelectedOffer(null)} isFavorite={favorites.some((item) => offerKey(item) === offerKey(selectedOffer))} onFavorite={() => toggleFavorite(selectedOffer)} onAddCart={() => addToCart(selectedOffer)} onSimilar={() => { void searchSimilarProducts(selectedOffer); }} />}
-      {photoPaywallOpen && <PhotoAccessDialog reason={photoAccessReason} onClose={() => setPhotoPaywallOpen(false)} />}
+      {photoAccessDialogOpen && <PhotoAccessDialog reason={photoAccessReason} onClose={() => setPhotoAccessDialogOpen(false)} />}
       {searchIntroOpen && <SearchIntroDialog onClose={() => { try { window.localStorage.setItem('buywise-search-intro-v1', 'seen'); } catch { /* dismissed for this session */ } setSearchIntroOpen(false); }} />}
       {toast && <div className="toast" role="status"><Check size={16} />{toast}</div>}
     </div>
