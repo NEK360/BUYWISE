@@ -18,6 +18,16 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run typecheck --workspace @buywise/mobile
+      # Validate native Metro bundles and bundled icon/asset paths without
+      # requiring EAS credentials or submitting anything to the stores.
+      - name: Export Expo iOS bundle (preview API)
+        run: npm run export:ios --workspace @buywise/mobile
+        env:
+          EXPO_PUBLIC_BUYWISE_API_URL: https://buywise-api-w3cw.onrender.com
+      - name: Export Expo Android bundle (preview API)
+        run: npm run export:android --workspace @buywise/mobile
+        env:
+          EXPO_PUBLIC_BUYWISE_API_URL: https://buywise-api-w3cw.onrender.com
       - run: npm run build
       - run: VITE_API_BASE_URL=https://api.example.com npm run build --workspace @buywise/web
       - run: VITE_API_BASE_URL=https://example.com/api npm run build --workspace @buywise/web
