@@ -127,16 +127,16 @@ describe('CartScreen', () => {
     await wrap(<CartScreen />);
     expect((await screen.findAllByText('Wildberries')).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Ozon').length).toBeGreaterThanOrEqual(1);
-    // Each cart row counts once even if old local data had qty > 1. Unknown price is never 0.
+    // Known line totals include the saved quantity; unknown prices are never treated as 0.
     expect(screen.getAllByText(/итого/).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText(/Товары с известной ценой: 1\s?500/)).toBeTruthy();
+    expect(screen.getByText(/Товары с известной ценой: 2\s?500/)).toBeTruthy();
     expect(screen.getByText(/цена не указана/)).toBeTruthy();
     expect(screen.getByText('Товар без цены')).toBeTruthy();
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1);
   });
 
   it('compares cart positions through BUYWISE API and renders partial coverage', async () => {
-    useShopStore.setState({ cart: [wbPriced, ozonPriced] });
+    useShopStore.setState({ cart: [{ ...wbPriced, qty: 1 }, ozonPriced] });
     const compare = jest.spyOn(apiClient, 'compareBasket').mockResolvedValue({
       split_basket_total_rub: 1500,
       split_complete: false,
@@ -165,7 +165,7 @@ describe('CartScreen', () => {
 
   it('blocks comparison when saved offers have duplicate product titles', async () => {
     const duplicate = { ...ozonPriced, id: '4', stableKey: 'ozon|https://example.com/4', title: wbPriced.title };
-    useShopStore.setState({ cart: [wbPriced, duplicate] });
+    useShopStore.setState({ cart: [{ ...wbPriced, qty: 1 }, duplicate] });
     const compare = jest.spyOn(apiClient, 'compareBasket').mockResolvedValue({ items: [] });
     try {
       await wrap(<CartScreen />);
