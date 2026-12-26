@@ -21,7 +21,7 @@ function yandexOptimizeVariant(value: string): string | null {
     const yandexHosts = ['avatars.mds.yandex.net', 'avatars.mdst.yandex.net'];
     const suffix = '/orig';
     if (!yandexHosts.includes(url.hostname.toLowerCase()) || !url.pathname.endsWith(suffix)) return null;
-    url.pathname = \`\${url.pathname.slice(0, -suffix.length)}/optimize\`;
+    url.pathname = url.pathname.slice(0, -suffix.length) + '/optimize';
     return url.toString();
   } catch {
     return null;
