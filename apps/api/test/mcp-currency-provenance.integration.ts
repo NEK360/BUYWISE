@@ -34,7 +34,7 @@ const apiDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fixturePath = process.env.BUYWISE_MCP_CAPTURE_FIXTURE
   ?? resolve(apiDir, 'test/fixtures/mcp-currency-provenance-structured-content.json');
 const proofPath = process.env.BUYWISE_MCP_CAPTURE_PROOF;
-const expectedUpstreamSha = 'ad73bdf87c3ba368a47b9b3ae78bde807cfb955e';
+const expectedUpstreamSha = 'd6d7c78310790b7e2c0f47f7404213f7edca7f58';
 const testToken = 'stage10-7-local-integration-token';
 const testTenant = 'stage10-7-local-integration-tenant';
 
