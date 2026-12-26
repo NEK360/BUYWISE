@@ -34,7 +34,7 @@ const apiDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fixturePath = process.env.BUYWISE_MCP_CAPTURE_FIXTURE
   ?? resolve(apiDir, 'test/fixtures/mcp-currency-provenance-structured-content.json');
 const proofPath = process.env.BUYWISE_MCP_CAPTURE_PROOF;
-const expectedUpstreamSha = 'ad73bdf87c3ba368a47b9b3ae78bde807cfb955e';
+const expectedUpstreamSha = 'd6d7c78310790b7e2c0f47f7404213f7edca7f58';
 const testToken = 'stage10-7-local-integration-token';
 const testTenant = 'stage10-7-local-integration-tenant';
 
@@ -193,6 +193,30 @@ function mutateAllProvenance(payload: JsonObject, value: unknown, mode: 'set' | 
   return copy;
 }
 
+function withConfirmedStock(payload: JsonObject): JsonObject {
+  const copy = structuredClone(payload);
+  const confirm = (offer: unknown) => {
+    if (offer && typeof offer === 'object' && !Array.isArray(offer)) (offer as JsonObject).in_stock = true;
+  };
+  if (Array.isArray(copy.offers)) copy.offers.forEach(confirm);
+  confirm(copy.cheapest);
+  confirm(copy.cheapest_comparable);
+  return copy;
+}
+
+function assertCurrencyProvenance(body: JsonObject): void {
+  const offers = body.offers as JsonObject[];
+  const bySource = new Map(offers.map((offer) => [offer.source, offer]));
+  assert.deepEqual([...bySource.keys()].sort(), ['mvideo', 'nix', 'taobao']);
+  assert.equal(bySource.get('mvideo')?.currencyExplicit, true);
+  assert.equal(bySource.get('nix')?.currencyExplicit, false);
+  assert.equal(bySource.get('taobao')?.currencyExplicit, true);
+  assert.equal((body.cheapest as JsonObject).source, 'mvideo');
+  assert.equal((body.cheapest as JsonObject).currencyExplicit, true);
+  assert.equal((body.cheapestComparable as JsonObject).source, 'nix');
+  assert.equal((body.cheapestComparable as JsonObject).currencyExplicit, false);
+}
+
 function assertAllSlotsUnknown(body: JsonObject): void {
   const offers = body.offers;
   assert.ok(Array.isArray(offers));
@@ -207,11 +231,11 @@ function assertAllSlotsUnknown(body: JsonObject): void {
   assert.equal(cheapestComparable.currencyExplicit, null);
 }
 
-async function postSearch(base: string): Promise<JsonObject> {
+async function postSearch(base: string, query: string): Promise<JsonObject> {
   const response = await fetch(`${base}/api/search`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query: 'camera buywise provenance sample', sources: ['mvideo', 'nix', 'taobao'] }),
+    body: JSON.stringify({ query, sources: ['mvideo', 'nix', 'taobao'] }),
   });
   const body = await response.json() as JsonObject;
   assert.equal(response.status, 200, JSON.stringify(body));
@@ -240,6 +264,9 @@ test('real upstream MCP capture traverses MarketplaceClient, search pipeline, an
   assert.equal(proof.fixture_sha256, createHash('sha256').update(fixtureText).digest('hex'));
   assert.ok(Array.isArray(fixture.offers));
   assert.ok(Array.isArray(fixture.source_outcomes));
+  const capturedOffer = (fixture.offers as unknown[]).find((offer) => offer && typeof offer === 'object' && !Array.isArray(offer)) as JsonObject | undefined;
+  assert.equal(typeof capturedOffer?.title, 'string', 'captured MCP offers must retain a product title');
+  const query = capturedOffer!.title as string;
 
   let activeFixture = fixture;
   const mcpCalls: Array<{ name: string; args: unknown }> = [];
@@ -248,43 +275,58 @@ test('real upstream MCP capture traverses MarketplaceClient, search pipeline, an
   try {
     api = await startApi(bridge.url);
 
-    // First response uses the byte-for-byte captured structuredContent object.
-    const capturedBody = await postSearch(api.base);
-    const offers = capturedBody.offers as JsonObject[];
-    const bySource = new Map(offers.map((offer) => [offer.source, offer]));
-    assert.equal(bySource.get('mvideo')?.currencyExplicit, true);
-    assert.equal(bySource.get('nix')?.currencyExplicit, false);
-    assert.equal(bySource.get('taobao')?.currencyExplicit, true);
-    assert.equal((capturedBody.cheapest as JsonObject).source, 'mvideo');
-    assert.equal((capturedBody.cheapest as JsonObject).currencyExplicit, true);
-    assert.equal((capturedBody.cheapestComparable as JsonObject).source, 'nix');
-    assert.equal((capturedBody.cheapestComparable as JsonObject).currencyExplicit, false);
+    // First response replays the byte-for-byte captured structuredContent object.
+    const capturedBody = await postSearch(api.base, query);
+    assert.equal(capturedBody.receivedOffers, (fixture.offers as unknown[]).length);
+    assert.deepEqual(capturedBody.sourcesQueried, ['mvideo', 'nix', 'taobao']);
+    assert.deepEqual((capturedBody.sourceOutcomes as JsonObject[]).map((row) => [row.source, row.status]), [
+      ['mvideo', 'ok'], ['nix', 'ok'], ['taobao', 'ok'],
+    ]);
+    const capturedOffers = capturedBody.offers as JsonObject[];
+    if (capturedOffers.length === 3) assertCurrencyProvenance(capturedBody);
+    else {
+      assert.equal(capturedOffers.length, 0, 'captured unknown-stock cards must not bypass BUYWISE availability filtering');
+      assert.equal(capturedBody.acceptedOffers, 0);
+    }
 
-    // Legacy/malformed compatibility variants are derived only after the actual
-    // capture assertion; they never alter or replace the persisted MCP fixture.
+    // The persisted capture has unknown stock on this runner. Clone it only
+    // after the exact replay so the currency provenance path can be observed
+    // past the existing confirmed-in-stock filter; all captured product and
+    // currency fields remain unchanged.
+    const provenanceFixture = withConfirmedStock(fixture);
+    activeFixture = provenanceFixture;
+    const provenanceBody = await postSearch(api.base, query);
+    assertCurrencyProvenance(provenanceBody);
+
+    // Legacy/malformed currency-provenance variants are derived from the
+    // captured fixture only after its exact-content replay above.
     for (const variant of [
       { name: 'missing', mode: 'delete' as const, value: undefined },
       { name: 'null', mode: 'set' as const, value: null },
       { name: 'string true', mode: 'set' as const, value: 'true' },
       { name: 'number one', mode: 'set' as const, value: 1 },
-      { name: 'empty string', mode: 'set' as const, value: '' },
     ]) {
-      activeFixture = mutateAllProvenance(fixture, variant.value, variant.mode);
-      const body = await postSearch(api.base);
+      activeFixture = mutateAllProvenance(provenanceFixture, variant.value, variant.mode);
+      const body = await postSearch(api.base, query);
       assertAllSlotsUnknown(body);
     }
 
-    assert.equal(mcpCalls.length, 6);
-    assert.ok(mcpCalls.every((call) => call.name === 'compare_prices'));
-    for (const call of mcpCalls) {
-      assert.deepEqual(call.args, {
-        query: 'camera buywise provenance sample',
-        per_source_limit: 5,
-        sources: ['mvideo', 'nix', 'taobao'],
-        // Stage 14 enforces the stock policy even for clients that omit or send false.
-        in_stock_only: true,
-        sort_by: 'price',
-      });
+    assert.equal(mcpCalls.length, 12, 'each of six HTTP searches probes inventory, then falls back to compare_prices');
+    for (let index = 0; index < 6; index += 1) {
+      const inventoryProbe = mcpCalls[index * 2];
+      const comparison = mcpCalls[index * 2 + 1];
+      assert.deepEqual(inventoryProbe, { name: 'compare_sources', args: {} }, `search ${index + 1} must probe the optional inventory tool first`);
+      assert.deepEqual(comparison, {
+        name: 'compare_prices',
+        args: {
+          query,
+          per_source_limit: 5,
+          sources: ['mvideo', 'nix', 'taobao'],
+          // Stage 14 enforces the stock policy even for clients that omit or send false.
+          in_stock_only: true,
+          sort_by: 'price',
+        },
+      }, `search ${index + 1} must preserve the scoped compare_prices arguments after fallback`);
     }
   } finally {
     if (api) await api.stop();

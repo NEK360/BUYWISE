@@ -96,6 +96,9 @@ async function main() {
     Authorization: `Bearer ${token}`,
     'X-MCP-Tenant': `${tenant}-wrong`,
   });
+  await expectInitializationDenied('No MCP tenant', {
+    Authorization: `Bearer ${token}`,
+  });
 
   assertAllowedMcpMethod('initialize');
   assertAllowedMcpMethod('notifications/initialized');
@@ -127,8 +130,9 @@ async function main() {
   for (const required of REQUIRED_LISTED_TOOLS) {
     if (!byName.has(required)) throw new Error('A required compare tool is missing from tools/list');
   }
-  // This client intentionally has no tools/call implementation. Listed tools
-  // are schemas only; none are invoked, including compare_sources.
+  // The direct smoke MCP client has no tools/call implementation. The one
+  // compare_sources invocation is intentionally mediated by the exact API route
+  // allowlisted below; no other MCP tool is invoked.
   console.log(`MCP initialize/tools/list: passed (${tools.length} schemas)`);
 
   await waitForApi();
@@ -157,11 +161,32 @@ async function main() {
   }
   console.log('API /healthz and /api/status: passed');
 
-  // Defensive policy assertion: no MCP tool invocation is permitted here.
+  // The API route invokes only compare_sources, whose upstream implementation
+  // returns static installation/capability metadata and does not search stores.
+  const inventory = await fetchApi('/api/marketplaces');
+  const inventoryText = await inventory.text();
+  if (inventoryText.includes(token) || inventoryText.includes(tenant)) {
+    throw new Error('MCP credential appeared in the marketplace inventory response');
+  }
+  let inventoryBody;
+  try {
+    inventoryBody = JSON.parse(inventoryText);
+  } catch {
+    throw new Error('Marketplace inventory response was not valid JSON');
+  }
+  if (inventory.status !== 200 || !Array.isArray(inventoryBody.installed)
+      || !Array.isArray(inventoryBody.searchable) || inventoryBody.liveHealthChecked !== false
+      || !inventoryBody.installed.includes('wildberries')
+      || !inventoryBody.searchable.includes('wildberries')) {
+    throw new Error('API marketplace inventory check failed');
+  }
+  console.log('API /api/marketplaces: passed (compare_sources metadata only)');
+
+  // Defensive policy assertion: no direct MCP tool invocation is permitted here.
   try {
     assertToolInvocationDisabled();
   } catch {
-    console.log(`MCP tool-call deny guard: passed (${ALLOWED_MCP_METHODS.length} protocol methods only)`);
+    console.log(`Direct MCP tools/call remains disabled (${ALLOWED_MCP_METHODS.length} direct protocol methods only)`);
     return;
   }
   throw new Error('MCP tool-call guard unexpectedly allowed invocation');

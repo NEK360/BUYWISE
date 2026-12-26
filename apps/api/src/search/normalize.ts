@@ -49,8 +49,8 @@ export function parseCommonOptions(body: Record<string, unknown>): CommonSearchO
   }
   return {
     ...(Array.isArray(sources) && sources.length ? { sources: sources as string[] } : {}),
-    // Stock-only is a server policy: client false/omission cannot disable it.
-    inStockOnly: true,
+    // Unknown availability remains visible by default; only an explicit user filter narrows upstream results.
+    inStockOnly: inStockOnly === true,
   };
 }
 

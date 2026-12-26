@@ -1,3 +1,5 @@
+import { MAX_SEARCH_DIAGNOSTIC_RECORDS, diagnosticSource, type OfferDiagnosticRecord, type OfferIntentRejectionReason } from './search/diagnostics.js';
+
 export type JsonObject = Record<string, unknown>;
 
 export type ProductIdentityInfo = {
@@ -23,6 +25,8 @@ export type NormalizedOffer = {
   // Additive fields (Stage 3): surfaced only when the upstream offer actually
   // reports them; null means "not reported", never an invented value.
   imageUrl: string | null;
+  /** Additional source-provided images; omitted when only one safe URL exists. */
+  images?: string[];
   rating: number | null;
   ratingCount: number | null;
   brand: string | null;
@@ -122,6 +126,49 @@ const httpsOnly = (value: string | null): string | null => {
   }
 };
 
+/**
+ * Image URLs are not product URLs: Yandex may expose the public image CDN as
+ * HTTP in an otherwise valid marketplace payload. Upgrade only that verified
+ * CDN host to HTTPS; reject every other HTTP host rather than allowing mixed
+ * content or guessing that an arbitrary host supports TLS.
+ */
+const IMAGE_URL_KEYS = new Set([
+  'url', 'src', 'href', 'original', 'original_url', 'originalurl', 'image_url', 'imageurl',
+  'large', 'medium', 'small', 'thumbnail', 'preview', 'cover', 'primary', 'content_url',
+  'contenturl', 'image_src', 'imagesrc', 'photo_url', 'photourl', 'image', 'images', 'gallery',
+  'pictures', 'photos', 'thumbnails',
+]);
+
+function collectImageUrls(...values: unknown[]): string[] {
+  const candidates: string[] = [];
+  const visit = (value: unknown, depth = 0): void => {
+    if (depth > 5 || value == null) return;
+    if (typeof value === 'string') { candidates.push(value); return; }
+    if (Array.isArray(value)) { for (const entry of value.slice(0, 24)) visit(entry, depth + 1); return; }
+    if (typeof value !== 'object') return;
+    for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+      if (IMAGE_URL_KEYS.has(key.toLocaleLowerCase('en-US'))) visit(nested, depth + 1);
+    }
+  };
+  for (const value of values) visit(value);
+
+  const unique = new Set<string>();
+  for (const value of candidates) {
+    if (!value.trim()) continue;
+    const raw = value.trim().startsWith('//') ? `https:${value.trim()}` : value.trim();
+    try {
+      const parsed = new URL(raw);
+      if (parsed.username || parsed.password) continue;
+      const path = parsed.pathname.toLocaleLowerCase('en-US');
+      if (/(?:blank|spacer|placeholder|no[-_]?image|missing|transparent|1x1)(?:[._/-]|$)/u.test(path)) continue;
+      if (parsed.protocol === 'http:' && ['avatars.mds.yandex.net', 'avatars.mdst.yandex.net'].includes(parsed.hostname.toLowerCase())) parsed.protocol = 'https:';
+      if (parsed.protocol !== 'https:') continue;
+      unique.add(parsed.toString());
+      if (unique.size >= 12) break;
+    } catch { /* Invalid, relative, or unsupported image values are not exposed. */ }
+  }
+  return [...unique];
+}
 const ratingValue = (value: unknown): number | null => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 5) return null;
   return value;
@@ -168,6 +215,7 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
     currency: str(evidenceRaw.currency) ?? '',
   } : null;
   const unitPriceUnit = str(item.unit_price_unit, item.unitPriceUnit);
+  const imageUrls = collectImageUrls(item.image, item.image_url, item.imageUrl, item.image_urls, item.imageUrls, item.images);
   return {
     id: [source.toLowerCase(), url ?? title.toLowerCase(), priceRub ?? 'unknown', index].join(':'),
     source,
@@ -178,7 +226,8 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
     inStock,
     observedAt,
     comparable: item.is_comparable === true || item.comparable === true,
-    imageUrl: httpsOnly(str(item.image_url, item.imageUrl)),
+    imageUrl: imageUrls[0] ?? null,
+    ...(imageUrls.length > 1 ? { images: imageUrls } : {}),
     rating: ratingValue(item.rating),
     ratingCount: countValue(item.rating_count ?? item.ratingCount),
     brand: str(item.brand),
@@ -201,13 +250,62 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
   };
 }
 
-export function collectOffers(payload: unknown): NormalizedOffer[] {
+export interface CollectedOffers {
+  offers: NormalizedOffer[];
+  /** Raw array position for each normalized offer; kept out of API DTOs. */
+  rawIndexByOffer: Map<NormalizedOffer, number>;
+  diagnostics: OfferDiagnosticRecord[];
+  diagnosticsTruncated: number;
+}
+
+export function collectOffersWithDiagnostics(payload: unknown): CollectedOffers {
   const root = asObject(payload);
-  if (!root) return [];
+  if (!root) return { offers: [], rawIndexByOffer: new Map(), diagnostics: [], diagnosticsTruncated: 0 };
   const items = Array.isArray(root.offers) ? root.offers : [];
-  const normalized = items.map((offer, index) => normalizeOffer(offer, index)).filter((offer): offer is NormalizedOffer => offer !== null);
+  const offers: NormalizedOffer[] = [];
+  const rawIndexByOffer = new Map<NormalizedOffer, number>();
+  const diagnostics: OfferDiagnosticRecord[] = [];
+  let diagnosticsSeen = 0;
   const seen = new Set<string>();
-  return normalized.filter((offer) => {
+  const pushDiagnostic = (record: OfferDiagnosticRecord): void => {
+    diagnosticsSeen += 1;
+    if (diagnostics.length < MAX_SEARCH_DIAGNOSTIC_RECORDS) diagnostics.push(record);
+  };
+  items.forEach((item, index) => {
+    const raw = asObject(item);
+    const rawTitle = raw ? str(raw.title, raw.name, raw.product_title, raw.product_name, raw.name_with_variant) : null;
+    const rawSource = raw
+      ? [raw.source, raw.marketplace, raw.store, raw.source_name].find((value) => typeof value === 'string' && value.trim().length > 0)
+      : null;
+    const rawCurrency = raw ? str(raw.currency) : null;
+    const rawPriceKind = raw ? str(raw.price_kind, raw.priceKind) : null;
+    const rawPriceValues = raw ? rawPriceKind !== null && rawPriceKind.toLowerCase() !== 'regular'
+      ? [raw.price_rub, raw.everyday_price_rub]
+      : [raw.price_rub, raw.everyday_price_rub, raw.price, raw.current_price_rub] : [];
+    const hasReportedPrice = !rawPriceValues.every((value) => value === undefined || value === null || value === '');
+    const priceOutcome: OfferDiagnosticRecord['priceOutcome'] = !hasReportedPrice ? 'missing'
+      : rawCurrency && !rubleCurrency(rawCurrency) ? 'not_rub'
+        : !rubleCurrency(rawCurrency) ? 'invalid'
+          : rawPriceValues.some((value) => price(value) !== null) ? 'valid_rub' : 'invalid';
+    const rawLink = raw ? str(raw.url, raw.product_url, raw.link, raw.href) : null;
+    const linkOutcome: OfferDiagnosticRecord['linkOutcome'] = !rawLink ? 'missing'
+      : httpsOnly(rawLink) ? 'valid_https' : 'rejected_non_https_or_credentialed';
+    const stock = raw ? (typeof raw.in_stock === 'boolean' ? raw.in_stock
+      : typeof raw.available === 'boolean' ? raw.available
+        : typeof raw.stock === 'boolean' ? raw.stock : null) : null;
+    const baseRecord = (code: OfferDiagnosticRecord['code'], stages: OfferDiagnosticRecord['stages'], priceRub: number | null = null): OfferDiagnosticRecord => ({
+      source: diagnosticSource(rawSource), index, category: null, stock, priceRub, priceOutcome, linkOutcome,
+      stages, code, rejectionReasons: code === 'accepted' ? [] : [code],
+    });
+    const offer = normalizeOffer(item, index);
+    if (!offer) {
+      pushDiagnostic(baseRecord('excluded_invalid_offer', {
+        title: rawTitle ? 'accepted' : 'rejected', offer: 'rejected', duplicate: 'not_evaluated',
+        intent: 'not_evaluated', stock: 'not_evaluated', category: 'not_evaluated',
+        price: priceOutcome, link: linkOutcome, final: 'rejected',
+      }));
+      return;
+    }
     const source = offer.source.toLocaleLowerCase('ru-RU');
     // Only collapse duplicates when the source supplies a listing URL or a
     // stable product/variant identifier. Equal titles and prices alone do not
@@ -217,12 +315,32 @@ export function collectOffers(payload: unknown): NormalizedOffer[] {
       : offer.productId
         ? `id:${offer.productId}|${offer.variantId ?? ''}|${offer.priceRub ?? ''}`
         : null;
-    if (listing === null) return true;
-    const key = `${source}|${listing}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
+    if (listing !== null) {
+      const key = `${source}|${listing}`;
+      if (seen.has(key)) {
+        const duplicate = baseRecord('excluded_duplicate', {
+          title: 'accepted', offer: 'accepted', duplicate: 'rejected', intent: 'not_evaluated',
+          stock: 'not_evaluated', category: 'not_evaluated', price: priceOutcome, link: linkOutcome, final: 'rejected',
+        }, offer.priceRub);
+        pushDiagnostic(duplicate);
+        return;
+      }
+      seen.add(key);
+    }
+    offers.push(offer);
+    rawIndexByOffer.set(offer, index);
+    const accepted = baseRecord('accepted', {
+      title: rawTitle ? 'accepted' : 'rejected', offer: 'accepted', duplicate: 'accepted', intent: 'not_evaluated',
+      stock: 'not_evaluated', category: 'not_evaluated', price: priceOutcome, link: linkOutcome, final: 'not_evaluated',
+    }, offer.priceRub);
+    if (offer.priceRub === null) accepted.priceCode = 'excluded_invalid_price';
+    pushDiagnostic(accepted);
   });
+  return { offers, rawIndexByOffer, diagnostics, diagnosticsTruncated: Math.max(0, diagnosticsSeen - diagnostics.length) };
+}
+
+export function collectOffers(payload: unknown): NormalizedOffer[] {
+  return collectOffersWithDiagnostics(payload).offers;
 }
 
 function sameListing(left: NormalizedOffer, right: NormalizedOffer): boolean {
@@ -236,7 +354,44 @@ function sameListing(left: NormalizedOffer, right: NormalizedOffer): boolean {
 export function promoteComparableOffer(offers: NormalizedOffer[], candidate: NormalizedOffer | null): NormalizedOffer[] {
   if (!candidate) return offers;
   const comparable = { ...candidate, comparable: true };
-  return [comparable, ...offers.filter((offer) => !sameListing(offer, candidate))];
+  const rest = offers.filter((offer) => !sameListing(offer, candidate));
+  if (rest.length === offers.length && !candidate.url && !candidate.productId) {
+    // Without a URL or ID sameListing cannot match the candidate to its own
+    // copy in `offers`. Drop exactly one field-for-field twin, never several.
+    const twin = rest.findIndex((offer) => !offer.url && !offer.productId
+      && offer.source === candidate.source && offer.title === candidate.title && offer.priceRub === candidate.priceRub
+      && offer.seller === candidate.seller && offer.variantId === candidate.variantId);
+    if (twin >= 0) rest.splice(twin, 1);
+  }
+  return [comparable, ...rest];
+}
+
+const PREFERRED_BRAND_TOKENS: Record<string, string[]> = {
+  Apple: ['apple', 'iphone', 'айфон'], Samsung: ['samsung', 'самсунг', 'galaxy', 'галакси'],
+  Xiaomi: ['xiaomi', 'сяоми', 'ксиоми', 'redmi', 'poco'], Huawei: ['huawei', 'хуавей'],
+  Honor: ['honor', 'хонор'], Google: ['google', 'pixel', 'пиксель'], Sony: ['sony', 'сони'],
+  Lenovo: ['lenovo', 'леново'], ASUS: ['asus', 'асус'], Bosch: ['bosch', 'бош'], LG: ['lg'],
+};
+
+/** Explain existing price/brand intent gates without recording requested values. */
+export function offerIntentRejectionReasons(
+  offer: NormalizedOffer,
+  maxPriceRub: number | null,
+  preferredBrands: string[],
+): OfferIntentRejectionReason[] {
+  const reasons: OfferIntentRejectionReason[] = [];
+  if (maxPriceRub !== null) {
+    if (offer.priceRub === null) reasons.push('budget_price_missing');
+    else if (offer.priceRub > maxPriceRub) reasons.push('budget_exceeded');
+  }
+  if (preferredBrands.length) {
+    const title = offer.title.toLocaleLowerCase('ru-RU');
+    const matchesPreferredBrand = preferredBrands.some((brand) =>
+      (PREFERRED_BRAND_TOKENS[brand] ?? [brand.toLowerCase()]).some((token) => title.includes(token)),
+    );
+    if (!matchesPreferredBrand) reasons.push('preferred_brand_mismatch');
+  }
+  return reasons;
 }
 
 export function filterOffers(
@@ -244,19 +399,7 @@ export function filterOffers(
   maxPriceRub: number | null,
   preferredBrands: string[],
 ): NormalizedOffer[] {
-  const brandTokens: Record<string, string[]> = {
-    Apple: ['apple', 'iphone', 'айфон'], Samsung: ['samsung', 'самсунг', 'galaxy', 'галакси'],
-    Xiaomi: ['xiaomi', 'сяоми', 'ксиоми', 'redmi', 'poco'], Huawei: ['huawei', 'хуавей'],
-    Honor: ['honor', 'хонор'], Google: ['google', 'pixel', 'пиксель'], Sony: ['sony', 'сони'],
-    Lenovo: ['lenovo', 'леново'], ASUS: ['asus', 'асус'], Bosch: ['bosch', 'бош'], LG: ['lg'],
-  };
-  return offers.filter((offer) => {
-    if (maxPriceRub !== null && offer.priceRub !== null && offer.priceRub > maxPriceRub) return false;
-    if (maxPriceRub !== null && offer.priceRub === null) return false;
-    if (!preferredBrands.length) return true;
-    const title = offer.title.toLocaleLowerCase('ru-RU');
-    return preferredBrands.some((brand) => (brandTokens[brand] ?? [brand.toLowerCase()]).some((token) => title.includes(token)));
-  });
+  return offers.filter((offer) => offerIntentRejectionReasons(offer, maxPriceRub, preferredBrands).length === 0);
 }
 
 export function findField(payload: unknown, ...keys: string[]): unknown {

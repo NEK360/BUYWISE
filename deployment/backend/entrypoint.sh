@@ -32,6 +32,21 @@ export PYTHONUNBUFFERED=1
 export PYTHONDONTWRITEBYTECODE=1
 export NODE_ENV="${NODE_ENV:-production}"
 
+# This backend image intentionally contains no Chrome/CDP runtime. Enforce the
+# public Wildberries HTTP API route before compare-mcp starts, overriding any
+# inherited Render Dashboard values that could re-enable DOM/CDP fallback.
+# WB_API_MODE=web prevents accidental use of the authenticated Seller API,
+# which only searches the configured seller catalog.
+export WB_TRANSPORT=api
+export WB_API_MODE=web
+export WB_DOM_FALLBACK=0
+
+# Free-tier mode: no Chrome/CDP runtime is present. Use only anonymous
+# HTTP comparison sources by default. MARKETPLACE_SOURCES may be overridden
+# explicitly by the service operator, but browser-only/hybrid sources will
+# remain unavailable unless a separate browser transport is provisioned.
+export MARKETPLACE_SOURCES="${MARKETPLACE_SOURCES:-wildberries,yandex_market,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,vkusvill,globus,magnit,auchan,metro,lavka,uteka,zdravcity,eapteka,chitaigorod,domlenta,baucenter,maxidom,plati,ggsel,wmcentre,funpay,playerok}"
+
 if [ "$MCP_HTTP_HOST" != "127.0.0.1" ]; then
   echo "ERROR: MCP_HTTP_HOST must stay 127.0.0.1 in the single-container backend (got: $MCP_HTTP_HOST)" >&2
   exit 1
@@ -76,6 +91,7 @@ on_signal() {
 trap on_signal TERM INT
 
 echo "buywise-backend: starting MCP ($MCP_BIN) on http://$MCP_HTTP_HOST:$MCP_HTTP_PORT$MCP_HTTP_PATH (loopback only)"
+echo "buywise-backend: Wildberries forced to public API; Chrome/CDP fallback disabled" >&2
 # shellcheck disable=SC2086: intentional word splitting for the test override
 $MCP_BIN &
 MCP_PID=$!

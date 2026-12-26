@@ -2,6 +2,7 @@ export type SearchMode = 'text' | 'photo' | 'link' | 'sku';
 export type ThemeMode = 'light' | 'dark' | 'system';
 export type ViewKey = 'home' | 'favorites' | 'cart' | 'profile' | 'history';
 export type MatchKind = 'exact' | 'similar' | 'alternative' | 'unknown';
+export type SearchCoverageStatus = 'complete' | 'truncated' | 'errors' | 'truncated_and_errors';
 
 /** Fields are taken from the current API response. Optional upstream fields stay optional. */
 export interface Offer {
@@ -73,6 +74,15 @@ export interface SearchResult {
   }>;
   complete: boolean;
   totalOffers: number;
+  coverageStatus?: SearchCoverageStatus;
+  upstreamTotalOffers?: number;
+  receivedOffers?: number;
+  upstreamOmittedOffers?: number;
+  normalizedOffers?: number;
+  acceptedOffers?: number;
+  rejectedOffers?: number;
+  returnedOffers?: number;
+  truncationRetries?: number;
   warnings: string[];
   checkedAt: string;
   intent?: { maxPriceRub: number | null; preferredBrands: string[] };
@@ -82,10 +92,36 @@ export interface SearchResult {
   savingsPct?: number | null;
 }
 
+export interface PriceDropNotification {
+  id: string;
+  offerKey: string;
+  offer: Offer;
+  source: string;
+  previousPriceRub: number;
+  newPriceRub: number;
+  dropRub: number;
+  checkedAt: string;
+}
+
+export interface CartPriceTracking {
+  enabled: boolean;
+  reason: string | null;
+  /** Initial normal RUB price captured when tracking was enabled. */
+  baselinePriceRub: number | null;
+  /** Last unconditionally confirmed normal RUB price. */
+  latestConfirmedPriceRub: number | null;
+  lastCheckedAt: string | null;
+  /** Also throttles failed attempts so unavailable sources are not hammered. */
+  lastAttemptAt: string | null;
+  lastError: string | null;
+  notifications: PriceDropNotification[];
+}
+
 export interface CartItem {
   offer: Offer;
   quantity: number;
   addedAt: string;
+  priceTracking?: CartPriceTracking;
 }
 
 export interface SearchHistoryItem {
@@ -129,4 +165,17 @@ export interface BasketResult {
   split_missing_items?: string[];
   split_savings_rub?: number | null;
   warnings?: string[];
+}
+
+
+/** Live offers returned for one selected marketplace in the cart view. */
+export interface BasketSourceOffersResponse {
+  source: string;
+  checkedAt: string;
+  items: Array<{
+    query: string;
+    offers: Offer[];
+    sourceOutcome?: SearchResult['sourceOutcomes'][number] | null;
+    error?: string;
+  }>;
 }

@@ -1,4 +1,4 @@
-import type { SearchMode } from './types';
+import type { Offer, SearchCoverageStatus, SearchMode } from './types';
 
 export interface SearchInput {
   mode: SearchMode;
@@ -13,11 +13,51 @@ export interface SearchApiRequest {
   payload: Record<string, string | string[] | boolean>;
 }
 
+export interface CoverageView {
+  label: string;
+  status: SearchCoverageStatus;
+  emptyState: 'no_offers_received' | 'no_relevant_offers' | null;
+}
+
+/** Consistent labels for full, truncated, failed, and empty-after-filter results. */
+export function searchCoverageView(input: {
+  coverageStatus?: SearchCoverageStatus;
+  complete?: boolean;
+  receivedOffers?: number;
+  acceptedOffers?: number;
+}): CoverageView {
+  const status = input.coverageStatus ?? (input.complete === true ? 'complete' : 'errors');
+  const label = status === 'complete' ? 'Полная выдача'
+    : status === 'truncated' ? 'Ответ усечён'
+      : status === 'truncated_and_errors' ? 'Усечение и ошибки источников' : 'Ошибки источников';
+  const emptyState = input.receivedOffers === 0 ? 'no_offers_received'
+    : input.receivedOffers !== undefined && input.receivedOffers > 0 && input.acceptedOffers === 0
+      ? 'no_relevant_offers' : null;
+  return { label, status, emptyState };
+}
+
+/** Build a real text query from only title and identity fields present on this offer. */
+export function buildSimilarProductQuery(offer: Pick<Offer, 'title' | 'brand' | 'article' | 'identity'>): string {
+  const title = offer.title.trim();
+  const titleKey = title.toLocaleLowerCase('ru-RU');
+  const parts = [title, offer.brand, offer.identity?.model, offer.article]
+    .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+    .map((part) => part.trim())
+    .filter((part, index) => index === 0 || !titleKey.includes(part.toLocaleLowerCase('ru-RU')));
+  const seen = new Set<string>();
+  return parts.filter((part) => {
+    const key = part.toLocaleLowerCase('ru-RU');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).join(' ');
+}
+
 /** Map the four existing UI modes to the API's existing routes and request keys. */
 export function buildSearchApiRequest(input: SearchInput): SearchApiRequest {
   const value = input.value.trim();
   let endpoint: string;
-  let payload: Record<string, string | string[]>;
+  let payload: SearchApiRequest['payload'];
   switch (input.mode) {
     case 'text':
       endpoint = '/api/search';

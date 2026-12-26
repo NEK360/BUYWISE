@@ -1,0 +1,64 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "query": {
+      "description": "What to price, in Russian — e.g. 'стиральная машина узкая' or 'iphone 15 128'.",
+      "maxLength": 200,
+      "minLength": 2,
+      "type": "string"
+    },
+    "per_source_limit": {
+      "default": 5,
+      "description": "How many offers to take from each marketplace.",
+      "maximum": 20,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "sources": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Restrict to specific marketplaces (wildberries, ozon, yandex_market, avito, taobao, megamarket, lamoda, dns, citilink, aliexpress, regard, compday, bit28, mvideo, eldorado, priceru, youla, kns, nix, onlinetrade, vkusvill, globus, magnit, lenta, auchan, metro, pyaterochka, perekrestok, av, dixy, lavka, yandex_eda, uteka, zdravcity, eapteka, apteka, chitaigorod, petrovich, vseinstrumenti, goldapple, domlenta, baucenter, maxidom, lemanapro, plati, ggsel, wmcentre, funpay, playerok) or @category presets (e.g. '@hardware', '@electronics'). Omit to query all."
+    },
+    "in_stock_only": {
+      "default": false,
+      "description": "Rank only offers whose marketplace explicitly reports them in stock.",
+      "type": "boolean"
+    },
+    "sort_by": {
+      "default": "price",
+      "description": "Ranking basis: 'price' (everyday RUB total, default) or 'unit_price' (RUB per kg/l/pcs).",
+      "enum": [
+        "price",
+        "unit_price"
+      ],
+      "type": "string"
+    },
+    "eur_rub_rate": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "EUR/RUB rate for pre-2027 cross-border duty; falls back to COMPARE_EUR_RUB_RATE."
+    }
+  },
+  "required": [
+    "query"
+  ],
+  "type": "object"
+}

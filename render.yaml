@@ -33,3 +33,7 @@ services:
         value: "true"
       - key: LOG_LEVEL
         value: info
+      # Keep the free backend on anonymous HTTP-only sources; CDP/hybrid
+      # sources need a browser service and are deliberately excluded.
+      - key: MARKETPLACE_SOURCES
+        value: wildberries,yandex_market,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,vkusvill,globus,magnit,auchan,metro,lavka,uteka,zdravcity,eapteka,chitaigorod,domlenta,baucenter,maxidom,plati,ggsel,wmcentre,funpay,playerok

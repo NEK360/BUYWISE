@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Linking, Pressable, ScrollView, Share, Text, useWindowDimensions, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,7 +13,7 @@ import { AddToCartButton } from '../../components/AddToCartButton';
 import { GlassContainer } from '../../components/GlassContainer';
 import { EmptyState } from '../../components/EmptyState';
 import { Icon } from '../../components/Icon';
-import { useShopStore } from '../../stores/useShopStore';
+import { MAX_CART_ITEMS, useShopStore } from '../../stores/useShopStore';
 import { useSearchStore } from '../../stores/useSearchStore';
 import { httpsUrlOrNull } from '../../api/mappers';
 import type { Offer } from '../../types/offer';
@@ -27,6 +28,8 @@ function findOffer(stableKey: string): Offer | undefined {
   if (fromFav) return fromFav;
   const fromCart = shop.cart.find((c) => c.stableKey === decoded);
   if (fromCart) return fromCart;
+  const fromViewed = shop.viewedOffers.find((o) => o.stableKey === decoded);
+  if (fromViewed) return fromViewed;
   return undefined;
 }
 
@@ -40,8 +43,13 @@ export function ProductDetailsScreen() {
   const offer = id ? findOffer(id) : undefined;
   const toggleFavorite = useShopStore((s) => s.toggleFavorite);
   const addToCart = useShopStore((s) => s.addToCart);
+  const cart = useShopStore((s) => s.cart);
+  const isInCart = Boolean(offer && cart.some((item) => item.stableKey === offer.stableKey));
+  const cartIsFull = cart.length >= MAX_CART_ITEMS;
   const isFav = useShopStore((s) => (offer ? s.favorites.some((f) => f.stableKey === offer.stableKey) : false));
   const allOffers = useSearchStore((s) => s.result?.offers ?? []);
+  const addViewedOffer = useShopStore((s) => s.addViewedOffer);
+  useEffect(() => { if (offer) addViewedOffer(offer); }, [offer?.stableKey, addViewedOffer]);
 
   const { colors, typography, spacing, radii } = theme;
 
@@ -81,7 +89,7 @@ export function ProductDetailsScreen() {
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 118 + insets.bottom }}>
         <View style={{ paddingHorizontal: spacing.screen }}>
           <View style={{ borderRadius: radii.xl, overflow: 'hidden', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}>
-            <ProductGallery images={images} storeUrl={storeUrl} width={window.width - spacing.screen * 2 - 2} height={Math.min(360, Math.max(280, window.width * 0.88))} radius={radii.xl} />
+            <ProductGallery images={images} storeUrl={storeUrl} width={window.width - spacing.screen * 2 - 2} height={Math.min(420, Math.max(260, window.width * 0.9))} radius={radii.xl} />
           </View>
 
           <View style={{ marginTop: spacing.lg }}>
@@ -112,14 +120,7 @@ export function ProductDetailsScreen() {
             {offer.identity?.gtin ? <Fact label="GTIN" value={offer.identity.gtin} /> : null}
             {offer.currency && offer.priceNative != null ? <Fact label="Цена источника" value={`${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(offer.priceNative)} ${offer.currency.toUpperCase()} (не в RUB-ранжировании)`} /> : null}
             {offer.priceWithSubscriptionRub != null ? <Fact label="Цена при подписке" value={`${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(offer.priceWithSubscriptionRub)} ₽`} /> : null}
-            {offer.unitPriceRub != null && offer.unitPriceUnit ? <Fact label="Цена за единицу" value={`${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(offer.unitPriceRub)} ₽/${offer.unitPriceUnit}`} /> : null}
-            <Fact
-              label="Наличие"
-              value={offer.inStock === null || offer.inStock === undefined ? 'Неизвестно' : offer.inStock ? 'В наличии у магазина' : 'Нет в наличии'}
-            />
-            {offer.deliveryText ? <Fact label="Доставка" value={offer.deliveryText} /> : null}
-            {offer.observedAt ? <Fact label="Цена проверена" value={formatWhen(offer.observedAt)} /> : null}
-          </View>
+            {offer.unitPriceRub != null && offer.unitPriceUnit ? <Fact label="Цена за единицу" value={`${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(offer.unitPriceRub)} ₽/${offer.unitPriceUnit}`} /> : null}{offer.deliveryText ? <Fact label="Доставка" value={offer.deliveryText} /> : null}</View>
 
           <Text style={[typography.caption, { marginTop: spacing.md }]}>
             Цена и наличие могут измениться на странице магазина. BUYWISE не оформляет покупку за вас — кнопка ниже
@@ -155,7 +156,7 @@ export function ProductDetailsScreen() {
                     </Text>
                   </View>
                   <PriceLabel value={o.priceRub} size="md" />
-                  <AddToCartButton label="В корзину" onPress={() => addToCart(o)} />
+                  <AddToCartButton label={cart.some((item) => item.stableKey === o.stableKey) ? 'В корзине' : cartIsFull ? 'Лимит 15' : 'В корзину'} disabled={cart.some((item) => item.stableKey === o.stableKey) || cartIsFull} onPress={() => addToCart(o)} />
                 </View>
               ))}
             </View>
@@ -178,7 +179,7 @@ export function ProductDetailsScreen() {
             <PriceLabel value={offer.priceRub} size="md" />
             <Text style={typography.caption} numberOfLines={1}>Цена предложения</Text>
           </View>
-          <AddToCartButton label="В корзину" accessibilityLabel="В корзину BUYWISE" onPress={() => addToCart(offer)} />
+          <AddToCartButton label={isInCart ? 'В корзине' : cartIsFull ? 'Лимит 15' : 'В корзину'} accessibilityLabel={isInCart ? 'Товар уже в корзине' : cartIsFull ? 'Лимит корзины — 15 товаров' : 'В корзину BUYWISE'} disabled={isInCart || cartIsFull} onPress={() => addToCart(offer)} />
           {storeUrl ? <Pressable accessibilityRole="button" accessibilityLabel="Купить в магазине" onPress={openStore} style={{ minHeight: 46, paddingHorizontal: spacing.md, borderRadius: radii.md, backgroundColor: colors.accent, flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text style={[typography.buttonMd, { color: colors.onAccent }]}>В магазин</Text><Icon name="external" size={18} color={colors.onAccent} /></Pressable> : null}
         </GlassContainer>
       </View>
@@ -198,8 +199,3 @@ function Fact({ label, value }: { label: string; value: string }) {
   );
 }
 
-function formatWhen(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-}

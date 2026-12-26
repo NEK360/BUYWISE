@@ -93,17 +93,17 @@ test('synthetic DOM end-to-end: compare, duplicate quantity guard, error recover
 
     // Add two fixture offers through the real browser UI before comparing.
     await act(async () => {
-      const favoritesNav = [...dom.window.document.querySelectorAll('.desktop-nav button')].find((button) => button.textContent?.trim().startsWith('Избранное'));
+      const favoritesNav = [...dom.window.document.querySelectorAll('.header-nav-actions button')].find((button) => button.textContent?.trim().startsWith('Избранное'));
       assert.ok(favoritesNav);
       favoritesNav.click();
       await turn();
       for (const offer of [itemA, itemB]) {
         const card = [...dom.window.document.querySelectorAll('article.offer-card')].find((node) => node.textContent?.includes(offer.title));
         assert.ok(card);
-        card.querySelector<HTMLButtonElement>('.add-cart-button')!.click();
+        card.querySelector<HTMLButtonElement>('.card-cart-fab')!.click();
         await turn();
       }
-      const cartNav = [...dom.window.document.querySelectorAll('.desktop-nav button')].find((button) => button.textContent?.trim().startsWith('Корзина'));
+      const cartNav = [...dom.window.document.querySelectorAll('.header-nav-actions button')].find((button) => button.textContent?.trim().startsWith('Корзина'));
       assert.ok(cartNav);
       cartNav.click();
       await turn();
@@ -124,43 +124,42 @@ test('synthetic DOM end-to-end: compare, duplicate quantity guard, error recover
 
     // Scenario 2: add the same saved real-offer object again through the Add-to-cart UI.
     await act(async () => {
-      const favoritesNav = [...dom.window.document.querySelectorAll('.desktop-nav button')].find((button) => button.textContent?.trim().startsWith('Избранное'));
+      const favoritesNav = [...dom.window.document.querySelectorAll('.header-nav-actions button')].find((button) => button.textContent?.trim().startsWith('Избранное'));
       assert.ok(favoritesNav);
       favoritesNav.click();
       await turn();
-      const addAgain = dom.window.document.querySelector<HTMLButtonElement>('.add-cart-button');
+      const addAgain = dom.window.document.querySelector<HTMLButtonElement>('.card-cart-fab');
       assert.ok(addAgain);
       addAgain.click();
       await turn();
-      const cartNav = [...dom.window.document.querySelectorAll('.desktop-nav button')].find((button) => button.textContent?.trim().startsWith('Корзина'));
+      const cartNav = [...dom.window.document.querySelectorAll('.header-nav-actions button')].find((button) => button.textContent?.trim().startsWith('Корзина'));
       assert.ok(cartNav);
       cartNav.click();
       await turn();
     });
     const repeatedLine = [...dom.window.document.querySelectorAll('article.cart-line')].find((line) => line.textContent?.includes(itemA.title));
-    assert.equal(repeatedLine?.querySelector('.quantity-control span')?.textContent, '2');
+    assert.ok(repeatedLine, 'the original saved listing remains in the cart');
+    assert.equal(JSON.parse(dom.window.localStorage.getItem('buywise-cart-v2') ?? '[]').find((entry: { offer: Offer }) => entry.offer.id === itemA.id)?.quantity, 1);
+    assert.equal(repeatedLine.querySelector('.quantity-control'), null, 'cart rows do not expose quantity controls');
+    assert.equal(repeatedLine.querySelector('.line-total'), null, 'cart rows do not show quantity-dependent totals');
+    assert.ok(repeatedLine.querySelector('.cart-buy-action .cart-buy-link'), 'the buy action stays available');
+    assert.ok(repeatedLine.querySelector('.cart-item-select input[type="checkbox"]'), 'the item can be selected for comparison');
+    assert.ok(repeatedLine.querySelector('.remove-line'), 'delete has its own action outside the buy link');
+    assert.equal(compareButton(dom.window.document).disabled, false, 'a one-unit cart remains comparable');
 
-    // Scenario 3: quantity remains a single user basket line; comparison refuses
-    // to expand it into duplicate search queries and leaves the saved cart intact.
-    const callsBeforeQuantityAttempt = requests.length;
-    await act(async () => { compareButton(dom.window.document).click(); await turn(); });
-    assert.equal(requests.length, callsBeforeQuantityAttempt, 'quantity > 1 must be rejected before fetch');
-    assert.match(dom.window.document.body.textContent ?? '', /не поддерживает количество больше одной единицы/i);
-    assert.ok(dom.window.document.querySelector('[role="alert"]'), 'validation errors are exposed as an alert');
-    assert.match(dom.window.document.body.textContent ?? '', /Тестовая кофемашина/);
-    assert.match(dom.window.localStorage.getItem('buywise-cart-v2') ?? '', /"quantity":2/);
+    // A duplicate Add-to-cart action is idempotent and a one-unit-per-title basket remains comparable.
+    await act(async () => { compareButton(dom.window.document).click(); await turn(); await turn(); });
+    assert.equal(requests.length, 2, 'the duplicate listing remains a single cart item and comparison proceeds');
+    assert.match(dom.window.document.body.textContent ?? '', /Частичное покрытие/);
 
-    // Scenario 8: API failure is visible and does not remove the saved items;
-    // a subsequent attempt succeeds.
-    await act(async () => {
-      const decrease = dom.window.document.querySelector<HTMLButtonElement>(`button[aria-label="Уменьшить количество ${itemA.title}"]`);
-      assert.ok(decrease);
-      decrease.click();
-      await turn();
-    });
+    // Scenario 8: API failure is visible and does not remove the saved items.
     compareResponse = async () => jsonResponse({ error: 'fixture API failure', code: 'marketplace_unavailable' }, 502);
     await act(async () => { compareButton(dom.window.document).click(); await turn(); await turn(); });
     assert.match(dom.window.document.body.textContent ?? '', /fixture API failure/);
+    assert.match(dom.window.localStorage.getItem('buywise-cart-v2') ?? '', /Тестовый кофе/);
+    compareResponse = async () => jsonResponse({ error: 'Too many requests', code: 'rate_limit_exceeded' }, 429);
+    await act(async () => { compareButton(dom.window.document).click(); await turn(); await turn(); });
+    assert.match(dom.window.document.body.textContent ?? '', /Слишком много запросов на сравнение корзины/i);
     assert.match(dom.window.localStorage.getItem('buywise-cart-v2') ?? '', /Тестовый кофе/);
     compareResponse = async () => { throw new DOMException('Request timed out', 'TimeoutError'); };
     await act(async () => { compareButton(dom.window.document).click(); await turn(); await turn(); });
@@ -181,12 +180,12 @@ test('synthetic DOM end-to-end: compare, duplicate quantity guard, error recover
     let resolveDelayed!: (response: Response) => void;
     compareResponse = () => new Promise<Response>((resolve) => { resolveDelayed = resolve; });
     await act(async () => { compareButton(dom.window.document).click(); compareButton(dom.window.document).click(); await turn(); });
-    assert.equal(requests.length, 7, 'rapid repeated clicks must not create concurrent duplicate requests');
+    assert.equal(requests.length, 9, 'rapid repeated clicks must not create concurrent duplicate requests');
     assert.equal(compareButton(dom.window.document).disabled, true, 'loading state disables the compare control');
-    const quantityControl = dom.window.document.querySelector<HTMLButtonElement>(`button[aria-label="Увеличить количество ${itemA.title}"]`);
-    assert.ok(quantityControl);
-    quantityControl.focus();
-    assert.equal(dom.window.document.activeElement, quantityControl, 'native quantity buttons are keyboard-focusable');
+    const buyAction = dom.window.document.querySelector<HTMLAnchorElement>(`article.cart-line .cart-buy-action a.cart-buy-link`);
+    assert.ok(buyAction);
+    buyAction.focus();
+    assert.equal(dom.window.document.activeElement, buyAction, 'buy action remains keyboard-focusable');
     await act(async () => {
       const remove = dom.window.document.querySelector<HTMLButtonElement>(`button[aria-label="Удалить ${itemB.title}"]`);
       assert.ok(remove);

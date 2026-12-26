@@ -18,6 +18,16 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run typecheck --workspace @buywise/mobile
+      # Validate native Metro bundles and bundled icon/asset paths without
+      # requiring EAS credentials or submitting anything to the stores.
+      - name: Export Expo iOS bundle (preview API)
+        run: npm run export:ios --workspace @buywise/mobile
+        env:
+          EXPO_PUBLIC_BUYWISE_API_URL: https://buywise-api-w3cw.onrender.com
+      - name: Export Expo Android bundle (preview API)
+        run: npm run export:android --workspace @buywise/mobile
+        env:
+          EXPO_PUBLIC_BUYWISE_API_URL: https://buywise-api-w3cw.onrender.com
       - run: npm run build
       - run: VITE_API_BASE_URL=https://api.example.com npm run build --workspace @buywise/web
       - run: VITE_API_BASE_URL=https://example.com/api npm run build --workspace @buywise/web
@@ -26,6 +36,21 @@ jobs:
       # see docs/architecture/MOBILE_ARCHITECTURE.md section 10. Keep this
       # unscoped so new advisories fail loudly.
       - run: npm audit --audit-level=moderate
+      - name: Validate free-tier HTTP-only marketplace allowlist
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh -n deployment/backend/entrypoint.sh
+          default_sources="$(sed -n 's/^export MARKETPLACE_SOURCES="\${MARKETPLACE_SOURCES:-\([^}]*\)}"$/\1/p' deployment/backend/entrypoint.sh)"
+          blueprint_sources="$(sed -n '/- key: MARKETPLACE_SOURCES/{n;s/^[[:space:]]*value: //p;}' render.yaml)"
+          test -n "$default_sources"
+          test "$default_sources" = "$blueprint_sources"
+          test "$(awk -F, '{print NF}' <<< "$default_sources")" = "29"
+          for source in ozon lamoda yandex_eda avito taobao megamarket dns citilink aliexpress cian onlinetrade lenta pyaterochka perekrestok av dixy apteka petrovich vseinstrumenti goldapple lemanapro; do
+            case ",${default_sources}," in
+              *",${source},"*) echo "Browser-backed source unexpectedly enabled: ${source}" >&2; exit 1 ;;
+            esac
+          done
       - name: Build Hostiman static package for the proposed API origin
         run: |
           VITE_API_BASE_URL=https://api.buywise.ru npm run build --workspace @buywise/web

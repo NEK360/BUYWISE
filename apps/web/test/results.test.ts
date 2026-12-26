@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyResultFilters, groupResultOffers } from '../src/results.ts';
+import { productImageStateKey } from '../src/productImages.ts';
 import type { Offer, ResultFilters } from '../src/types.ts';
 
 const offer = (id: string, values: Partial<Offer> = {}): Offer => ({
@@ -32,6 +33,48 @@ test('does not infer exact identity from upstream comparable ranking', () => {
   assert.deepEqual(results.alternatives, []);
   assert.deepEqual(results.others.map((item) => item.id), ['comparable', 'unknown']);
   assert.equal(results.classified, false);
+});
+
+test('default relevance order puts loaded photos first, unresolved candidates next, and absent or failed photos last stably', () => {
+  const firstNoPhoto = offer('no-1');
+  const loaded = offer('loaded', { imageUrl: 'https://cdn.example/loaded.jpg' });
+  const pending = offer('pending', { imageUrl: 'https://cdn.example/pending.jpg' });
+  const failed = offer('failed', { imageUrl: 'https://cdn.example/failed.jpg' });
+  const photoState = {
+    [productImageStateKey(loaded)]: 'loaded' as const,
+    [productImageStateKey(failed)]: 'unavailable' as const,
+  };
+  const source = [firstNoPhoto, pending, loaded, failed, offer('no-2')];
+  const sorted = applyResultFilters(source, filters(), photoState);
+  assert.deepEqual(sorted.map((item) => item.id), ['loaded', 'pending', 'no-1', 'failed', 'no-2']);
+  assert.equal(sorted.length, source.length, 'offers without a usable image remain in results');
+});
+
+test('explicit ascending and descending price sorts take precedence over image state', () => {
+  const pricedNoImage = offer('price-300', { priceRub: 300 });
+  const expensiveWithPhoto = offer('price-900', { priceRub: 900, imageUrl: 'https://cdn.example/good.jpg' });
+  const middle = offer('price-600', { priceRub: 600 });
+  const source = [expensiveWithPhoto, pricedNoImage, middle];
+  const photoState = { [productImageStateKey(expensiveWithPhoto)]: 'loaded' as const };
+  assert.deepEqual(applyResultFilters(source, filters({ sort: 'price-asc' }), photoState).map((item) => item.id), ['price-300', 'price-600', 'price-900']);
+  assert.deepEqual(applyResultFilters(source, filters({ sort: 'price-desc' }), photoState).map((item) => item.id), ['price-900', 'price-600', 'price-300']);
+});
+
+test('photo sorting never changes the server-provided match groups', () => {
+  const similarNoPhoto = offer('s', { matchKind: 'similar' });
+  const exactPhoto = offer('e', { matchKind: 'exact', imageUrl: 'https://cdn.example/e.jpg' });
+  const sorted = applyResultFilters([similarNoPhoto, exactPhoto], filters(), { [productImageStateKey(exactPhoto)]: 'loaded' });
+  const groups = groupResultOffers(sorted);
+  assert.deepEqual(groups.exact.map((item) => item.id), ['e']);
+  assert.deepEqual(groups.similar.map((item) => item.id), ['s']);
+});
+
+test('shows unverified availability by default but can restrict to confirmed stock', () => {
+  const available = offer('available', { inStock: true });
+  const uncertain = offer('uncertain', { inStock: null });
+  const unavailable = offer('unavailable', { inStock: false });
+  assert.deepEqual(applyResultFilters([available, uncertain, unavailable], filters()).map((item) => item.id), ['available', 'uncertain']);
+  assert.deepEqual(applyResultFilters([available, uncertain, unavailable], filters({ inStockOnly: true })).map((item) => item.id), ['available']);
 });
 
 test('filters only supplied prices, stock values and observed source names, then sorts available prices', () => {
