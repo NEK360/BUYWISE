@@ -138,10 +138,15 @@ describe('CartScreen', () => {
       ],
       single_store_totals: [{ source: 'Wildberries', complete_coverage: false, total_rub: 1000, matched_items: [wbPriced.title], missing_items: [ozonPriced.title] }],
     });
+    const comparisonOffer = {
+      ...wbPriced,
+      imageUrl: 'https://cdn.example/shoes/wb-1.jpg',
+      images: ['https://cdn.example/shoes/wb-1.jpg'],
+    };
     const sourceOffers = jest.spyOn(apiClient, 'basketSourceOffers').mockResolvedValue({
       source: 'Wildberries', checkedAt: '2026-12-26T14:00:00.000Z',
       items: [
-        { query: wbPriced.title, offers: [wbPriced], sourceOutcome: null },
+        { query: wbPriced.title, offers: [comparisonOffer], sourceOutcome: null },
         { query: ozonPriced.title, offers: [], sourceOutcome: null },
       ],
     });
@@ -167,7 +172,9 @@ describe('CartScreen', () => {
       expect(await screen.findByText('Предложения по площадкам')).toBeTruthy();
       const router = useRouter() as unknown as { push: jest.Mock };
       await fireEvent.press(screen.getByLabelText('Открыть товар'));
-      expect(router.push).toHaveBeenCalledWith(`/product/${encodeURIComponent(wbPriced.stableKey)}`);
+      await fireEvent.press(screen.getByLabelText(wbPriced.title));
+      expect(router.push).toHaveBeenCalledTimes(2);
+      expect(router.push).toHaveBeenLastCalledWith(`/product/${encodeURIComponent(wbPriced.stableKey)}`);
       expect(useShopStore.getState().viewedOffers.some((offer) => offer.stableKey === wbPriced.stableKey)).toBe(true);
     } finally {
       compare.mockRestore();
