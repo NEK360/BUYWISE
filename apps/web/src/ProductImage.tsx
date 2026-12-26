@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, PackageSearch } from 'lucide-react';
-import { productImageUrls, type ProductImageAvailability } from './productImages';
+import { productImageGalleryUrls, productImageUrls, type ProductImageAvailability } from './productImages';
 import type { Offer } from './types';
 
 type Props = {
@@ -23,6 +23,7 @@ export function ProductImage({
 }: Props) {
   const urls = useMemo(() => productImageUrls(offer), [offer.imageUrl, offer.images]);
   const signature = urls.join('\n');
+  const galleryUrls = useMemo(() => productImageGalleryUrls(offer), [signature]);
   const [index, setIndex] = useState(0);
   const [failed, setFailed] = useState<Set<number>>(() => new Set());
   const [yandexOriginReferrerUrl, setYandexOriginReferrerUrl] = useState<string | null>(null);
@@ -55,11 +56,19 @@ export function ProductImage({
       availabilityCallback.current?.('unavailable');
     }
   };
+  const gallerySourceUrl = (value: string | undefined) => {
+    if (!value || !value.endsWith('/optimize')) return value;
+    const original = value.slice(0, -'/optimize'.length) + '/orig';
+    return urls.includes(original) ? original : value;
+  };
+  const galleryIndex = galleryUrls.indexOf(gallerySourceUrl(current) ?? '');
   const move = (direction: -1 | 1) => {
-    if (urls.length < 2) return;
-    for (let offset = 1; offset <= urls.length; offset += 1) {
-      const candidate = (index + direction * offset + urls.length * 2) % urls.length;
-      if (!failed.has(candidate)) {
+    if (galleryUrls.length < 2) return;
+    const currentGalleryIndex = galleryIndex >= 0 ? galleryIndex : 0;
+    for (let offset = 1; offset <= galleryUrls.length; offset += 1) {
+      const candidateUrl = galleryUrls[(currentGalleryIndex + direction * offset + galleryUrls.length * 2) % galleryUrls.length];
+      const candidate = urls.indexOf(candidateUrl);
+      if (candidate >= 0 && !failed.has(candidate)) {
         setIndex(candidate);
         return;
       }
@@ -77,10 +86,10 @@ export function ProductImage({
     {interactive && onClick
       ? <button type="button" className="product-image-trigger" onClick={onClick} aria-label={`Открыть карточку товара: ${offer.title}`}>{contents}</button>
       : contents}
-    {gallery && urls.length > 1 && current && <>
+    {gallery && galleryUrls.length > 1 && current && <>
       <button type="button" className="gallery-arrow gallery-prev" onClick={() => move(-1)} aria-label="Предыдущее фото"><ChevronLeft size={19} /></button>
       <button type="button" className="gallery-arrow gallery-next" onClick={() => move(1)} aria-label="Следующее фото"><ChevronRight size={19} /></button>
-      <span className="gallery-count">{index + 1} / {urls.length}</span>
+      <span className="gallery-count">{(galleryIndex >= 0 ? galleryIndex : 0) + 1} / {galleryUrls.length}</span>
     </>}
   </div>;
 }
