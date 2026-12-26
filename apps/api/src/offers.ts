@@ -324,7 +324,7 @@ export function collectOffersWithDiagnostics(payload: unknown): CollectedOffers 
     const contentFingerprint = listing === null && offer.priceRub !== null
       ? [
         'content',
-        offer.title.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е').replace(/\\s+/gu, ' ').trim(),
+        offer.title.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е').replace(/\s+/gu, ' ').trim(),
         String(offer.priceRub),
         (offer.seller ?? '').toLocaleLowerCase('ru-RU').trim(),
         offer.inStock === null ? 'unknown' : String(offer.inStock),
