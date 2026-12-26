@@ -915,6 +915,9 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
     } catch (cause) {
       if (!(cause instanceof DOMException && cause.name === 'AbortError') && !controller.signal.aborted
         && generation === requestGeneration.current) {
+        // Keep a failed query in the finite queue so the manual button can retry it.
+        if (!queryQueue.current.includes(query)) queryQueue.current.unshift(query);
+        setHasMore(queryQueue.current.length > 0);
         setError(cause instanceof Error ? cause.message : 'Не удалось загрузить товары.');
       }
     } finally {
@@ -994,7 +997,7 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
       {loading
         ? <span className="discovery-feed-loading"><CatLoader size={48} />Загружаем товары из магазинов…</span>
         : hasMore
-          ? <button type="button" className="secondary-button" onClick={() => void loadNextRef.current()}>Загрузить ещё рекомендации <ArrowDownUp size={15} /></button>
+          ? <button type="button" className="secondary-button" onClick={() => void loadNextRef.current()}>Загрузить ещё <ArrowDownUp size={15} /></button>
           : <p>{items.length ? 'Показаны все новые предложения, которые удалось получить по текущей подборке. Выполните новый поиск, чтобы расширить рекомендации.' : 'Пока нет новых предложений от доступных магазинов.'}</p>}
       {completedQueries > 0 && <small>Проверено поисковых запросов: {completedQueries} · уникальных карточек: {items.length}</small>}
     </div>
