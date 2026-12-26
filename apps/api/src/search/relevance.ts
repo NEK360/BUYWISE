@@ -1,6 +1,23 @@
 import type { NormalizedOffer } from '../offers.js';
 
+
 type CategoryRule = { positive: RegExp; negative: RegExp };
+
+// These catalogues are useful for digital goods or books, but do not sell
+// the physical product categories that BUYWISE explicitly understands.
+// Do not use this guard for untyped/free-form searches.
+const DIGITAL_ONLY_SOURCE_KEYS = new Set([
+  'playerok', 'ggsel', 'wmcentre', 'funpay', 'plati',
+]);
+const BOOK_CATALOG_SOURCE_KEYS = new Set([
+  'chitaigorod', 'читайгород',
+]);
+
+function sourceIsIncompatibleWithCategory(offer: NormalizedOffer, productType: string): boolean {
+  if (!CATEGORY_RULES[productType]) return false;
+  const sourceKey = offer.source.toLocaleLowerCase('ru-RU').replace(/[^\\p{L}\\p{N}]+/gu, '');
+  return DIGITAL_ONLY_SOURCE_KEYS.has(sourceKey) || BOOK_CATALOG_SOURCE_KEYS.has(sourceKey);
+}
 
 const NON_PRODUCT_MENTION = /(?:обзор\p{L}*|reviews?|инструкц\p{L}*|руководств\p{L}*|manuals?|guides?|презентац\p{L}*|макет\p{L}*|фото\p{L}*|photos?|изображен\p{L}*|постер\p{L}*|плакат\p{L}*|wallpapers?|digital\s+(?:file|download|item|goods|key)|pdf|\b(?:book|books|isbn|ebook|kindle|steam|dlc|activation|inventor|founder|author|biograph(?:y|ies)|memoirs?)\b|history\s+of|книг\p{L}*|изобретател\p{L}*|истори\p{L}*|основател\p{L}*|биограф\p{L}*|мемуар\p{L}*|автор\p{L}*|издател\p{L}*|isbn|страниц\p{L}*|код\s+(?:активац\p{L}*|доступ\p{L}*)|активационн\p{L}*\s+код|activation\s+code|(?:игров\p{L}*|game|gaming|virtual)\s+(?:item|goods|предмет\p{L}*|товар\p{L}*|ключ\p{L}*|код\p{L}*|аккаунт\p{L}*|валют\p{L}*)|цифров\p{L}*\s+(?:товар\p{L}*|предмет\p{L}*|ключ\p{L}*|код\p{L}*|file|item|goods)|виртуальн\p{L}*\s+(?:товар\p{L}*|предмет\p{L}*|ключ\p{L}*|код\p{L}*))/iu;
 
@@ -63,6 +80,7 @@ export function diagnoseProductCategory(offer: NormalizedOffer, productType: str
   if (productType === 'cosmetics' && !faceCreamRequested) return 'accepted';
   const rule = CATEGORY_RULES[productType];
   if (!rule) return 'accepted';
+  if (sourceIsIncompatibleWithCategory(offer, productType)) return 'excluded_category_negative';
   if (NON_PRODUCT_MENTION.test(text)) return 'excluded_category_negative';
 
   // When the user names an iPhone generation, a generic brand-only listing
