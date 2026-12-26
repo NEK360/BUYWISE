@@ -34,6 +34,10 @@ const CATEGORY_RULES: Record<string, CategoryRule> = {
     positive: /(?:крем\p{L}*\s+(?:для\s+лица|лицевой)|face\s+creams?)/iu,
     negative: /(?:крем\p{L}*\s+(?:для\s+(?:рук|тела|ног)|для\s+загара)|гель\p{L}*|сыворотк\p{L}*|маск\p{L}*|лосьон\p{L}*|тоник\p{L}*|тональн\p{L}*|скраб\p{L}*|помад\p{L}*|набор\p{L}*\s+косметик)/iu,
   },
+  coffee_machine: {
+    positive: /(?:^|[^\p{L}\p{N}])(?:кофемашин\p{L}*|кофевар\p{L}*|кофейная\s+машин\p{L}*|coffee\s+machines?|espresso\s+machines?|espresso\s+makers?)(?=$|[^\p{L}\p{N}])/iu,
+    negative: /(?:антинакипин|декальцин|descaler|средств\p{L}*\s+(?:от|для)\s+накип\p{L}*|очистител\p{L}*|чистящ\p{L}*\s+(?:средств\p{L}*|таблетк\p{L}*)|таблетк\p{L}*\s+для\s+очистк\p{L}*|фильтр\p{L}*|запчаст\p{L}*|ремонт\p{L}*|насадк\p{L}*|кружк\p{L}*|турк\p{L}*|френч[- ]?пресс\p{L}*|кофемолк\p{L}*|зерн\p{L}*\s+кофе|coffee\s+(?:beans?|filters?|grinders?|accessories|cleaners?))/iu,
+  },
   tire: {
     positive: /(?:^|[^\p{L}\p{N}])(?:автомобильн\p{L}*\s+шин\p{L}*|шин(?:а|ы|у|ой|е|ам|ами|ах)|покрышк\p{L}*|tires?|tyres?|(?:michelin\s+(?:pilot\s+sport|primacy|crossclimate|x-ice|energy|alpin)|nokian\s+(?:hakkapeliitta|nordman|hakka)|continental\s+(?:contipremiumcontact|contisportcontact|wintercontact|allseasoncontact|icecontact)|bridgestone\s+(?:turanza|potenza|blizzak|ecopia)|goodyear\s+(?:eagle|ultragrip|efficientgrip)|pirelli\s+(?:p\s*zero|cinturato|scorpion|sottozero)|hankook\s+(?:ventus|kinergy|winter\s+i.?cept)|yokohama\s+(?:bluearth|geolandar|iceguard))\s+[a-z0-9-]*\s*\d{3}\s*\/\s*\d{2}\s*[rR]\s*\d{2})(?=$|[^\p{L}\p{N}])/iu,
     negative: /(?:наклейк\p{L}*|sticker\p{L}*|диск\p{L}*|колпак\p{L}*|герметик\p{L}*|ремкомплект\p{L}*|ремонт\p{L}*\s+(?:шин|покрыш)|камер\p{L}*|насос\p{L}*|датчик\p{L}*\s+давлен|цеп\p{L}*\s+противоскольжен|болт\p{L}*\s+(?:для\s+)?колес)/iu,

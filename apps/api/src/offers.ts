@@ -132,31 +132,43 @@ const httpsOnly = (value: string | null): string | null => {
  * CDN host to HTTPS; reject every other HTTP host rather than allowing mixed
  * content or guessing that an arbitrary host supports TLS.
  */
+const IMAGE_URL_KEYS = new Set([
+  'url', 'src', 'href', 'original', 'original_url', 'originalurl', 'image_url', 'imageurl',
+  'large', 'medium', 'small', 'thumbnail', 'preview', 'cover', 'primary', 'content_url',
+  'contenturl', 'image_src', 'imagesrc', 'photo_url', 'photourl', 'image', 'images', 'gallery',
+  'pictures', 'photos', 'thumbnails',
+]);
+
 function collectImageUrls(...values: unknown[]): string[] {
-  const candidates: unknown[] = [];
-  for (const value of values) {
-    if (Array.isArray(value)) candidates.push(...value);
-    else candidates.push(value);
-  }
+  const candidates: string[] = [];
+  const visit = (value: unknown, depth = 0): void => {
+    if (depth > 5 || value == null) return;
+    if (typeof value === 'string') { candidates.push(value); return; }
+    if (Array.isArray(value)) { for (const entry of value.slice(0, 24)) visit(entry, depth + 1); return; }
+    if (typeof value !== 'object') return;
+    for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+      if (IMAGE_URL_KEYS.has(key.toLocaleLowerCase('en-US'))) visit(nested, depth + 1);
+    }
+  };
+  for (const value of values) visit(value);
+
   const unique = new Set<string>();
   for (const value of candidates) {
-    if (typeof value !== 'string' || !value.trim()) continue;
+    if (!value.trim()) continue;
     const raw = value.trim().startsWith('//') ? `https:${value.trim()}` : value.trim();
     try {
       const parsed = new URL(raw);
       if (parsed.username || parsed.password) continue;
-      if (parsed.protocol === 'http:' && parsed.hostname.toLowerCase() === 'avatars.mds.yandex.net') {
-        parsed.protocol = 'https:';
-      }
+      const path = parsed.pathname.toLocaleLowerCase('en-US');
+      if (/(?:blank|spacer|placeholder|no[-_]?image|missing|transparent|1x1)(?:[._/-]|$)/u.test(path)) continue;
+      if (parsed.protocol === 'http:' && ['avatars.mds.yandex.net', 'avatars.mdst.yandex.net'].includes(parsed.hostname.toLowerCase())) parsed.protocol = 'https:';
       if (parsed.protocol !== 'https:') continue;
       unique.add(parsed.toString());
-    } catch {
-      // Invalid, relative, or unsupported image values are not exposed.
-    }
+      if (unique.size >= 12) break;
+    } catch { /* Invalid, relative, or unsupported image values are not exposed. */ }
   }
   return [...unique];
 }
-
 const ratingValue = (value: unknown): number | null => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 5) return null;
   return value;
@@ -203,7 +215,7 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
     currency: str(evidenceRaw.currency) ?? '',
   } : null;
   const unitPriceUnit = str(item.unit_price_unit, item.unitPriceUnit);
-  const imageUrls = collectImageUrls(item.image_url, item.imageUrl, item.image_urls, item.imageUrls, item.images);
+  const imageUrls = collectImageUrls(item.image, item.image_url, item.imageUrl, item.image_urls, item.imageUrls, item.images);
   return {
     id: [source.toLowerCase(), url ?? title.toLowerCase(), priceRub ?? 'unknown', index].join(':'),
     source,
