@@ -602,7 +602,7 @@ function App() {
       <main className={`page-content page-${view}`}>
         {view === 'home' && <>
           {!result && <AdCarousel />}
-          {loading && <div className="loading-state"><span className="loading-icon"><CatLoader size={88} /></span><div><strong>Ищем предложения</strong><span>Собираем ответы доступных магазинов. Полнота поиска будет отмечена по ответам источников.</span></div><div className="loading-line" /></div>}
+          {loading && <div className="loading-state"><span className="loading-icon"><CatLoader size={88} /></span><div><strong>Ищем предложения</strong><span>Собираем ответы доступных магазинов. Полнота поиска будет отмечена по ответам источников.</span></div></div>}
           {result && <ResultsView result={result} similarContext={similarSearch} offers={matchingOffers} exact={exactOffers} similar={similarOffers} alternatives={alternativeOffers} others={otherOffers} hasBackendClassification={hasBackendClassification} respondedStores={respondedStores} displayedPrice={displayedPrice} filters={filters} onFilters={activateFilter} onFavorite={toggleFavorite} favorites={favorites} onAddCart={addToCart} cart={cart} onDetail={setSelectedOffer} onSimilar={searchSimilarProducts} onRestoreOrigin={restoreOriginOffer} onImageAvailability={setOfferImageAvailability} />}
           {!result && <DiscoveryFeed history={history} preferredSources={preferredSources} availableSources={availableSources} favorites={favorites} cart={cart} paused={loading} onDetail={setSelectedOffer} onFavorite={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} />}
         </>}
