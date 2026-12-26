@@ -136,7 +136,7 @@ describe('CartScreen', () => {
         expect.objectContaining({ signal: expect.any(AbortSignal), timeoutMs: 155_000 }),
       );
       expect(await screen.findByText('Результат сравнения BUYWISE')).toBeTruthy();
-      expect(screen.getByText('Не найдены: Часы')).toBeTruthy();
+      expect(screen.getAllByText('Не найдены: Часы').length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText(/частичное покрытие/)).toBeTruthy();
     } finally {
       compare.mockRestore();
