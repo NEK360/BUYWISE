@@ -178,56 +178,120 @@ function CartLineRow({ line, width, selected, onToggle }: { line: CartItem; widt
   const { colors, typography, spacing, radii } = theme;
   const offer = line;
   const storeUrl = httpsUrlOrNull(offer.url ?? undefined);
-  const imageWidth = Math.min(132, Math.max(84, Math.round(width * 0.26)));
+  const imageWidth = Math.min(120, Math.max(76, Math.round(width * 0.29)));
   const openOffer = () => router.push(`/product/${encodeURIComponent(offer.stableKey)}` as never);
 
   return (
-    <View style={{ width: '100%', minWidth: 0, padding: spacing.sm, borderRadius: radii.xl, backgroundColor: colors.surface, borderWidth: 1, borderColor: selected ? colors.accent : colors.border, gap: spacing.sm }}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, minWidth: 0 }}>
+    <View style={{ width: '100%', minWidth: 0, position: 'relative', padding: spacing.sm, paddingTop: spacing.sm, borderRadius: radii.xl, backgroundColor: colors.surface, borderWidth: 1, borderColor: selected ? colors.accent : colors.border, gap: spacing.sm }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Удалить ${offer.title} из корзины`}
+        hitSlop={6}
+        onPress={() => remove(offer.stableKey)}
+        style={({ pressed }) => ({
+          position: 'absolute',
+          top: 7,
+          right: 7,
+          zIndex: 5,
+          width: 36,
+          height: 36,
+          flexShrink: 0,
+          alignItems: 'center',
+          justifyContent: 'center',
+          borderRadius: radii.md,
+          borderWidth: 1,
+          borderColor: colors.border,
+          backgroundColor: colors.surfaceSecondary,
+          opacity: pressed ? 0.65 : 1,
+        })}
+      >
+        <Icon name="trash" size={17} color={colors.textSecondary} />
+      </Pressable>
+
+      <View style={{ flexDirection: 'row', alignItems: 'stretch', gap: spacing.sm, minWidth: 0 }}>
         <View style={{ width: imageWidth, height: imageWidth, position: 'relative', flexShrink: 0 }}>
-          <ProductGallery images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []} onPress={openOffer} width={imageWidth} height={imageWidth} radius={radii.md} />
+          <ProductGallery
+            images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []}
+            onPress={openOffer}
+            width={imageWidth}
+            height={imageWidth}
+            radius={radii.md}
+          />
           <Pressable
             accessibilityRole="checkbox"
             accessibilityState={{ checked: selected }}
             accessibilityLabel={selected ? 'Убрать товар из сравнения' : 'Выбрать товар для сравнения'}
             onPress={onToggle}
-            style={({ pressed }) => ({ position: 'absolute', top: 6, left: 6, width: 30, height: 30, borderRadius: 9, borderWidth: 1, borderColor: selected ? colors.accent : colors.border, backgroundColor: selected ? colors.accent : colors.surface, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.75 : 0.96 })}
+            style={({ pressed }) => ({
+              position: 'absolute',
+              top: 6,
+              left: 6,
+              width: 30,
+              height: 30,
+              borderRadius: 9,
+              borderWidth: 1,
+              borderColor: selected ? colors.accent : colors.border,
+              backgroundColor: selected ? colors.accent : colors.surface,
+              alignItems: 'center',
+              justifyContent: 'center',
+              opacity: pressed ? 0.75 : 0.96,
+            })}
           >
             <Text style={{ color: selected ? colors.onAccent : colors.textPrimary, fontSize: 17, fontWeight: '800', lineHeight: 20 }}>{selected ? '✓' : ''}</Text>
           </Pressable>
         </View>
-        <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6, minWidth: 0 }}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <PriceLabel value={offer.priceRub} size="md" />
-              <Pressable accessibilityRole="button" accessibilityLabel={offer.title} onPress={openOffer} style={({ pressed }) => ({ opacity: pressed ? 0.76 : 1, marginTop: 4 })}>
-                <Text style={typography.cardTitle}>{offer.title}</Text>
-              </Pressable>
+
+        <View style={{ flex: 1, minWidth: 0, justifyContent: 'space-between', gap: spacing.sm }}>
+          <View style={{ minWidth: 0, gap: 4 }}>
+            <View style={{ minWidth: 0, paddingRight: 42, alignSelf: 'stretch' }}>
+              <PriceLabel value={offer.priceRub} size="md" style={{ flexShrink: 0 }} />
             </View>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Удалить ${offer.title} из корзины`}
-              hitSlop={5}
-              onPress={() => remove(offer.stableKey)}
-              style={({ pressed }) => ({ width: 40, height: 40, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary, opacity: pressed ? 0.65 : 1 })}
+              accessibilityLabel={offer.title}
+              onPress={openOffer}
+              style={({ pressed }) => ({ opacity: pressed ? 0.76 : 1 })}
             >
-              <Icon name="trash" size={18} color={colors.textSecondary} />
+              <Text style={[typography.cardTitle, { flexShrink: 1, minWidth: 0, lineHeight: 21 }]} numberOfLines={3}>
+                {offer.title}
+              </Text>
             </Pressable>
+            <Text style={[typography.caption, { color: colors.textSecondary }]} numberOfLines={2}>
+              {offer.source}{offer.seller ? ` · ${offer.seller}` : ''}
+            </Text>
           </View>
-          <Text style={[typography.caption, { color: colors.textSecondary }]}>{offer.source}{offer.seller ? ` · ${offer.seller}` : ''}</Text>
+
+          {storeUrl ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Открыть в магазине"
+              onPress={() => void Linking.openURL(storeUrl).catch(() => undefined)}
+              style={({ pressed }) => ({
+                minHeight: 38,
+                width: '100%',
+                paddingHorizontal: spacing.sm,
+                borderRadius: radii.md,
+                backgroundColor: colors.accent,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                opacity: pressed ? 0.82 : 1,
+              })}
+            >
+              <Text style={[typography.buttonMd, { color: colors.onAccent, fontSize: 11 }]} numberOfLines={1}>
+                Открыть в магазине
+              </Text>
+              <Icon name="external" size={14} color={colors.onAccent} />
+            </Pressable>
+          ) : (
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>Ссылка на магазин недоступна</Text>
+          )}
         </View>
       </View>
-      {storeUrl ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Купить в магазине" onPress={() => void Linking.openURL(storeUrl).catch(() => undefined)}
-          style={({ pressed }) => ({ minHeight: 44, width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: spacing.md, borderRadius: radii.full, backgroundColor: colors.accent, opacity: pressed ? 0.82 : 1 })}>
-          <Icon name="external" size={15} color={colors.onAccent} />
-          <Text style={[typography.buttonMd, { color: colors.onAccent }]}>Купить</Text>
-        </Pressable>
-      ) : <Text style={[typography.caption, { color: colors.textSecondary }]}>Ссылка на магазин недоступна</Text>}
     </View>
   );
 }
-
 
 export function CartScreen() {
   const theme = useTheme();
@@ -361,6 +425,10 @@ export function CartScreen() {
   const unknownCount = cart.length - knownPrices.length;
   const knownTotal = knownPrices.reduce((sum, l) => sum + (l.priceRub as number), 0);
   const { colors, typography, spacing, radii } = theme;
+  const openProductDetails = (offer: Offer) => {
+    useShopStore.getState().addViewedOffer(offer);
+    router.push(`/product/${encodeURIComponent(offer.stableKey)}` as never);
+  };
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -537,16 +605,45 @@ export function CartScreen() {
                   <View key={item.query + '-' + index} style={{ gap: spacing.sm, paddingTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border }}>
                     <Text style={typography.title3}>{item.query}</Text>
                     {item.error ? <Text style={[typography.caption, { color: colors.error }]}>{item.error}</Text> : null}
-                    {item.offers.map((offer) => (
-                      <View key={offer.stableKey} style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minWidth: 0 }}>
-                        <ProductGallery images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []} storeUrl={offer.url} width={68} height={68} radius={radii.md} />
-                        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                          <Text style={typography.bodySm}>{offer.title}</Text>
-                          <PriceLabel value={offer.priceRub} size="md" />
-                          <Text style={typography.caption}>{offer.source}</Text>
+                    {item.offers.map((offer) => {
+                      const offerStoreUrl = httpsUrlOrNull(offer.url ?? undefined);
+                      return (
+                        <View key={offer.stableKey} style={{ flexDirection: 'row', alignItems: 'stretch', gap: spacing.sm, minWidth: 0, paddingVertical: spacing.xs }}>
+                          <ProductGallery
+                            images={offer.images?.length ? offer.images : offer.imageUrl ? [offer.imageUrl] : []}
+                            onPress={() => openProductDetails(offer)}
+                            width={76}
+                            height={76}
+                            radius={radii.md}
+                          />
+                          <View style={{ flex: 1, minWidth: 0, justifyContent: 'space-between', gap: spacing.xs }}>
+                            <View style={{ minWidth: 0, gap: 3 }}>
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={offer.title}
+                                onPress={() => openProductDetails(offer)}
+                                style={({ pressed }) => ({ opacity: pressed ? 0.76 : 1 })}
+                              >
+                                <Text style={typography.bodySm} numberOfLines={3}>{offer.title}</Text>
+                              </Pressable>
+                              <PriceLabel value={offer.priceRub} size="md" />
+                              <Text style={typography.caption}>{offer.source}</Text>
+                            </View>
+                            {offerStoreUrl ? (
+                              <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel="Открыть в магазине"
+                                onPress={() => void Linking.openURL(offerStoreUrl).catch(() => undefined)}
+                                style={({ pressed }) => ({ alignSelf: 'flex-start', minHeight: 34, paddingHorizontal: spacing.sm, borderRadius: radii.md, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, opacity: pressed ? 0.75 : 1 })}
+                              >
+                                <Text style={[typography.caption, { color: colors.textPrimary }]}>Открыть в магазине</Text>
+                                <Icon name="external" size={13} color={colors.textSecondary} />
+                              </Pressable>
+                            ) : null}
+                          </View>
                         </View>
-                      </View>
-                    ))}
+                      );
+                    })}
                     {!item.offers.length && !item.error ? <Text style={typography.caption}>Площадка не вернула подходящих предложений по этой позиции.</Text> : null}
                   </View>
                 ))}
