@@ -300,7 +300,7 @@ test('text offer diagnostics classify each pipeline exclusion without retaining 
   );
 
   assert.deepEqual(diagnostics?.records.map(({ index, code, priceCode }) => [index, code, priceCode ?? null]), [
-    [0, 'excluded_unknown_stock', null],
+    [0, 'accepted', null],
     [1, 'excluded_out_of_stock', null],
     [2, 'excluded_category_positive', null],
     [3, 'excluded_category_negative', null],
@@ -315,14 +315,14 @@ test('text offer diagnostics classify each pipeline exclusion without retaining 
   assert.deepEqual(diagnostics?.records[0]?.stages, {
     title: 'accepted', offer: 'accepted', duplicate: 'accepted', intent: 'accepted',
     stock: 'unknown', category: 'accepted', price: 'valid_rub',
-    link: 'missing', final: 'rejected',
+    link: 'missing', final: 'accepted',
   });
-  assert.deepEqual(diagnostics?.records[0]?.rejectionReasons, ['excluded_unknown_stock']);
+  assert.deepEqual(diagnostics?.records[0]?.rejectionReasons, []);
   assert.equal(diagnostics?.records[6]?.priceOutcome, 'invalid');
   assert.equal(diagnostics?.records[6]?.stages.price, 'invalid');
   assert.equal(diagnostics?.records.every((record) => !('url' in record) && !('productId' in record) && !('seller' in record)), true);
-  assert.deepEqual(result.offers.map((offer) => offer.title), ['Кроссовки Nike Air Max 90', 'Кроссовки Nike Pegasus 41']);
-  assert.equal(result.totalOffers, 2);
+  assert.deepEqual(result.offers.map((offer) => offer.title), ['Кроссовки Nike Air Max 90', 'Кроссовки Nike Air Max 90', 'Кроссовки Nike Pegasus 41']);
+  assert.equal(result.totalOffers, 3);
   assert.equal(result.cheapest?.priceRub, 100);
   assert.equal(result.cheapestComparable, null);
   assert.equal(result.priceSpreadRub, null);
