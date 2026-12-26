@@ -4,6 +4,9 @@ import { offerKey } from './priceTracking';
 export type ProductImageAvailability = 'loaded' | 'unavailable';
 export type ProductImageAvailabilityMap = Record<string, ProductImageAvailability | undefined>;
 
+const YANDEX_IMAGE_HOSTS = new Set(['avatars.mds.yandex.net', 'avatars.mdst.yandex.net']);
+const YANDEX_IMAGE_RENDITIONS = ['/orig', '/optimize', '/x1200', '/x300', '/x160'];
+
 function safeHttpsUrl(value: unknown): string | null {
   if (typeof value !== 'string' || !value.trim()) return null;
   try {
@@ -15,16 +18,36 @@ function safeHttpsUrl(value: unknown): string | null {
   }
 }
 
-function yandexOptimizeVariant(value: string): string | null {
+/** Canonical identity for Yandex CDN renditions of one underlying image. */
+export function productImageIdentity(value: string): string {
   try {
     const url = new URL(value);
-    const yandexHosts = ['avatars.mds.yandex.net', 'avatars.mdst.yandex.net'];
-    const suffix = '/orig';
-    if (!yandexHosts.includes(url.hostname.toLowerCase()) || !url.pathname.endsWith(suffix)) return null;
-    url.pathname = url.pathname.slice(0, -suffix.length) + '/optimize';
+    if (!YANDEX_IMAGE_HOSTS.has(url.hostname.toLowerCase())) return value;
+    const suffix = YANDEX_IMAGE_RENDITIONS.find((item) => url.pathname.endsWith(item));
+    if (suffix) url.pathname = url.pathname.slice(0, -suffix.length);
     return url.toString();
   } catch {
-    return null;
+    return value;
+  }
+}
+
+/** Keep the supplied Yandex rendition first, then try progressively smaller/alternate CDN renditions. */
+function yandexImageVariants(value: string): string[] {
+  try {
+    const url = new URL(value);
+    if (!YANDEX_IMAGE_HOSTS.has(url.hostname.toLowerCase())) return [];
+    const suffix = YANDEX_IMAGE_RENDITIONS.find((item) => url.pathname.endsWith(item));
+    if (!suffix) return [];
+    const basePath = url.pathname.slice(0, -suffix.length);
+    return YANDEX_IMAGE_RENDITIONS
+      .filter((rendition) => rendition !== suffix)
+      .map((rendition) => {
+        const candidate = new URL(url.toString());
+        candidate.pathname = basePath + rendition;
+        return candidate.toString();
+      });
+  } catch {
+    return [];
   }
 }
 
@@ -34,27 +57,24 @@ export function productImageUrls(offer: Pick<Offer, 'imageUrl' | 'images'>): str
   const unique = new Set<string>();
   for (const value of raw) {
     const url = safeHttpsUrl(value);
-    if (url) {
-      unique.add(url);
-      const optimized = yandexOptimizeVariant(url);
-      if (optimized) unique.add(optimized);
-    }
+    if (!url) continue;
+    unique.add(url);
+    for (const variant of yandexImageVariants(url)) unique.add(variant);
   }
   return [...unique];
 }
 
-/** Hide a Yandex optimize URL from gallery navigation when its original URL is present. */
+/** One gallery entry per underlying image; rendition fallbacks never inflate the photo count. */
 export function productImageGalleryUrls(offer: Pick<Offer, 'imageUrl' | 'images'>): string[] {
-  const urls = productImageUrls(offer);
-  const available = new Set(urls);
-  const yandexHosts = ['avatars.mds.yandex.net', 'avatars.mdst.yandex.net'];
-  const suffix = '/optimize';
-  return urls.filter((value) => {
-    const url = new URL(value);
-    if (!yandexHosts.includes(url.hostname.toLowerCase()) || !url.pathname.endsWith(suffix)) return true;
-    url.pathname = url.pathname.slice(0, -suffix.length) + '/orig';
-    return !available.has(url.toString());
-  });
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const url of productImageUrls(offer)) {
+    const identity = productImageIdentity(url);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    result.push(url);
+  }
+  return result;
 }
 
 /** Includes the listing identity and image set so stale load state cannot affect a changed offer. */
