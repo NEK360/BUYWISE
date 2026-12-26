@@ -28,8 +28,8 @@ function writeJson<T>(key: string, value: T): void {
 
 export function loadCart(): CartItem[] {
   const current = readJson<unknown | null>(KEYS.cart, null);
-  if (Array.isArray(current) && current.every((item) => item?.offer && typeof item.offer.title === 'string' && Number.isInteger(item.quantity) && item.quantity > 0)) {
-    return (current as CartItem[]).map((item) => normalizeCartItemTracking({ ...item, quantity: 1 }));
+  if (Array.isArray(current) && current.every((item) => item?.offer && typeof item.offer.title === 'string' && (item.quantity === undefined || (Number.isInteger(item.quantity) && item.quantity > 0)))) {
+    return (current as CartItem[]).map((item) => normalizeCartItemTracking({ ...item, quantity: Number.isInteger(item.quantity) && item.quantity > 0 ? Math.min(99, item.quantity) : 1 }));
   }
   // Migrate the earlier web list without inventing prices or sources.
   const legacy = readJson<unknown>('buywise-cart', []);

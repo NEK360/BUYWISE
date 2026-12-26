@@ -37,6 +37,16 @@ describe('repositories (memory adapter)', () => {
     expect((await repos.history.load())[0]?.label).toBe('наушники');
   });
 
+  it('preserves valid local quantity and migrates an older row without qty to one', async () => {
+    const adapter = createMemoryAdapter();
+    const repos = createRepositories(adapter);
+    await adapter.setItem(STORAGE_KEYS.cart, JSON.stringify([
+      cartItem,
+      { ...cartItem, id: 'legacy-no-qty', qty: undefined },
+    ]));
+    expect((await repos.cart.load()).map((item) => item.qty)).toEqual([2, 1]);
+  });
+
   it('treats a non-array cart payload and malformed rows as an empty/filtered cart', async () => {
     const adapter = createMemoryAdapter({
       [STORAGE_KEYS.cart]: JSON.stringify({

@@ -99,7 +99,7 @@ describe('CartScreen', () => {
   });
 
   it('requires confirmation before clearing all cart items', async () => {
-    useShopStore.setState({ cart: [wbPriced, ozonPriced] });
+    useShopStore.setState({ cart: [{ ...wbPriced, qty: 1 }, ozonPriced] });
     const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
       buttons?.find((button) => button.style === 'destructive')?.onPress?.();
     });
@@ -176,14 +176,29 @@ describe('CartScreen', () => {
     }
   });
 
-  it('shows a centered buy action without quantity controls and keeps removal', async () => {
-    useShopStore.setState({ cart: [wbPriced] });
+  it('shows local quantity controls, recalculates line totals, and keeps removal', async () => {
+    useShopStore.setState({ cart: [{ ...wbPriced, qty: 1 }] });
     await wrap(<CartScreen />);
     expect(await screen.findByText('Наушники X200')).toBeTruthy();
     expect(screen.getByLabelText('Купить в магазине')).toBeTruthy();
-    expect(screen.queryByLabelText('Увеличить количество')).toBeNull();
-    expect(screen.queryByLabelText('Уменьшить количество')).toBeNull();
+    await fireEvent.press(screen.getByLabelText('Увеличить количество Наушники X200'));
+    expect(useShopStore.getState().cart[0]?.qty).toBe(2);
+    await fireEvent.press(screen.getByLabelText('Уменьшить количество Наушники X200'));
+    expect(useShopStore.getState().cart[0]?.qty).toBe(1);
     await fireEvent.press(screen.getByLabelText('Удалить из корзины'));
     expect(useShopStore.getState().cart).toHaveLength(0);
+  });
+
+  it('blocks comparison when local quantity is greater than one', async () => {
+    useShopStore.setState({ cart: [wbPriced, ozonPriced] });
+    const compare = jest.spyOn(apiClient, 'compareBasket').mockResolvedValue({ items: [] });
+    try {
+      await wrap(<CartScreen />);
+      expect(screen.getByText(/Сравнение API учитывает только одну штуку/)).toBeTruthy();
+      expect(screen.getByLabelText('Сравнить корзину').props.accessibilityState.disabled).toBe(true);
+      expect(compare).not.toHaveBeenCalled();
+    } finally {
+      compare.mockRestore();
+    }
   });
 });

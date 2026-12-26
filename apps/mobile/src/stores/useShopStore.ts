@@ -9,6 +9,7 @@ import type { CartItem, FavoriteItem, HistoryEntry, Offer } from '../types/offer
  * contracts without changing these actions.
  */
 export const MAX_CART_ITEMS = 15;
+export const MAX_CART_QUANTITY = 99;
 
 interface ShopState {
   favorites: FavoriteItem[];
@@ -25,6 +26,7 @@ interface ShopState {
   toggleFavorite(offer: Offer): void;
   isFavorite(stableKey: string): boolean;
   addToCart(offer: Offer): void;
+  setCartQuantity(stableKey: string, quantity: number): void;
   removeFromCart(stableKey: string): void;
   clearCart(): void;
   cartCount(): number;
@@ -71,7 +73,10 @@ export const useShopStore = create<ShopState>((set, get) => ({
         repositories.viewedOffers.load(),
         repositories.settings.load(),
       ]);
-      const normalizedCart = cart.map((item) => item.qty === 1 ? item : { ...item, qty: 1 });
+      const normalizedCart = cart.map((item) => {
+        const qty = Number.isInteger(item.qty) && item.qty > 0 ? Math.min(MAX_CART_QUANTITY, item.qty) : 1;
+        return item.qty === qty ? item : { ...item, qty };
+      });
       set({
         favorites,
         cart: normalizedCart,
@@ -112,6 +117,13 @@ export const useShopStore = create<ShopState>((set, get) => ({
     const cart = get().cart;
     if (cart.some((item) => item.stableKey === offer.stableKey) || cart.length >= MAX_CART_ITEMS) return;
     const next = [{ ...offer, qty: 1, addedAt: new Date().toISOString() }, ...cart];
+    set({ cart: next });
+    void repositories.cart.save(next).catch(() => undefined);
+  },
+
+  setCartQuantity(stableKey, requestedQuantity) {
+    const quantity = Math.min(MAX_CART_QUANTITY, Math.max(1, Math.trunc(requestedQuantity)));
+    const next = get().cart.map((item) => item.stableKey === stableKey ? { ...item, qty: quantity } : item);
     set({ cart: next });
     void repositories.cart.save(next).catch(() => undefined);
   },

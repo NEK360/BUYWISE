@@ -57,7 +57,7 @@ describe('useShopStore favorites/cart', () => {
     expect(JSON.parse(raw ?? '[]')[0]?.qty).toBe(1);
   });
 
-  it('keeps one cart entry per offer and does not expose quantity changes', async () => {
+  it('keeps one cart entry per offer and persists local quantity changes', async () => {
     const s = useShopStore.getState();
     s.addToCart(offer);
     s.addToCart(offer);
@@ -67,6 +67,11 @@ describe('useShopStore favorites/cart', () => {
     await flush();
     const raw = await AsyncStorage.getItem('buywise.cart.v1');
     expect(JSON.parse(raw ?? '[]')).toHaveLength(1);
+    s.setCartQuantity(offer.stableKey, 3);
+    expect(useShopStore.getState().cart[0]?.qty).toBe(3);
+    await flush();
+    const updatedRaw = await AsyncStorage.getItem('buywise.cart.v1');
+    expect(JSON.parse(updatedRaw ?? '[]')[0]?.qty).toBe(3);
     s.removeFromCart(offer.stableKey);
     expect(useShopStore.getState().cart).toHaveLength(0);
   });

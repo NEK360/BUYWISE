@@ -113,8 +113,11 @@ export function createRepositories(adapter: StorageAdapter = asyncStorageAdapter
     load: async () => {
       const stored = await readJson<unknown>(adapter, STORAGE_KEYS.cart, []);
       if (!Array.isArray(stored)) return [];
-      // Ignore malformed rows without discarding other persisted shop data.
-      return stored.filter(isStoredCartItem);
+      // Ignore malformed rows, migrate missing legacy quantities to one, and bound saved counts.
+      return stored.filter(isStoredCartItem).map((item) => ({
+        ...item,
+        qty: Number.isInteger(item.qty) && item.qty > 0 ? Math.min(99, item.qty) : 1,
+      }));
     },
     save: (items) => saveCart(items),
   };

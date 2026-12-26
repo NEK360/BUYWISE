@@ -175,6 +175,7 @@ function CartLineRow({ line, width }: { line: CartItem; width: number }) {
   const theme = useTheme();
   const router = useRouter();
   const remove = useShopStore((s) => s.removeFromCart);
+  const setQuantity = useShopStore((s) => s.setCartQuantity);
   const { colors, typography, spacing, radii } = theme;
   const offer = line;
   const storeUrl = httpsUrlOrNull(offer.url ?? undefined);
@@ -237,7 +238,31 @@ function CartLineRow({ line, width }: { line: CartItem; width: number }) {
         </Pressable>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm }}>
-  
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, borderWidth: 1, borderColor: colors.border, borderRadius: radii.full, padding: 3, backgroundColor: colors.surfaceSecondary }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={'Уменьшить количество ' + offer.title}
+              accessibilityState={{ disabled: line.qty <= 1 }}
+              disabled={line.qty <= 1}
+              onPress={() => setQuantity(offer.stableKey, line.qty - 1)}
+              style={({ pressed }) => ({ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radii.full, backgroundColor: colors.surface, opacity: line.qty <= 1 ? 0.4 : pressed ? 0.7 : 1 })}
+            ><Text style={typography.title3}>−</Text></Pressable>
+            <Text accessibilityLiveRegion="polite" style={typography.buttonMd}>{line.qty}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={'Увеличить количество ' + offer.title}
+              accessibilityState={{ disabled: line.qty >= 99 }}
+              disabled={line.qty >= 99}
+              onPress={() => setQuantity(offer.stableKey, line.qty + 1)}
+              style={({ pressed }) => ({ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: radii.full, backgroundColor: colors.surface, opacity: line.qty >= 99 ? 0.4 : pressed ? 0.7 : 1 })}
+            ><Text style={typography.title3}>+</Text></Pressable>
+          </View>
+          <Text style={[typography.bodySm, { color: colors.accent }]}>
+            {typeof offer.priceRub === 'number' && Number.isFinite(offer.priceRub) ? formatRub(offer.priceRub * line.qty) : 'Сумма неизвестна'}
+          </Text>
+        </View>
+
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm }}>
           {storeUrl ? (
             <Pressable
               accessibilityRole="button"
@@ -275,6 +300,7 @@ export function CartScreen() {
   const insets = useSafeAreaInsets();
   const cart = useShopStore((s) => s.cart);
   const clearCart = useShopStore((s) => s.clearCart);
+  const setCartQuantity = useShopStore((s) => s.setCartQuantity);
   const marketplaceKeys = useShopStore((s) => s.marketplaceKeys);
   const groups = useMemo(() => groupCart(cart), [cart]);
   const [basketResult, setBasketResult] = useState<BasketComparisonResult | null>(null);
@@ -287,6 +313,7 @@ export function CartScreen() {
     if (cart.length > MAX_CART_ITEMS) return `Для сравнения доступно не более ${MAX_CART_ITEMS} позиций. Удалите лишние товары.`;
     const seen = new Set<string>();
     for (const item of cart) {
+      if (item.qty !== 1) return 'Сравнение API учитывает только одну штуку каждой позиции. Уменьшите количество до 1, чтобы сравнить корзину.';
       const title = item.title.trim();
       if (title.length < 2 || title.length > 200) return 'Название одной из позиций не подходит для сравнения. Проверьте карточку товара.';
       const key = title.toLocaleLowerCase('ru-RU');
@@ -344,7 +371,7 @@ export function CartScreen() {
   const tileWidth = gridWidth;
   const knownPrices = cart.filter((l) => l.priceRub !== null && l.priceRub !== undefined);
   const unknownCount = cart.length - knownPrices.length;
-  const knownTotal = knownPrices.reduce((sum, l) => sum + (l.priceRub as number), 0);
+  const knownTotal = knownPrices.reduce((sum, l) => sum + (l.priceRub as number) * l.qty, 0);
   const { colors, typography, spacing, radii } = theme;
 
   return (

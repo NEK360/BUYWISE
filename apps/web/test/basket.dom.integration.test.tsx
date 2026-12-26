@@ -140,14 +140,24 @@ test('synthetic DOM end-to-end: compare, duplicate quantity guard, error recover
     const repeatedLine = [...dom.window.document.querySelectorAll('article.cart-line')].find((line) => line.textContent?.includes(itemA.title));
     assert.ok(repeatedLine, 'the original saved listing remains in the cart');
     assert.equal(JSON.parse(dom.window.localStorage.getItem('buywise-cart-v2') ?? '[]').find((entry: { offer: Offer }) => entry.offer.id === itemA.id)?.quantity, 1);
-    assert.equal(repeatedLine.querySelector('.quantity-control'), null, 'cart rows do not expose quantity controls');
-    assert.equal(repeatedLine.querySelector('.line-total'), null, 'cart rows do not show a quantity-dependent line total');
-    assert.ok(repeatedLine.querySelector('.cart-buy-action .cart-buy-link'), 'the centered buy action stays available');
-    assert.equal(dom.window.document.querySelectorAll('button[aria-label^="Увеличить количество"]').length, 0);
-    assert.equal(dom.window.document.querySelectorAll('button[aria-label^="Уменьшить количество"]').length, 0);
+    assert.ok(repeatedLine.querySelector('.quantity-control'), 'cart rows expose a local quantity control');
+    assert.ok(repeatedLine.querySelector('.line-total'), 'cart row displays the quantity-dependent line total');
+    assert.ok(repeatedLine.querySelector('.cart-buy-action .cart-buy-link'), 'the buy action stays available');
 
-    // A duplicate Add-to-cart action is idempotent and a cart with one unit per
-    // unique listing remains eligible for comparison.
+    // Quantity is local; compare_basket itself remains one unit per distinct title.
+    const increase = repeatedLine.querySelector<HTMLButtonElement>('button[aria-label^="Увеличить количество"]');
+    assert.ok(increase);
+    await act(async () => { increase.click(); await turn(); });
+    assert.equal(JSON.parse(dom.window.localStorage.getItem('buywise-cart-v2') ?? '[]').find((entry: { offer: Offer }) => entry.offer.id === itemA.id)?.quantity, 2);
+    assert.equal(compareButton(dom.window.document).disabled, true, 'comparison must not pretend to compare two units as one');
+    assert.match(dom.window.document.body.textContent ?? '', /не поддерживает количество больше одной единицы/i);
+    const decrease = repeatedLine.querySelector<HTMLButtonElement>('button[aria-label^="Уменьшить количество"]');
+    assert.ok(decrease);
+    await act(async () => { decrease.click(); await turn(); });
+    assert.equal(JSON.parse(dom.window.localStorage.getItem('buywise-cart-v2') ?? '[]').find((entry: { offer: Offer }) => entry.offer.id === itemA.id)?.quantity, 1);
+    assert.equal(compareButton(dom.window.document).disabled, false);
+
+    // A duplicate Add-to-cart action is idempotent and a one-unit-per-title basket remains comparable.
     await act(async () => { compareButton(dom.window.document).click(); await turn(); await turn(); });
     assert.equal(requests.length, 2, 'the duplicate listing remains a single cart item and comparison proceeds');
     assert.match(dom.window.document.body.textContent ?? '', /Частичное покрытие/);
