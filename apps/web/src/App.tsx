@@ -1166,7 +1166,7 @@ function FavoritesView({ items, filter, setFilter, sort, setSort, onDetail, onRe
   </section>;
 }
 
-function CartView({ items, total, subtotal, hasUnknown, notifications, priceChecking, checkProgress, checkMessage, notificationPermission, onCheckPrices, onEnableNotifications, onOpenNotification, basket, basketLoading, basketError, basketMode, setBasketMode, recommendedTotal, onCompare, onAddCart, onFavorite, favorites, onSimilar, onImageAvailability, onRemove, onClear, onDetail, onSearch }: {
+function CartView({ items, total, subtotal, hasUnknown, notifications, priceChecking, checkProgress, checkMessage, notificationPermission, onCheckPrices, onEnableNotifications, onOpenNotification, basket, basketLoading, basketError, basketMode, setBasketMode, recommendedTotal, onCompare, onAddCart, onFavorite, favorites, onSimilar, onImageAvailability, onRemove, onSetQuantity, onClear, onDetail, onSearch }: {
   items: CartItem[]; total: number; subtotal: number; hasUnknown: boolean; notifications: PriceDropNotification[]; priceChecking: boolean;
   checkProgress: { completed: number; total: number } | null; checkMessage: string; notificationPermission: 'default' | 'granted' | 'denied' | 'unsupported';
   onCheckPrices: () => void; onEnableNotifications: () => void; onOpenNotification: (notification: PriceDropNotification) => void;
