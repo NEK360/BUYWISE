@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildDiscoveryFollowUpQueries,
   buildDiscoveryQueryPlan,
+  MAX_DISCOVERY_QUERIES,
   normalizeDiscoveryQuery,
   rankDiscoveryOffers,
 } from '../src/discoveryFeed.ts';
@@ -46,4 +47,17 @@ test('discovery ranking prioritizes offers matching the latest local search with
     inStock: true, observedAt: null, comparable: false, currencyExplicit: true };
   assert.deepEqual(rankDiscoveryOffers([shoes, sony], history), [sony, shoes]);
   assert.equal(normalizeDiscoveryQuery('  товары   для   дома  '), 'товары для дома');
+});
+
+test('discovery recommendations are bounded to a finite number of unique searches', () => {
+  const fullHistory: SearchHistoryItem[] = Array.from({ length: 15 }, (_, index) => ({
+    id: `query-${index}`,
+    mode: 'text',
+    label: `уникальный тестовый запрос ${index + 1}`,
+    submitted: new Date(Date.UTC(2026, 11, 25 - index)).toISOString(),
+    checkedAt: new Date(Date.UTC(2026, 11, 25 - index)).toISOString(),
+  }));
+  const plan = buildDiscoveryQueryPlan(fullHistory);
+  assert.equal(plan.length, MAX_DISCOVERY_QUERIES);
+  assert.equal(new Set(plan.map((query) => query.toLocaleLowerCase('ru-RU'))).size, plan.length);
 });
