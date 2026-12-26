@@ -1,5 +1,7 @@
 import type { Offer, SearchHistoryItem } from './types';
 
+export const MAX_DISCOVERY_QUERIES = 40;
+
 const DEFAULT_DISCOVERY_QUERIES = [
   'смартфоны', 'беспроводные наушники', 'кроссовки', 'пылесосы', 'кофемашины',
   'ноутбуки', 'мониторы', 'умные часы', 'планшеты', 'телевизоры',
@@ -72,7 +74,7 @@ export function buildDiscoveryQueryPlan(history: SearchHistoryItem[]): string[] 
   const add = (value: string) => {
     const query = normalizeDiscoveryQuery(value);
     const key = queryKey(query);
-    if (query.length >= 2 && !seen.has(key) && queries.length < 120) {
+    if (query.length >= 2 && !seen.has(key) && queries.length < MAX_DISCOVERY_QUERIES) {
       seen.add(key);
       queries.push(query);
     }

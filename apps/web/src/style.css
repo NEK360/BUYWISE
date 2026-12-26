@@ -856,6 +856,11 @@
 @media(min-width:761px) and (max-width:1100px){.profile-grid{grid-template-columns:minmax(0,1fr)}.profile-aside{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}
 
 
-/* The installed BUYWISE light/dark brand mark follows the active app theme. */
-.brand-icon{width:36px;height:36px;flex:none;display:block;object-fit:cover;border-radius:12px;box-shadow:0 5px 18px color-mix(in srgb,var(--accent) 18%,transparent)}
-.footer-brand .brand-icon{width:24px;height:24px;border-radius:8px;box-shadow:none}
+/* Photo search remains editable after returning from the native picker. */
+.photo-search-chip{display:inline-flex;align-items:center;gap:8px;max-width:100%;width:max-content;margin:8px 3px 0;padding:6px 9px;border:1px solid var(--border);border-radius:11px;background:var(--surface-secondary);color:var(--text-secondary);font-size:10px;line-height:1.35}
+.photo-search-chip span{min-width:0;max-width:min(420px,calc(100vw - 120px));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.photo-search-chip .photo-remove{width:24px;height:24px;flex:none;display:grid;place-items:center;border:0;border-radius:7px;background:transparent;color:var(--text-secondary)}
+.photo-search-chip .photo-remove:hover{background:color-mix(in srgb,var(--error) 10%,var(--surface));color:var(--error)}
+.results-heading-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0 0 9px}
+.results-heading-actions .back-link{margin:0}
+@media(max-width:760px){.results-heading-actions{gap:8px 13px}.photo-search-chip span{max-width:calc(100vw - 110px)}}
