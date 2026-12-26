@@ -854,3 +854,8 @@
 }
 @media(max-width:380px){.theme-options{grid-template-columns:minmax(0,1fr)}.profile-identity>.status-pill{margin-left:0}}
 @media(min-width:761px) and (max-width:1100px){.profile-grid{grid-template-columns:minmax(0,1fr)}.profile-aside{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}
+
+
+/* The installed BUYWISE light/dark brand mark follows the active app theme. */
+.brand-icon{width:36px;height:36px;flex:none;display:block;object-fit:cover;border-radius:12px;box-shadow:0 5px 18px color-mix(in srgb,var(--accent) 18%,transparent)}
+.footer-brand .brand-icon{width:24px;height:24px;border-radius:8px;box-shadow:none}
