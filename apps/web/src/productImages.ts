@@ -18,8 +18,10 @@ function safeHttpsUrl(value: unknown): string | null {
 function yandexOptimizeVariant(value: string): string | null {
   try {
     const url = new URL(value);
-    if (!/^avatars\\.mds(?:t)?\\.yandex\\.net$/iu.test(url.hostname) || !/\\/orig$/iu.test(url.pathname)) return null;
-    url.pathname = url.pathname.replace(/\\/orig$/iu, '/optimize');
+    const yandexHosts = ['avatars.mds.yandex.net', 'avatars.mdst.yandex.net'];
+    const suffix = '/orig';
+    if (!yandexHosts.includes(url.hostname.toLowerCase()) || !url.pathname.endsWith(suffix)) return null;
+    url.pathname = \`\${url.pathname.slice(0, -suffix.length)}/optimize\`;
     return url.toString();
   } catch {
     return null;
@@ -32,7 +34,11 @@ export function productImageUrls(offer: Pick<Offer, 'imageUrl' | 'images'>): str
   const unique = new Set<string>();
   for (const value of raw) {
     const url = safeHttpsUrl(value);
-    if (url) {\n      unique.add(url);\n      const optimized = yandexOptimizeVariant(url);\n      if (optimized) unique.add(optimized);\n    }
+    if (url) {
+      unique.add(url);
+      const optimized = yandexOptimizeVariant(url);
+      if (optimized) unique.add(optimized);
+    }
   }
   return [...unique];
 }
