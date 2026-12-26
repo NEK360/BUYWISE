@@ -54,6 +54,60 @@ const IMAGE_HOST_SUFFIXES = [
   'onlinetrade.ru',
 ] as const;
 
+const IMAGE_REFERERS: ReadonlyArray<readonly [string, string]> = [
+  ['avatars.mds.yandex.net', 'https://market.yandex.ru/'],
+  ['avatars.mdst.yandex.net', 'https://market.yandex.ru/'],
+  ['yastatic.net', 'https://lavka.yandex.ru/'],
+  ['regard.ru', 'https://www.regard.ru/'],
+  ['28bit.ru', 'https://28bit.ru/'],
+  ['img.mvideo.ru', 'https://www.mvideo.ru/'],
+  ['static.mvideo.ru', 'https://www.mvideo.ru/'],
+  ['mcdn.mvideo.ru', 'https://www.mvideo.ru/'],
+  ['static.eldorado.ru', 'https://www.eldorado.ru/'],
+  ['img.eldorado.ru', 'https://www.eldorado.ru/'],
+  ['wbbasket.ru', 'https://www.wildberries.ru/'],
+  ['wbstatic.net', 'https://www.wildberries.ru/'],
+  ['wildberries.ru', 'https://www.wildberries.ru/'],
+  ['ozone.ru', 'https://www.ozon.ru/'],
+  ['ozon.ru', 'https://www.ozon.ru/'],
+  ['ozonusercontent.com', 'https://www.ozon.ru/'],
+  ['price.ru', 'https://price.ru/'],
+  ['youla.io', 'https://youla.ru/'],
+  ['youla.ru', 'https://youla.ru/'],
+  ['auchan.ru', 'https://www.auchan.ru/'],
+  ['compday.ru', 'https://www.compday.ru/'],
+  ['nix.ru', 'https://www.nix.ru/'],
+  ['vkusvill.ru', 'https://vkusvill.ru/'],
+  ['kns.ru', 'https://www.kns.ru/'],
+  ['magnit.ru', 'https://magnit.ru/'],
+  ['globus.ru', 'https://www.globus.ru/'],
+  ['metro-cc.ru', 'https://online.metro-cc.ru/'],
+  ['uteka.ru', 'https://uteka.ru/'],
+  ['eapteka.ru', 'https://www.eapteka.ru/'],
+  ['zdravcity.ru', 'https://zdravcity.ru/'],
+  ['domlenta.ru', 'https://new.domlenta.ru/'],
+  ['baucenter.ru', 'https://baucenter.ru/'],
+  ['maxidom.ru', 'https://www.maxidom.ru/'],
+  ['ggsel.net', 'https://ggsel.net/'],
+  ['wmcentre.net', 'https://wmcentre.net/'],
+  ['funpay.com', 'https://funpay.com/'],
+  ['playerok.com', 'https://playerok.com/'],
+  ['dns-shop.ru', 'https://www.dns-shop.ru/'],
+  ['citilink.ru', 'https://www.citilink.ru/'],
+  ['lamoda.ru', 'https://www.lamoda.ru/'],
+  ['lamoda.net', 'https://www.lamoda.ru/'],
+  ['avito.ru', 'https://www.avito.ru/'],
+  ['avito.st', 'https://www.avito.ru/'],
+  ['alicdn.com', 'https://www.aliexpress.com/'],
+  ['aliexpress.com', 'https://www.aliexpress.com/'],
+  ['aliexpress-media.com', 'https://www.aliexpress.com/'],
+  ['lemanapro.ru', 'https://lemanapro.ru/'],
+  ['petrovich.ru', 'https://petrovich.ru/'],
+  ['detmir.ru', 'https://www.detmir.ru/'],
+  ['goldapple.ru', 'https://goldapple.ru/'],
+  ['onlinetrade.ru', 'https://www.onlinetrade.ru/'],
+] as const;
+
 const IMAGE_CONTENT_TYPES = new Set([
   'image/jpeg',
   'image/png',
@@ -128,9 +182,11 @@ async function fetchWithReferrerFallback(url: URL, fetcher: ImageFetcher, signal
   const response = await fetcher(url.toString(), { method: 'GET', headers, redirect: 'manual', signal });
   if (response.status !== 401 && response.status !== 403) return response;
   await cancelBody(response);
+  const hostname = url.hostname.toLowerCase();
+  const referer = IMAGE_REFERERS.find(([suffix]) => hostname === suffix || hostname.endsWith(`.${suffix}`))?.[1] ?? `${url.origin}/`;
   return fetcher(url.toString(), {
     method: 'GET',
-    headers: { ...headers, Referer: `${url.origin}/` },
+    headers: { ...headers, Referer: referer },
     redirect: 'manual',
     signal,
   });
