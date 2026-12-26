@@ -23,9 +23,12 @@ interface CardProps {
 function useOfferActions(offer: Offer) {
   const toggleFavorite = useShopStore((s) => s.toggleFavorite);
   const addToCart = useShopStore((s) => s.addToCart);
+  const cart = useShopStore((s) => s.cart);
   const isFav = useShopStore((s) => s.favorites.some((f) => f.stableKey === offer.stableKey));
-  return { toggleFavorite, addToCart, isFav };
-}
+  const isInCart = cart.some((item) => item.stableKey === offer.stableKey);
+  const cartIsFull = cart.length >= MAX_CART_ITEMS;
+  return { toggleFavorite, addToCart, isFav, isInCart, cartIsFull };
+}}
 
 function nativePrice(value: number): string {
   return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value);
@@ -44,7 +47,7 @@ function openExternal(url: string | null | undefined) {
 export function ProductCard({ offer, onPressDetails, index = 0 }: CardProps) {
   const theme = useTheme();
   const reduceMotion = useReduceMotion();
-  const { toggleFavorite, addToCart, isFav } = useOfferActions(offer);
+  const { toggleFavorite, addToCart, isFav, isInCart, cartIsFull } = useOfferActions(offer);
   const { colors, typography, spacing, radii, shadows } = theme;
   const storeUrl = httpsUrlOrNull(offer.url ?? undefined);
   const openDetails = () => { useShopStore.getState().addViewedOffer(offer); onPressDetails?.(offer); };
@@ -126,7 +129,7 @@ export function ProductCard({ offer, onPressDetails, index = 0 }: CardProps) {
               <Icon name="external" size={19} color={colors.textPrimary} />
             </Pressable>
           ) : null}
-          <AddToCartButton onPress={() => addToCart(offer)} />
+          <AddToCartButton onPress={() => addToCart(offer)} label={isInCart ? 'В корзине' : cartIsFull ? 'Лимит 15' : 'В корзину'} disabled={isInCart || cartIsFull} />
         </View>
       </View>
       <View style={{ position: 'absolute', top: 4, right: 4 }}>
@@ -179,7 +182,9 @@ export function ProductTile({
         </View>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Добавить в корзину"
+          accessibilityLabel={isInCart ? 'Товар уже в корзине' : cartIsFull ? 'Лимит корзины — 15 товаров' : 'Добавить в корзину'}
+          accessibilityState={{ disabled: isInCart || cartIsFull }}
+          disabled={isInCart || cartIsFull}
           onPress={() => addToCart(offer)}
           style={({ pressed }) => ({
             position: 'absolute',
@@ -194,7 +199,7 @@ export function ProductTile({
             backgroundColor: colors.accent,
             alignItems: 'center',
             justifyContent: 'center',
-            opacity: pressed ? 0.82 : 1,
+            opacity: isInCart || cartIsFull ? 0.45 : pressed ? 0.82 : 1,
           })}
         >
           <Icon name="shoppingCart" size={21} color={colors.onAccent} />

@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { ThemeProvider } from '../../../theme/ThemeProvider';
 import { FavoritesScreen, CartScreen } from '../ShopScreens';
 import { useShopStore } from '../../../stores/useShopStore';
+import { apiClient } from '../../../api/client';
 import type { CartItem, FavoriteItem } from '../../../types/offer';
 
 function wrap(ui: React.ReactElement) {
@@ -112,6 +113,47 @@ describe('CartScreen', () => {
     expect(screen.getByText(/цена не указана/)).toBeTruthy();
     expect(screen.getByText('Товар без цены')).toBeTruthy();
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('compares cart positions through BUYWISE API and renders partial coverage', async () => {
+    useShopStore.setState({ cart: [wbPriced, ozonPriced] });
+    const compare = jest.spyOn(apiClient, 'compareBasket').mockResolvedValue({
+      split_basket_total_rub: 1500,
+      split_complete: false,
+      split_missing_items: ['Часы'],
+      items: [
+        { query: wbPriced.title, best_offer: { source: 'Wildberries', title: wbPriced.title, price_rub: 1000, in_stock: true } },
+        { query: ozonPriced.title, best_offer: null },
+      ],
+      single_store_totals: [{ source: 'Wildberries', complete_coverage: false, total_rub: 1000, matched_items: [wbPriced.title], missing_items: [ozonPriced.title] }],
+    });
+    try {
+      await wrap(<CartScreen />);
+      await fireEvent.press(screen.getByLabelText('Сравнить корзину'));
+      expect(compare).toHaveBeenCalledWith(
+        [wbPriced.title, ozonPriced.title],
+        undefined,
+        expect.objectContaining({ signal: expect.any(AbortSignal), timeoutMs: 155_000 }),
+      );
+      expect(await screen.findByText('Результат сравнения BUYWISE')).toBeTruthy();
+      expect(screen.getByText('Не найдены: Часы')).toBeTruthy();
+      expect(screen.getByText(/частичное покрытие/)).toBeTruthy();
+    } finally {
+      compare.mockRestore();
+    }
+  });
+
+  it('blocks comparison when saved offers have duplicate product titles', async () => {
+    const duplicate = { ...ozonPriced, id: '4', stableKey: 'ozon|https://example.com/4', title: wbPriced.title };
+    useShopStore.setState({ cart: [wbPriced, duplicate] });
+    const compare = jest.spyOn(apiClient, 'compareBasket').mockResolvedValue({ items: [] });
+    try {
+      await wrap(<CartScreen />);
+      expect(screen.getByText(/одинаковым названием/)).toBeTruthy();
+      expect(compare).not.toHaveBeenCalled();
+    } finally {
+      compare.mockRestore();
+    }
   });
 
   it('shows a centered buy action without quantity controls and keeps removal', async () => {
