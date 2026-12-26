@@ -619,6 +619,7 @@ export function CartScreen() {
                           <View style={{ flex: 1, minWidth: 0, justifyContent: 'space-between', gap: spacing.xs }}>
                             <View style={{ minWidth: 0, gap: 3 }}>
                               <Pressable
+                                testID={`basket-comparison-offer-title-${offer.stableKey}`}
                                 accessibilityRole="button"
                                 accessibilityLabel={offer.title}
                                 onPress={() => openProductDetails(offer)}
