@@ -790,7 +790,7 @@ function AdTile({ kind }: { kind: 'brand' | 'offer' | 'square-a' | 'square-b' })
     : kind === 'offer'
       ? { eyebrow: 'СПЕЦПРЕДЛОЖЕНИЕ', title: 'Покажите свой продукт', subtitle: 'Рекламное место BUYWISE', tone: 'tone-rose', stamp: 'SALE' }
       : kind === 'square-a'
-        ? { eyebrow: 'РЕКЛАМА', title: 'Ваш товар здесь', subtitle: 'Переход на сайт партнёра', tone: 'tone-lilac', stamp: 'AD' }
+        ? { eyebrow: 'РЕКЛАМА', title: 'Ваш товар здесь', subtitle: 'Карточка рекламы · демо', tone: 'tone-lilac', stamp: 'AD' }
         : { eyebrow: 'ПАРТНЁР BUYWISE', title: 'Найдите новых клиентов', subtitle: 'Размещение для бизнеса', tone: 'tone-mint', stamp: 'NEW' };
   return <div className={`bw-ad-tile ${content.tone}`} role="note" aria-label={`Демонстрационное рекламное место: ${content.title}`}>
     <span className="bw-ad-tile-mark">{content.stamp}</span><small>{content.eyebrow}</small><strong>{content.title}</strong><span>{content.subtitle}</span><i>Реклама · демо</i>
