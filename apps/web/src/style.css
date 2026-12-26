@@ -923,3 +923,117 @@
     line-height: 1.45;
   }
 }
+
+
+/* Mobile cart: image on the left, price/title/actions in one right-hand column. */
+@media (max-width: 760px) {
+  .cart-line {
+    position: relative;
+    display: grid;
+    grid-template-columns: clamp(84px, 27vw, 104px) minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-items: stretch;
+    column-gap: 10px;
+    row-gap: 8px;
+    padding: 42px 10px 10px;
+    min-width: 0;
+  }
+  .cart-line > .cart-product-cell {
+    display: contents;
+  }
+  .cart-line > .cart-product-cell > .cart-thumb-wrap {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    width: 100%;
+    min-width: 0;
+    align-self: start;
+  }
+  .cart-line > .cart-product-cell > .cart-product-copy {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    padding: 0;
+  }
+  .cart-line .cart-line-price {
+    display: block;
+    max-width: 100%;
+    font-size: clamp(16px, 4.5vw, 19px);
+    line-height: 1.2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  .cart-line .cart-line-title {
+    display: -webkit-box;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    font-size: clamp(11px, 3vw, 13px);
+    line-height: 1.4;
+    text-align: left;
+  }
+  .cart-line .cart-line-source,
+  .cart-line .cart-line-seller {
+    min-width: 0;
+    font-size: 9px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  .cart-line > .cart-buy-action {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: end;
+    justify-self: stretch;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: stretch;
+  }
+  .cart-line > .cart-buy-action > .cart-buy-link {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    min-height: 42px;
+    padding: 0 9px;
+    border-radius: 12px;
+    white-space: normal;
+    text-align: center;
+    font-size: 10px;
+    line-height: 1.25;
+  }
+  .cart-line > .remove-line {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    z-index: 3;
+    width: 32px;
+    height: 32px;
+    justify-self: end;
+    align-self: start;
+  }
+}
+@media (max-width: 360px) {
+  .cart-line {
+    grid-template-columns: 84px minmax(0, 1fr);
+    column-gap: 8px;
+    padding: 40px 8px 8px;
+  }
+  .cart-line .cart-line-price {
+    font-size: 15px;
+  }
+  .cart-line > .cart-buy-action > .cart-buy-link {
+    min-height: 40px;
+    font-size: 9px;
+  }
+}
