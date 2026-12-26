@@ -85,16 +85,17 @@ describe('SkuSearchScreen', () => {
 });
 
 describe('PhotoSearchScreen', () => {
-  it('fails closed when purchase access is unavailable and offers no fake payment action', async () => {
+  it('explains that photo search is free but unavailable until the vision provider is configured', async () => {
     jest.spyOn(apiClient, 'featureAccess').mockResolvedValue({
       features: {
-        photo_search: { available: false, requiresSubscription: true, purchaseAvailable: false, reason: 'entitlements_not_configured' },
+        photo_search: { available: false, requiresSubscription: false, purchaseAvailable: false, reason: 'provider_not_configured' },
         link_search: { available: true, requiresSubscription: false, purchaseAvailable: false, reason: 'free' },
       },
     });
     await wrap(<PhotoSearchScreen />);
-    expect(await screen.findByText('Поиск по фото доступен по подписке')).toBeTruthy();
-    expect(screen.getByText(/Подписки и оформление покупки пока не подключены/)).toBeTruthy();
+    expect(await screen.findByText('Поиск по фото временно недоступен')).toBeTruthy();
+    expect(screen.getByText(/Поиск по фото — бесплатная функция/)).toBeTruthy();
+    expect(screen.getByText(/На сервере пока не настроен провайдер распознавания изображений/)).toBeTruthy();
     expect(screen.queryByText('Сделать фото')).toBeNull();
     expect(screen.queryByText(/Оплатить|Купить подписку|Подписка оформлена/)).toBeNull();
     expect(screen.getByText('Поиск по названию и ссылке остаётся бесплатным.')).toBeTruthy();
