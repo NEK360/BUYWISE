@@ -4,6 +4,7 @@ import { Image } from 'expo-image';
 import { useTheme } from '../theme/ThemeProvider';
 import { useReduceMotion } from '../hooks/useAccessibility';
 import { httpsUrlOrNull } from '../api/mappers';
+import { imageProxyUrl } from '../api/client';
 import { Icon } from './Icon';
 
 interface ProductGalleryProps {
@@ -64,7 +65,7 @@ export function ProductGallery({ images, storeUrl, height = 112, width, radius =
         disabled={!canPress}
       >
         <Image
-          source={{ uri: valid[0] }}
+          source={{ uri: imageProxyUrl(valid[0]!) }}
           style={{ width: frameWidth, height, borderRadius: radius }}
           contentFit="contain"
           transition={reduceMotion ? 0 : 160}
@@ -92,7 +93,7 @@ export function ProductGallery({ images, storeUrl, height = 112, width, radius =
         renderItem={({ item }) => (
           <Pressable accessibilityRole="button" accessibilityLabel={onPress ? 'Открыть товар' : 'Открыть товар в магазине'} onPress={handlePress} disabled={!canPress}>
             <Image
-              source={{ uri: item }}
+              source={{ uri: imageProxyUrl(item) }}
               style={{ width: frameWidth, height, borderRadius: radius }}
               contentFit="contain"
               transition={reduceMotion ? 0 : 160}
