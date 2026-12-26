@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, PackageSearch } from 'lucide-react';
-import { productImageGalleryUrls, productImageUrls, type ProductImageAvailability } from './productImages';
+import { productImageGalleryUrls, productImageIdentity, productImageUrls, type ProductImageAvailability } from './productImages';
 import type { Offer } from './types';
 
 type Props = {
@@ -56,19 +56,19 @@ export function ProductImage({
       availabilityCallback.current?.('unavailable');
     }
   };
-  const gallerySourceUrl = (value: string | undefined) => {
-    if (!value || !value.endsWith('/optimize')) return value;
-    const original = value.slice(0, -'/optimize'.length) + '/orig';
-    return urls.includes(original) ? original : value;
-  };
-  const galleryIndex = galleryUrls.indexOf(gallerySourceUrl(current) ?? '');
+  const galleryIndex = current
+    ? galleryUrls.findIndex((url) => productImageIdentity(url) === productImageIdentity(current))
+    : -1;
   const move = (direction: -1 | 1) => {
     if (galleryUrls.length < 2) return;
     const currentGalleryIndex = galleryIndex >= 0 ? galleryIndex : 0;
     for (let offset = 1; offset <= galleryUrls.length; offset += 1) {
       const candidateUrl = galleryUrls[(currentGalleryIndex + direction * offset + galleryUrls.length * 2) % galleryUrls.length];
-      const candidate = urls.indexOf(candidateUrl);
-      if (candidate >= 0 && !failed.has(candidate)) {
+      const candidateIdentity = productImageIdentity(candidateUrl);
+      const candidate = urls.findIndex((url, candidateIndex) => (
+        productImageIdentity(url) === candidateIdentity && !failed.has(candidateIndex)
+      ));
+      if (candidate >= 0) {
         setIndex(candidate);
         return;
       }
