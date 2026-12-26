@@ -602,3 +602,8 @@
     -webkit-backdrop-filter:blur(14px) saturate(145%);
   }
 }
+
+/* Explicit status for major marketplaces absent from the connected MCP profile. */
+.store-unavailable-list{margin-top:14px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--warning,#d97706) 28%,transparent);border-radius:14px;background:color-mix(in srgb,var(--warning,#d97706) 7%,transparent)}
+.store-unavailable-list>b{display:block;font-size:13px;margin-bottom:8px}
+.store-unavailable-list>p{margin:5px 0;font-size:12px;color:var(--text-secondary)}

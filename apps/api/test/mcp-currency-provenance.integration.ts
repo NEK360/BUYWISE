@@ -34,7 +34,9 @@ const apiDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fixturePath = process.env.BUYWISE_MCP_CAPTURE_FIXTURE
   ?? resolve(apiDir, 'test/fixtures/mcp-currency-provenance-structured-content.json');
 const proofPath = process.env.BUYWISE_MCP_CAPTURE_PROOF;
-const expectedUpstreamSha = 'ad73bdf87c3ba368a47b9b3ae78bde807cfb955e';
+const expectedUpstreamSha = process.env.BUYWISE_MCP_EXPECTED_UPSTREAM_SHA
+  ?? 'ad73bdf87c3ba368a47b9b3ae78bde807cfb955e';
+assert.match(expectedUpstreamSha, /^[0-9a-f]{40}$/, 'expected upstream SHA must be a full Git commit');
 const testToken = 'stage10-7-local-integration-token';
 const testTenant = 'stage10-7-local-integration-tenant';
 
@@ -311,10 +313,11 @@ test('real upstream MCP capture traverses MarketplaceClient, search pipeline, an
       assertAllSlotsUnknown(body);
     }
 
-    assert.equal(mcpCalls.length, 12, 'each of six HTTP searches probes inventory, then falls back to compare_prices');
+    assert.equal(mcpCalls.length, 18, 'each of six HTTP searches performs inventory lookup, compare fallback, and one bounded NIX card enrichment');
     for (let index = 0; index < 6; index += 1) {
-      const inventoryProbe = mcpCalls[index * 2];
-      const comparison = mcpCalls[index * 2 + 1];
+      const inventoryProbe = mcpCalls[index * 3];
+      const comparison = mcpCalls[index * 3 + 1];
+      const cardEnrichment = mcpCalls[index * 3 + 2];
       assert.deepEqual(inventoryProbe, { name: 'compare_sources', args: {} }, `search ${index + 1} must probe the optional inventory tool first`);
       assert.deepEqual(comparison, {
         name: 'compare_prices',
@@ -327,6 +330,10 @@ test('real upstream MCP capture traverses MarketplaceClient, search pipeline, an
           sort_by: 'price',
         },
       }, `search ${index + 1} must preserve the scoped compare_prices arguments after fallback`);
+      assert.deepEqual(cardEnrichment, {
+        name: 'nix_card',
+        args: { good_id_or_url: 'stage10-7-default' },
+      }, `search ${index + 1} may enrich the NIX result from its bounded native card endpoint`);
     }
   } finally {
     if (api) await api.stop();

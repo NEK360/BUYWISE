@@ -1,4 +1,4 @@
-import { collectOffers, collectOffersWithDiagnostics, filterOffers, findField, normalizeOffer, offerIntentRejectionReasons, promoteComparableOffer, type JsonObject, type NormalizedOffer } from '../offers.js';
+import { collectImageUrls, collectOffers, collectOffersWithDiagnostics, filterOffers, findField, normalizeOffer, offerIntentRejectionReasons, promoteComparableOffer, type JsonObject, type NormalizedOffer } from '../offers.js';
 import { parseIntent } from '../intent.js';
 import { understandQuery } from './query-understanding.js';
 import { classifyOffers, rankOffersByProtectedTerms } from './match.js';
@@ -230,6 +230,56 @@ export class SearchPipeline {
     }
   }
 
+  /**
+   * Some native connectors expose a real product photo only on their card
+   * endpoint, not on compare_prices search tiles. Enrich a small, bounded
+   * number of visible offers from those source-native card tools. Failures are
+   * deliberately non-fatal: a missing photo must never remove a valid offer.
+   */
+  private async enrichSourceCards(offers: NormalizedOffer[], signal?: AbortSignal): Promise<void> {
+    const limits: Record<string, number> = { avito: 1, nix: 2 };
+    const selected = new Map<string, NormalizedOffer[]>();
+    for (const offer of offers) {
+      const source = offer.source.toLocaleLowerCase('en-US');
+      const limit = limits[source];
+      if (!limit || (offer.imageUrl && offer.inStock !== null) || !(offer.productId || offer.url)) continue;
+      const rows = selected.get(source) ?? [];
+      if (rows.length < limit) rows.push(offer);
+      selected.set(source, rows);
+    }
+    const jobs = [...selected.entries()].flatMap(([source, rows]) => rows.map(async (offer) => {
+      const identifier = offer.productId || offer.url;
+      if (!identifier) return;
+      const tool = source === 'avito' ? 'avito_card' : 'nix_card';
+      const args = source === 'avito'
+        ? { item_id_or_url: identifier, photos: 1 }
+        : { good_id_or_url: identifier };
+      try {
+        const card = await this.caller.callTool(tool, args, source === 'avito' ? 35_000 : 15_000, signal);
+        if (!card || typeof card !== 'object' || Array.isArray(card)) return;
+        const record = card as Record<string, unknown>;
+        if (source === 'avito') {
+          if (record.availability === 'active') offer.inStock = true;
+          else if (record.availability === 'reserved') offer.inStock = false;
+        } else if (typeof record.in_stock === 'boolean') {
+          offer.inStock = record.in_stock;
+        }
+        const urls = collectImageUrls({
+          photos: record.photos, image: record.image, image_url: record.image_url, imageUrl: record.imageUrl,
+          images: record.images, pictures: record.pictures, photo: record.photo, thumbnail: record.thumbnail, gallery: record.gallery,
+        });
+        const primaryUrl = urls[0];
+        if (primaryUrl) {
+          offer.imageUrl = primaryUrl;
+          offer.images = urls;
+        }
+      } catch {
+        // Card/photo enrichment is best-effort; retain the original offer and its price.
+      }
+    }));
+    await Promise.all(jobs);
+  }
+
   async executeText(
     request: TextSearchRequest,
     signal?: AbortSignal,
@@ -252,6 +302,7 @@ export class SearchPipeline {
     const observed = sourceObservedAt(sourceOutcomes);
     const productType = understanding.category?.value ?? null;
     const collected = collectOffersWithDiagnostics(payload);
+    await this.enrichSourceCards(collected.offers, signal);
     const intentFiltered = filterOffers(collected.offers, intent.maxPriceRub, intent.preferredBrands);
     const intentFilteredSet = new Set(intentFiltered);
     const recordsByIndex = new Map(collected.diagnostics.map((record) => [record.index, record]));
@@ -394,7 +445,9 @@ export class SearchPipeline {
     const sourceTitle = outcomeString(findField(root, 'source_title', 'sourceTitle'), 300) ?? '';
     const sourceIntent = parseIntent(sourceTitle);
     const sourceUnderstanding = understandQuery(sourceIntent.query, sourceIntent.query, sourceIntent.searchQuery, null);
-    const collected = confirmedInStock(collectOffers({ offers: rawOffers }))
+    const normalizedOffers = collectOffers({ offers: rawOffers });
+    await this.enrichSourceCards(normalizedOffers, signal);
+    const collected = confirmedInStock(normalizedOffers)
       .filter((offer) => matchesProductCategory(offer, sourceUnderstanding.category?.value ?? null, sourceUnderstanding.normalizedQuery))
       .map((offer) => {
         const marked = comparableCandidates.some((candidate) => sameComparableListing(offer, candidate))
@@ -461,6 +514,7 @@ export class SearchPipeline {
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const observed = sourceObservedAt(sourceOutcomes);
     const normalized = collectOffers(payload);
+    await this.enrichSourceCards(normalized, signal);
     const collected = confirmedInStock(normalized).map((offer) => attachSourceObservedAt(offer, observed)!);
     const candidate = attachSourceObservedAt(normalizeOffer(findField(payload, 'cheapest_comparable')), observed);
     const rawCandidate = candidate?.inStock === true && candidate.priceRub !== null ? candidate : null;
@@ -539,6 +593,7 @@ export class SearchPipeline {
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const observed = sourceObservedAt(sourceOutcomes);
     const normalized = collectOffers(payload);
+    await this.enrichSourceCards(normalized, signal);
     const collected = confirmedInStock(normalized)
       .filter((offer) => matchesProductCategory(offer, photoUnderstanding.category?.value ?? null, photoUnderstanding.normalizedQuery))
       .map((offer) => attachSourceObservedAt(offer, observed)!);

@@ -4,7 +4,7 @@ import { normalizeProductCode, codeDigits, capUpstreamQuery, parseCommonOptions 
 import { ConcurrencyGate, McpBusyError } from '../src/mcp.ts';
 import { resolveMarketplaceUrl, unsupportedUrlError } from '../src/search/link.ts';
 import { classifyOffers } from '../src/search/match.ts';
-import { collectOffers } from '../src/offers.ts';
+import { collectImageUrls, collectOffers } from '../src/offers.ts';
 import {
   createVisionProviderFromEnv,
   parseVisionResponse,
@@ -405,7 +405,7 @@ test('categories without an explicit relevance rule preserve their existing resu
     cheapest: null,
     cheapest_comparable: null,
   };
-  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText({ mode: 'text', query: 'наушники' });
+  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText({ mode: 'text', query: 'sample products' });
   assert.deepEqual(result.offers.map((offer) => offer.title), [
     'Наушники Sony WH-1000XM5', 'Кроссовки Nike Air Max', 'Гель для стирки обуви',
   ]);
@@ -1065,4 +1065,162 @@ test('job store evicts finished jobs before running ones at capacity (Stage 6)',
   assert.ok(store.get(running.id), 'running job survives eviction');
   assert.equal(store.get(finished.id), null, 'oldest finished job is evicted first');
   assert.ok(store.get(third.id));
+});
+
+test('text relevance keeps headphone listings and excludes headphone accessories and adjacent audio products', async () => {
+  const offers = [
+    { source: 'shop', title: 'Наушники Sony WH-1000XM5 беспроводные', price_rub: 29990, currency: 'rub', in_stock: true, url: 'https://shop.example/headphones/1' },
+    { source: 'shop', title: 'JBL Tune 770NC Bluetooth headphones', price_rub: 8990, currency: 'rub', in_stock: true, url: 'https://shop.example/headphones/2' },
+    { source: 'shop', title: 'Apple AirPods Pro 2', price_rub: 18990, currency: 'rub', in_stock: true, url: 'https://shop.example/headphones/3' },
+    { source: 'shop', title: 'Bose QuietComfort Ultra Headphones', price_rub: 32990, currency: 'rub', in_stock: true, url: 'https://shop.example/headphones/4' },
+    { source: 'shop', title: 'Амбушюры для Sony WH-1000XM5', price_rub: 990, currency: 'rub', in_stock: true, url: 'https://shop.example/accessories/1' },
+    { source: 'shop', title: 'Чехол для наушников JBL Tune', price_rub: 490, currency: 'rub', in_stock: true, url: 'https://shop.example/accessories/2' },
+    { source: 'shop', title: 'Зарядный кейс для AirPods Pro', price_rub: 2990, currency: 'rub', in_stock: true, url: 'https://shop.example/accessories/3' },
+    { source: 'shop', title: 'Bluetooth колонка JBL Charge', price_rub: 6990, currency: 'rub', in_stock: true, url: 'https://shop.example/audio/1' },
+    { source: 'shop', title: 'Микрофон для стриминга', price_rub: 4990, currency: 'rub', in_stock: true, url: 'https://shop.example/audio/2' },
+  ];
+  const payload = {
+    ...comparePayload,
+    offers,
+    cheapest: offers[4],
+    cheapest_comparable: offers[4],
+    total_offers: offers.length,
+    source_outcomes: [{ source: 'shop', status: 'ok', offers_returned: offers.length }],
+    sources_queried: ['shop'],
+    sources_ok: ['shop'],
+    complete: true,
+  };
+  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText({ mode: 'text', query: 'наушники' });
+  assert.deepEqual(result.offers.map((offer) => offer.title), offers.slice(0, 4).map((offer) => offer.title));
+  assert.equal(result.cheapest?.title, 'JBL Tune 770NC Bluetooth headphones', 'cheapest is selected only from relevant retained headphone listings');
+  assert.equal(result.cheapestComparable, null, 'an ear-pad offer cannot become the comparable winner');
+  assert.equal(result.totalOffers, 4);
+});
+
+test('offer normalization extracts safe nested product images across marketplace payload shapes', () => {
+  const [offer] = collectOffers({
+    offers: [{
+      source: 'ozon',
+      title: 'Наушники Sony WH-1000XM5',
+      price_rub: 29990,
+      currency: 'rub',
+      in_stock: true,
+      image_url: '',
+      tileImage: { items: [{ type: 'image', image: { link: 'https://cdn.ozon.ru/photo/main.webp' } }] },
+      images: [
+        { url: 'https://cdn.ozon.ru/photo/second.webp' },
+        { src: 'https://cdn.ozon.ru/photo/third.webp' },
+        { href: 'https://cdn.ozon.ru/photo/main.webp' },
+      ],
+      seller_page: 'https://shop.example/seller',
+      description: 'Дополнительная информация https://shop.example/not-a-photo',
+    }],
+  });
+  assert.equal(offer?.imageUrl, 'https://cdn.ozon.ru/photo/main.webp');
+  assert.deepEqual(offer?.images, [
+    'https://cdn.ozon.ru/photo/main.webp',
+    'https://cdn.ozon.ru/photo/second.webp',
+    'https://cdn.ozon.ru/photo/third.webp',
+  ]);
+});
+
+test('image normalization upgrades only the verified Yandex image CDN and rejects unsafe or video URLs', () => {
+  const [offer] = collectOffers({
+    offers: [{
+      source: 'yandex_market',
+      title: 'Кофемашина',
+      image: { url: 'http://avatars.mds.yandex.net/get-mpic/123/orig' },
+      pictures: [{ original: '//avatars.mds.yandex.net/get-mpic/456/orig' }],
+      thumbnail: 'http://untrusted.example/photo.jpg',
+      gallery: ['https://cdn.example/video.mp4'],
+    }],
+  });
+  assert.equal(offer?.imageUrl, 'https://avatars.mds.yandex.net/get-mpic/123/orig');
+  assert.deepEqual(offer?.images, ['https://avatars.mds.yandex.net/get-mpic/123/orig', 'https://avatars.mds.yandex.net/get-mpic/456/orig']);
+});
+
+test('marketplace card enrichment recovers real Avito listing photos and Nix product images', async () => {
+  const offers = [
+    { source: 'avito', product_id: '1234567890', title: 'Наушники Sony WH-1000XM5', price_rub: 18000, currency: 'rub', in_stock: true, url: 'https://www.avito.ru/moskva/audio/sony_1234567890' },
+    { source: 'nix', product_id: '98765', title: 'Наушники Sony WH-1000XM5', price_rub: 19000, currency: 'rub', in_stock: true, url: 'https://www.nix.ru/autocatalog/headphones/98765.html' },
+  ];
+  const payload = {
+    ...comparePayload,
+    offers,
+    cheapest: offers[0],
+    cheapest_comparable: null,
+    total_offers: offers.length,
+    sources_queried: ['avito', 'nix'],
+    sources_ok: ['avito', 'nix'],
+    source_outcomes: [
+      { source: 'avito', status: 'ok', offers_returned: 1 },
+      { source: 'nix', status: 'ok', offers_returned: 1 },
+    ],
+    complete: true,
+  };
+  const caller = fakeCaller((name) => {
+    if (name === 'compare_prices') return payload;
+    if (name === 'avito_card') return { availability: 'active', photos: [{ url: 'https://90.img.avito.st/image/123.webp', delivered: true }] };
+    if (name === 'nix_card') return { in_stock: true, image: 'https://www.nix.ru/images/products/98765.webp' };
+    return {};
+  });
+  const result = await new SearchPipeline(caller, null).executeText({ mode: 'text', query: 'наушники Sony WH-1000XM5' });
+  assert.equal(result.offers.find((offer) => offer.source === 'avito')?.imageUrl, 'https://90.img.avito.st/image/123.webp');
+  assert.equal(result.offers.find((offer) => offer.source === 'nix')?.imageUrl, 'https://www.nix.ru/images/products/98765.webp');
+  assert.equal(result.offers.find((offer) => offer.source === 'avito')?.inStock, true, 'active Avito listings pass the stock guard only after the card confirms availability');
+  assert.equal(result.offers.find((offer) => offer.source === 'nix')?.inStock, true, 'Nix card availability fills the missing search-tile stock field');
+  assert.ok(caller.calls.some((call) => call.name === 'avito_card' && call.args.photos === 1));
+  assert.ok(caller.calls.some((call) => call.name === 'nix_card'));
+});
+
+test('generic image extraction supports camelCase and nested source-specific media fields without scraping seller links', () => {
+  assert.deepEqual(collectImageUrls({
+    primaryImageUrl: 'https://cdn.shop.example/item/main.webp',
+    productPhoto: { originalSrc: 'https://cdn.shop.example/item/second.webp' },
+    sellerAvatar: 'https://cdn.shop.example/seller/avatar.webp',
+    shopLogo: 'https://cdn.shop.example/seller/logo.webp',
+    productPage: 'https://shop.example/item/123',
+  }), [
+    'https://cdn.shop.example/item/main.webp',
+    'https://cdn.shop.example/item/second.webp',
+  ]);
+});
+
+test('image URL extraction skips non-empty placeholders and keeps later product images', () => {
+  assert.deepEqual(collectImageUrls({
+    images: [
+      { url: 'https://cdn.shop.example/images/blank.gif' },
+      { url: 'https://cdn.shop.example/images/placeholder.webp' },
+      { url: 'https://cdn.shop.example/images/no-image.png' },
+      { url: 'https://cdn.shop.example/images/spacer.gif' },
+      { url: 'https://cdn.shop.example/products/main.webp' },
+      { url: 'https://cdn.shop.example/products/transparent-bottle.jpg' },
+    ],
+  }), [
+    'https://cdn.shop.example/products/main.webp',
+    'https://cdn.shop.example/products/transparent-bottle.jpg',
+  ]);
+});
+
+test('reserved Avito listings are not treated as purchasable after card enrichment', async () => {
+  const offer = { source: 'avito', product_id: '1234567890', title: 'Наушники Sony WH-1000XM5', price_rub: 18000, currency: 'rub', in_stock: null, url: 'https://www.avito.ru/moskva/audio/sony_1234567890' };
+  const payload = {
+    ...comparePayload,
+    offers: [offer],
+    cheapest: offer,
+    cheapest_comparable: null,
+    total_offers: 1,
+    sources_queried: ['avito'],
+    sources_ok: ['avito'],
+    source_outcomes: [{ source: 'avito', status: 'ok', offers_returned: 1 }],
+    complete: true,
+  };
+  const caller = fakeCaller((name) => {
+    if (name === 'compare_prices') return payload;
+    if (name === 'avito_card') return { availability: 'reserved', photos: [{ url: 'https://90.img.avito.st/image/123.webp' }] };
+    return {};
+  });
+  const result = await new SearchPipeline(caller, null).executeText({ mode: 'text', query: 'наушники Sony WH-1000XM5' });
+  assert.equal(result.offers.some((item) => item.source === 'avito'), false);
+  assert.equal(result.acceptedOffers, 0);
 });

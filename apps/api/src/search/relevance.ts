@@ -18,6 +18,10 @@ const CATEGORY_RULES: Record<string, CategoryRule> = {
     positive: /(?:^|[^\p{L}\p{N}])(?:футболк\p{L}*|t[ -]?shirts?|tees?)(?=$|[^\p{L}\p{N}])/iu,
     negative: /(?:вешалк|средств\p{L}*\s+для\s+стирк|гель\s+(?:для\s+)?стирк|порошок\s+(?:для\s+)?стирк|капсул\p{L}*\s+для\s+стирк|запчаст|ткан\p{L}*\s+для\s+пошив|принт\s+(?:на|для)\s+футболк|наклейк\p{L}*\s+(?:на|для)\s+футболк)/iu,
   },
+  headphones: {
+    positive: /(?:^|[^\p{L}\p{N}])(?:наушник\p{L}*|гарнитур\p{L}*|headphones?|headsets?|earbuds?|airpods?(?:\s+pro)?|sony\s+(?:wh[- ]?1000|wf[- ]?1000)|jbl\s+(?:tune|live|tour)|bose\s+quietcomfort|sennheiser\s+momentum|marshall\s+(?:major|monitor)|beats\s+(?:studio|solo)|soundcore\s+(?:q|liberty))(?=$|[^\p{L}\p{N}])/iu,
+    negative: /(?:амбушюр\p{L}*|насадк\p{L}*|чехол\p{L}*|кейс\p{L}*|зарядн\p{L}*\s+кейс|оголовь\p{L}*|дуг\p{L}*\s+для\s+наушник|кабел\p{L}*|переходник\p{L}*|адаптер\p{L}*|держател\p{L}*|подставк\p{L}*|запчаст\p{L}*|ремонт\p{L}*|микрофон\p{L}*|колонк\p{L}*|саундбар\p{L}*|speaker\b|ear\s*pad|replacement\s+tips?)/iu,
+  },
   smartphone: {
     positive: /(?:^|[^\p{L}\p{N}])(?:смартфон\p{L}*|мобильн\p{L}+\s+телефон\p{L}*|телефон\p{L}*|iphone|айфон|(?:samsung\s+)?galaxy\s+[a-z]?\d+|redmi\s+(?:note\s*)?\d+|poco\s+[a-z]?\d+|oneplus\s+\d+|pixel\s+\d+|xperia\s+\d+|huawei\s+(?:p|mate|nova|pura)\s*\d+|honor\s+(?:magic|x|v)\s*\d+|xiaomi\s+\d{1,2}(?:\s+t)?)(?=$|[^\p{L}\p{N}])/iu,
     negative: /(?:чехол|case\b|защитн\p{L}*\s+(?:стекл|пленк)|стекло\s+(?:для|на)\s+(?:смартфон|телефон|iphone|айфон)|пленк\p{L}*\s+(?:для|на)\s+(?:смартфон|телефон|iphone|айфон)|зарядн\p{L}*|зарядк\p{L}*|адаптер\s+питан|держател\p{L}*|аккумулятор\p{L}*|батаре\p{L}*|кабел\p{L}*|запчаст\p{L}*|ремонт\p{L}*|цифров\p{L}*|обои\s+(?:для|на)\s+(?:смартфон|телефон|iphone|айфон)|steam\s*(?:ключ|аккаунт|предмет|item|key)|сенс\p{L}*|гироскоп\p{L}*|app\s*store|ipad\b|аренд\p{L}*|прокат\p{L}*)/iu,

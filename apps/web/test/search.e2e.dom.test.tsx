@@ -71,7 +71,9 @@ async function submit(query: string) {
   await act(async () => { document.querySelector<HTMLButtonElement>('.search-submit')!.click(); });
 }
 async function search(query: string) {
+  const requestCount = searches.length;
   await submit(query);
+  await waitFor(() => searches.length > requestCount, 'search request to reach the API');
   await waitFor(() => !loading(), 'search to finish');
 }
 
@@ -96,13 +98,16 @@ test('typed query reaches the API and offers render as cards', async () => {
 });
 
 test('a repeated search replaces the previous results', async () => {
-  const next = { source: 'fixture-shop-c', title: 'Второй ответ', price_rub: 100, in_stock: true };
+  const next = { source: 'fixture-shop-c', title: 'Наушники беспроводные Fixture Two', price_rub: 100, in_stock: true };
   mcp.state.inventory = { installed: ['fixture-shop-c'], searchable: ['fixture-shop-c'] };
   mcp.state.handler = () => structured({ ...headphones(), offers: [next], cheapest: next, cheapest_comparable: next,
     total_offers: 1, source_outcomes: [{ source: 'fixture-shop-c', status: 'ok', offers_returned: 1 }],
     sources_queried: ['fixture-shop-c'], sources_ok: ['fixture-shop-c'], complete: true });
+  const requestCount = searches.length;
   await search('другие наушники');
-  assert.deepEqual(titles(), ['Второй ответ']);
+  assert.equal(searches.length, requestCount + 1);
+  assert.deepEqual((searches.at(-1)?.body as { query?: string })?.query, 'другие наушники');
+  assert.deepEqual(titles(), ['Наушники беспроводные Fixture Two']);
 });
 
 test('listings with the same title and no URL render as separate cards', async (t) => {

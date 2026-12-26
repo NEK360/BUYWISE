@@ -132,28 +132,67 @@ const httpsOnly = (value: string | null): string | null => {
  * CDN host to HTTPS; reject every other HTTP host rather than allowing mixed
  * content or guessing that an arbitrary host supports TLS.
  */
-function collectImageUrls(...values: unknown[]): string[] {
-  const candidates: unknown[] = [];
-  for (const value of values) {
-    if (Array.isArray(value)) candidates.push(...value);
-    else candidates.push(value);
-  }
+const IMAGE_CONTAINER_KEYS = new Set([
+  'image', 'imageurl', 'imageurls', 'images', 'picture', 'pictures', 'photo', 'photos',
+  'thumbnail', 'thumbnails', 'thumb', 'preview', 'previews', 'gallery', 'tileimage',
+]);
+const IMAGE_VALUE_KEYS = new Set([
+  'url', 'src', 'href', 'link', 'original', 'originalsrc', 'originalurl', 'large', 'medium', 'small', 'full', 'highres',
+  'imageurl', 'image_url', 'thumbnail', 'preview',
+]);
+const MAX_PRODUCT_IMAGES = 12;
+const IMAGE_FIELD_PATTERN = /(?:^|[_-])(?:image|img|photo|picture|pic|thumbnail|thumb|preview|gallery|tileimage|coverimage)(?:$|[_-])/i;
+const IMAGE_FIELD_TOKEN_PATTERN = /^(?:[a-z0-9]*(?:image|img|photo|picture|pic|thumbnail|thumb|preview|gallery|tileimage|coverimage)[a-z0-9]*)$/i;
+const IMAGE_EXCLUDED_FIELD_PATTERN = /(?:avatar|seller|merchant|shop|logo|icon|badge|author|review|video)/i;
+
+/**
+ * Extract only URLs nested under explicitly image-named fields. Marketplace
+ * payloads differ in naming and nesting; accept common image/photo/media keys
+ * while refusing seller branding, avatars, logos, descriptions and arbitrary
+ * links. This is source-agnostic: no marketplace hostname is hard-coded.
+ */
+export function collectImageUrls(...values: unknown[]): string[] {
   const unique = new Set<string>();
-  for (const value of candidates) {
-    if (typeof value !== 'string' || !value.trim()) continue;
+  const addUrl = (value: unknown) => {
+    if (typeof value !== 'string' || !value.trim() || unique.size >= MAX_PRODUCT_IMAGES) return;
     const raw = value.trim().startsWith('//') ? `https:${value.trim()}` : value.trim();
     try {
       const parsed = new URL(raw);
-      if (parsed.username || parsed.password) continue;
+      if (parsed.username || parsed.password) return;
       if (parsed.protocol === 'http:' && parsed.hostname.toLowerCase() === 'avatars.mds.yandex.net') {
         parsed.protocol = 'https:';
       }
-      if (parsed.protocol !== 'https:') continue;
+      if (parsed.protocol !== 'https:') return;
+      if (/\.(?:mp4|webm|mov|m3u8)(?:$|[?#])/i.test(parsed.pathname + parsed.search)) return;
+      if (/(?:^|\/)(?:blank|placeholder|no[-_]?image|spacer)(?:[._/]|$)/i.test(parsed.pathname)) return;
       unique.add(parsed.toString());
     } catch {
       // Invalid, relative, or unsupported image values are not exposed.
     }
-  }
+  };
+  const visit = (value: unknown, depth: number, imageContext: boolean): void => {
+    if (depth > 5 || unique.size >= MAX_PRODUCT_IMAGES || value == null) return;
+    if (typeof value === 'string') {
+      if (imageContext) addUrl(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value.slice(0, 30)) visit(item, depth + 1, imageContext);
+      return;
+    }
+    if (typeof value !== 'object') return;
+    for (const [rawKey, nested] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
+      const key = rawKey.toLowerCase().replace(/[-_\s]/g, '');
+      const imageField = !IMAGE_EXCLUDED_FIELD_PATTERN.test(key)
+        && (IMAGE_CONTAINER_KEYS.has(key) || IMAGE_FIELD_TOKEN_PATTERN.test(key) || IMAGE_FIELD_PATTERN.test(rawKey));
+      if (imageField) visit(nested, depth + 1, true);
+      else if (imageContext && (IMAGE_VALUE_KEYS.has(key) || key === 'items' || key === 'data' || key === 'content')) {
+        visit(nested, depth + 1, true);
+      }
+    }
+  };
+
+  for (const value of values) visit(value, 0, false);
   return [...unique];
 }
 
@@ -203,7 +242,7 @@ export function normalizeOffer(value: unknown, index = 0): NormalizedOffer | nul
     currency: str(evidenceRaw.currency) ?? '',
   } : null;
   const unitPriceUnit = str(item.unit_price_unit, item.unitPriceUnit);
-  const imageUrls = collectImageUrls(item.image_url, item.imageUrl, item.image_urls, item.imageUrls, item.images);
+  const imageUrls = collectImageUrls(item);
   return {
     id: [source.toLowerCase(), url ?? title.toLowerCase(), priceRub ?? 'unknown', index].join(':'),
     source,
