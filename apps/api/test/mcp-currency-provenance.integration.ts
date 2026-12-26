@@ -322,8 +322,8 @@ test('real upstream MCP capture traverses MarketplaceClient, search pipeline, an
           query,
           per_source_limit: 5,
           sources: ['mvideo', 'nix', 'taobao'],
-          // Stage 14 enforces the stock policy even for clients that omit or send false.
-          in_stock_only: true,
+          // Default search keeps unknown-stock offers; stock-only filtering is opt-in.
+          in_stock_only: false,
           sort_by: 'price',
         },
       }, `search ${index + 1} must preserve the scoped compare_prices arguments after fallback`);
