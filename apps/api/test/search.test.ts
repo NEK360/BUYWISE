@@ -520,6 +520,21 @@ test('uses the first valid image-array entry when the primary image field is abs
   assert.deepEqual(offer?.images, ['https://cdn.example/first.webp', 'https://cdn.example/second.webp']);
 });
 
+test('accepts Yandex Market connector image field when adapting the native source response shape', () => {
+  const [offer] = collectOffers({ offers: [{
+    source: 'yandex_market',
+    title: 'Смартфон из Яндекс Маркета',
+    currency: 'rub',
+    price_rub: 82119,
+    in_stock: true,
+    image: 'http://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/orig',
+  }] });
+  assert.equal(
+    offer?.imageUrl,
+    'https://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/orig',
+  );
+});
+
 test('validates vision images by magic bytes and size cap', () => {
   const ok = validateVisionImage(jpegBase64, 'image/jpeg');
   assert.equal(ok.mimeType, 'image/jpeg');

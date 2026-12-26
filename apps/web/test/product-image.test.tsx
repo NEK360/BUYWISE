@@ -54,12 +54,27 @@ test('uses the first image, retries the next valid image on error, and reports l
     assert.equal(image.getAttribute('alt'), base.title);
     assert.equal(image.getAttribute('loading'), 'lazy');
     assert.equal(image.getAttribute('decoding'), 'async');
+    assert.equal(image.getAttribute('referrerpolicy'), 'strict-origin-when-cross-origin');
     await act(async () => { image.dispatchEvent(new dom.window.Event('error')); await turn(); });
     image = dom.window.document.querySelector('img')!;
     assert.equal(image.getAttribute('src'), 'https://cdn.example/working.jpg');
     await act(async () => { image.dispatchEvent(new dom.window.Event('load')); await turn(); });
     assert.deepEqual(states, ['loaded']);
     assert.equal(dom.window.document.querySelector('[role="img"]'), null);
+    await act(async () => root.unmount());
+  } finally { restore(); }
+});
+
+test('does not send the BUYWISE page referrer to Yandex product-image CDN', async () => {
+  const { dom, restore } = browser();
+  try {
+    const root = await mount(dom, {
+      ...base,
+      imageUrl: 'https://avatars.mds.yandex.net/get-mpic/16334235/example/orig',
+    });
+    const image = dom.window.document.querySelector('img')!;
+    assert.equal(image.getAttribute('src'), 'https://avatars.mds.yandex.net/get-mpic/16334235/example/orig');
+    assert.equal(image.getAttribute('referrerpolicy'), 'no-referrer');
     await act(async () => root.unmount());
   } finally { restore(); }
 });

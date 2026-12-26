@@ -57,8 +57,11 @@ export function ProductImage({
     }
   };
 
+  const isYandexImage = current
+    ? ['avatars.mds.yandex.net', 'avatars.mdst.yandex.net'].includes(new URL(current).hostname.toLowerCase())
+    : false;
   const contents = current
-    ? <img src={current} alt={offer.title} loading="lazy" decoding="async" onLoad={() => availabilityCallback.current?.('loaded')} onError={markFailedAndAdvance} />
+    ? <img src={current} alt={offer.title} loading="lazy" decoding="async" referrerPolicy={isYandexImage ? 'no-referrer' : 'strict-origin-when-cross-origin'} onLoad={() => availabilityCallback.current?.('loaded')} onError={markFailedAndAdvance} />
     : <span className="product-image-unavailable" role="img" aria-label={`Фото недоступно: ${offer.title}`}><PackageSearch size={22} aria-hidden="true" /><span>Фото недоступно</span></span>;
 
   return <div className={`product-image-frame ${className}`} data-image-available={current ? 'pending' : 'no'}>
