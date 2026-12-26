@@ -83,14 +83,23 @@ test('shows an honest unavailable-photo placeholder after all URLs fail and when
   } finally { restore(); }
 });
 
-test('Yandex Market CDN images do not send a referrer', async () => {
+test('Yandex Market CDN images retry with origin-only referrer after a no-referrer failure', async () => {
   const { dom, restore } = browser();
   try {
     const imageUrl = 'https://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/orig';
     const root = await mount(dom, { ...base, source: 'yandex_market', imageUrl });
-    const image = dom.window.document.querySelector('img')!;
+    let image = dom.window.document.querySelector('img')!;
     assert.equal(image.getAttribute('src'), imageUrl);
     assert.equal(image.getAttribute('referrerpolicy'), 'no-referrer');
+
+    await act(async () => { image.dispatchEvent(new dom.window.Event('error')); await turn(); });
+    image = dom.window.document.querySelector('img')!;
+    assert.equal(image.getAttribute('src'), imageUrl, 'retry the same original image URL');
+    assert.equal(image.getAttribute('referrerpolicy'), 'strict-origin-when-cross-origin');
+
+    await act(async () => { image.dispatchEvent(new dom.window.Event('error')); await turn(); });
+    assert.equal(dom.window.document.querySelector('img'), null, 'show the unavailable placeholder after both safe attempts fail');
+    assert.match(dom.window.document.body.textContent ?? '', /Извините, фото не загрузилось/);
     await act(async () => root.unmount());
   } finally { restore(); }
 });
