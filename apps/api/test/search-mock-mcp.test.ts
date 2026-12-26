@@ -12,9 +12,11 @@ before(async () => { mcp = await startMockMcp(); api = await startApi(mcp.env); 
 after(async () => { await api?.stop(); await mcp?.stop(); });
 beforeEach(() => mcp.reset());
 
-async function search(base: string, query = 'наушники', sources?: string[]) {
+async function search(base: string, query = 'наушники', sources?: string[], inStockOnly?: boolean) {
   const response = await fetch(`${base}/api/search`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, inStockOnly: true, ...(sources ? { sources } : {}) }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      query, ...(sources ? { sources } : {}), ...(inStockOnly === undefined ? {} : { inStockOnly }),
+    }),
   });
   return { status: response.status, body: await response.json() as Record<string, any> };
 }
@@ -69,7 +71,7 @@ test('error logging retains only fixed error classes and omits synthetic upstrea
 test('text search calls compare_prices once and returns normalized offers', async () => {
   const { status, body } = await search(api.base);
   assert.equal(status, 200);
-  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['fixture-shop-a', 'fixture-shop-b'], in_stock_only: true, sort_by: 'price' } }]);
+  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['fixture-shop-a', 'fixture-shop-b'], in_stock_only: false, sort_by: 'price' } }]);
   assert.equal(body.offers.length, 3);
   assert.equal(body.complete, true);
   assert.deepEqual(mcp.toolCalls.map(({ name }) => name), ['compare_sources', 'compare_prices'], 'inventory lookup precedes normalized offer retrieval');
@@ -80,16 +82,24 @@ test('text search calls compare_prices once and returns normalized offers', asyn
   );
 });
 
+test('POST /api/search honors an explicitly enabled stock-only filter', async () => {
+  const { status } = await search(api.base, 'наушники', undefined, true);
+  assert.equal(status, 200);
+  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: {
+    query: 'наушники', per_source_limit: 5, sources: ['fixture-shop-a', 'fixture-shop-b'], in_stock_only: true, sort_by: 'price',
+  } }]);
+});
+
 test('POST /api/search forwards only the selected source and omits the legacy source filter', async () => {
   mcp.state.inventory = { installed: ['wildberries'], searchable: ['wildberries'] };
   const selected = await search(api.base, 'наушники', ['wildberries']);
   assert.equal(selected.status, 200);
-  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['wildberries'], in_stock_only: true, sort_by: 'price' } }]);
+  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['wildberries'], in_stock_only: false, sort_by: 'price' } }]);
 
   mcp.reset();
   const legacy = await search(api.base);
   assert.equal(legacy.status, 200);
-  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['fixture-shop-a', 'fixture-shop-b'], in_stock_only: true, sort_by: 'price' } }]);
+  assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['fixture-shop-a', 'fixture-shop-b'], in_stock_only: false, sort_by: 'price' } }]);
 });
 
 test('normalization keeps distinct same-title same-source offers without URLs or native ids', async () => {
@@ -193,7 +203,7 @@ test('a Wildberries API refusal remains a blocked source outcome, not a successf
     assert.equal(result.body.sourceOutcomes[0]?.status, 'blocked');
     assert.equal(result.body.sourceOutcomes[0]?.errorCode, 'transport_down');
     assert.equal(result.body.sourceOutcomes[0]?.offersReturned, 0);
-    assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['wildberries'], in_stock_only: true, sort_by: 'price' } }]);
+    assert.deepEqual(mcp.calls, [{ name: 'compare_prices', args: { query: 'наушники', per_source_limit: 5, sources: ['wildberries'], in_stock_only: false, sort_by: 'price' } }]);
   } finally { await wildberriesApi.stop(); }
 });
 
