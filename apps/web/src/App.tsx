@@ -1197,7 +1197,11 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
         ...itemKeys.filter((key) => !currentSet.has(key)),
       ];
     });
-  }, [itemKeys]);
+    const valid = new Set(itemKeys);
+    if (compareItems.some((item) => !valid.has(offerKey(item.offer)))) {
+      closeComparison();
+    }
+  }, [itemKeys, compareItems]);
 
   useEffect(() => {
     if (!comparisonOpen) return;
