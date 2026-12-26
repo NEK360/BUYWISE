@@ -1,6 +1,20 @@
 const CACHE_PREFIX = 'buywise-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v1`;
-const APP_SHELL = ['/', '/manifest.webmanifest', '/icons/buywise-192.png', '/icons/buywise-512.png', '/icons/buywise.svg'];
+const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const APP_SHELL = [
+  '/',
+  '/manifest.webmanifest',
+  '/site.webmanifest',
+  '/favicon.svg',
+  '/favicon-96x96.png',
+  '/favicon.ico',
+  '/apple-touch-icon.png',
+  '/web-app-manifest-192x192.png',
+  '/web-app-manifest-512x512.png',
+  '/buywise-cat.gif',
+  '/icons/buywise-192.png',
+  '/icons/buywise-512.png',
+  '/icons/buywise.svg',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => undefined));
@@ -36,7 +50,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/icons/') || url.pathname.startsWith('/fonts/') || url.pathname === '/manifest.webmanifest') {
+  if (
+    url.pathname.startsWith('/assets/')
+    || url.pathname.startsWith('/icons/')
+    || url.pathname.startsWith('/fonts/')
+    || APP_SHELL.includes(url.pathname)
+  ) {
     event.respondWith((async () => {
       const cached = await caches.match(request);
       if (cached) return cached;
