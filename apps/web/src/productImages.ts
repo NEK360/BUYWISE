@@ -15,13 +15,24 @@ function safeHttpsUrl(value: unknown): string | null {
   }
 }
 
+function yandexOptimizeVariant(value: string): string | null {
+  try {
+    const url = new URL(value);
+    if (!/^avatars\\.mds(?:t)?\\.yandex\\.net$/iu.test(url.hostname) || !/\\/orig$/iu.test(url.pathname)) return null;
+    url.pathname = url.pathname.replace(/\\/orig$/iu, '/optimize');
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 /** Candidate order is the reported primary URL followed by every reported image URL. */
 export function productImageUrls(offer: Pick<Offer, 'imageUrl' | 'images'>): string[] {
   const raw: unknown[] = [offer.imageUrl, ...(Array.isArray(offer.images) ? offer.images : [])];
   const unique = new Set<string>();
   for (const value of raw) {
     const url = safeHttpsUrl(value);
-    if (url) unique.add(url);
+    if (url) {\n      unique.add(url);\n      const optimized = yandexOptimizeVariant(url);\n      if (optimized) unique.add(optimized);\n    }
   }
   return [...unique];
 }
