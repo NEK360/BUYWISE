@@ -51,7 +51,6 @@ const modeOptions: Array<{ id: SearchMode; title: string; subtitle: string; icon
   { id: 'link', title: 'По ссылке', subtitle: 'Ссылка на товар', icon: Link2 },
   { id: 'sku', title: 'По артикулу', subtitle: 'Код или модель', icon: Hash },
 ];
-interface ApiStatus { status?: string; services?: Record<string, string>; mcpTools?: number | null }
 interface FeatureAccessSnapshot { features?: { photo_search?: { available?: boolean; requiresSubscription?: boolean; purchaseAvailable?: boolean } } }
 interface SelectedImage { base64: string; mimeType: string; fileName: string }
 
@@ -61,7 +60,6 @@ function App() {
   const [mode, setMode] = useState<SearchMode>('text');
   const [image, setImage] = useState<SelectedImage | null>(null);
   const [result, setResult] = useState<SearchResult | null>(null);
-  const [status, setStatus] = useState<ApiStatus | null>(null);
   const [availableSources, setAvailableSources] = useState<string[]>([]);
   const [sourceInventoryError, setSourceInventoryError] = useState('');
   const [photoSearchAvailable, setPhotoSearchAvailable] = useState(false);
@@ -105,10 +103,13 @@ function App() {
   const [toast, setToast] = useState('');
 
   const theme = themeMode === 'system' ? (systemDark ? 'dark' : 'light') : themeMode;
+  const brandIconSrc = theme === 'dark' ? '/icons/buywise-dark.svg' : '/icons/buywise-light.svg';
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#101114' : '#F5F5F7');
-  }, [theme]);
+    const favicon = document.getElementById('buywise-favicon') as HTMLLinkElement | null;
+    if (favicon) favicon.href = brandIconSrc;
+  }, [theme, brandIconSrc]);
   useEffect(() => {
     const updateRoute = () => setView(parseViewHash());
     window.addEventListener('popstate', updateRoute);
@@ -130,10 +131,6 @@ function App() {
   useEffect(() => { saveCity(city); }, [city]);
   useEffect(() => { savePreferredSources(preferredSources); }, [preferredSources]);
   useEffect(() => {
-    void apiFetch('/api/status').then(async (response) => {
-      const data = await readApiJson<ApiStatus>(response, 'Статус API не получен.');
-      setStatus(data);
-    }).catch(() => setStatus({ status: 'unavailable', services: { api: 'unavailable', mcp: 'unavailable' } }));
     void apiFetch('/api/features').then(async (response) => {
       const data = await readApiJson<FeatureAccessSnapshot>(response, 'Статус функций не получен.');
       setPhotoSearchAvailable(data.features?.photo_search?.available === true);
@@ -178,16 +175,6 @@ function App() {
   const otherOffers = offerGroups.others;
   const hasBackendClassification = offerGroups.classified;
   const respondedStores = result?.sourceOutcomes.filter((outcome) => ['ok', 'success'].includes(outcome.status.toLowerCase())).length ?? 0;
-  const apiStatusLabel = status?.services?.api === 'ready' ? 'API доступен'
-    : status?.services?.api === 'unavailable' || status?.status === 'unavailable' ? 'API недоступен'
-      : status ? 'API отвечает с ограничениями' : 'Проверяем соединение';
-  const apiStatusTone = status?.services?.api === 'ready'
-    ? 'ready'
-    : status?.services?.api === 'unavailable' || status?.status === 'unavailable' ? 'unavailable' : 'warning';
-  const statusLabel = status?.services?.api !== 'ready' ? apiStatusLabel
-    : status.services.compare === 'ready' ? 'API доступен'
-      : status.services.compare === 'not_configured' ? 'API доступен · источники не настроены'
-        : 'API доступен · источники временно ограничены';
   // Never label an arbitrary minimum as the best comparable price. The API
   // returns this field only when relevance and comparability were both checked.
   const displayedPrice = result?.cheapestComparable?.priceRub ?? null;
@@ -584,7 +571,7 @@ function App() {
       <header className="site-header">
         <div className="header-inner">
           <button className="brand" onClick={() => openView('home')} aria-label="BUYWISE — главная">
-            <span className="brand-symbol"><ArrowDownUp size={19} strokeWidth={2.6} /></span><span>BUYWISE</span>
+            <img className="brand-icon" src={brandIconSrc} alt="" /><span>BUYWISE</span>
           </button>
           <UnifiedSearchBar mode={mode} setMode={setMode} query={query} setQuery={setQuery} image={image}
             onImage={handleImage} onRemoveImage={() => setImage(null)} loading={loading} error={error}
@@ -594,7 +581,6 @@ function App() {
             <NavButton view="favorites" active={view === 'favorites'} onClick={openView} icon={<Heart size={18} />}>Избранное{favorites.length > 0 && <CountBadge>{favorites.length}</CountBadge>}</NavButton>
             <NavButton view="cart" active={view === 'cart'} onClick={openView} icon={<ShoppingBag size={18} />}>Корзина{flatCart > 0 && <CountBadge>{flatCart}</CountBadge>}</NavButton>
             <NavButton view="profile" active={view === 'profile'} onClick={openView} icon={<UserRound size={18} />}>Профиль</NavButton>
-            <span className={`api-status ${apiStatusTone}`}><i />{apiStatusLabel}</span>
           </nav>
         </div>
       </header>
@@ -608,12 +594,12 @@ function App() {
         </>}
         {view === 'favorites' && <FavoritesView items={favorites} filter={favoriteFilter} setFilter={setFavoriteFilter} sort={favoriteSort} setSort={setFavoriteSort} onDetail={setSelectedOffer} onRemove={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} imageAvailability={imageAvailability} cart={cart} onSearch={() => openView('home')} />}
         {view === 'cart' && <CartView items={cart} total={flatCart} subtotal={cartSubtotal} hasUnknown={cartHasUnknownPrice} notifications={priceDrops} priceChecking={priceChecking} checkProgress={priceCheckProgress} checkMessage={priceCheckMessage} notificationPermission={notificationPermission} onCheckPrices={() => { void checkPrices(true); }} onEnableNotifications={enableBrowserNotifications} onOpenNotification={(notification) => setSelectedOffer(notification.offer)} basket={basketResult} basketLoading={basketLoading} basketError={basketError} basketMode={basketMode} setBasketMode={setBasketMode} recommendedTotal={chosenBasketTotal} onCompare={compareBasket} onAddCart={addToCart} onFavorite={toggleFavorite} favorites={favorites} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} onRemove={removeCart} onClear={clearCart} onDetail={setSelectedOffer} onSearch={() => openView('home')} />}
-        {view === 'profile' && <ProfileView themeMode={themeMode} setThemeMode={setThemeMode} city={city} setCity={setCity} preferredSources={preferredSources} knownStores={availableSources} sourceInventoryError={sourceInventoryError} onToggleSource={togglePreferredSource} onAllSources={() => setPreferredSources([])} onHistory={() => openView('history')} favoritesCount={favorites.length} cartCount={flatCart} statusLabel={apiStatusLabel} viewedOffers={viewedOffers} favorites={favorites} cart={cart} onDetail={setSelectedOffer} onFavorite={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} />}
+        {view === 'profile' && <ProfileView themeMode={themeMode} setThemeMode={setThemeMode} city={city} setCity={setCity} preferredSources={preferredSources} knownStores={availableSources} sourceInventoryError={sourceInventoryError} onToggleSource={togglePreferredSource} onAllSources={() => setPreferredSources([])} onHistory={() => openView('history')} favoritesCount={favorites.length} cartCount={flatCart} viewedOffers={viewedOffers} favorites={favorites} cart={cart} onDetail={setSelectedOffer} onFavorite={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} />}
         {view === 'history' && <HistoryView history={history} onReplay={replayHistory} onClear={() => setHistory([])} onBack={() => openView('profile')} />}
       </main>
 
       <footer className="site-footer">
-        <div className="footer-brand"><span className="brand-symbol"><ArrowDownUp size={16} /></span><b>BUYWISE</b></div>
+        <div className="footer-brand"><img className="brand-icon" src={brandIconSrc} alt="" /><b>BUYWISE</b></div>
         <span>Независимый помощник для сравнения покупок</span>
         <span>Цены и условия уточняйте на сайте продавца</span>
       </footer>
@@ -1478,16 +1464,16 @@ function PriceNotificationsPanel({ notifications, permission, onEnable, onOpen }
   return <section className="price-notifications surface-panel" aria-label="Уведомления о снижении цены"><div className="section-heading"><div><div className="eyebrow">ЦЕНЫ В ВАШЕЙ КОРЗИНЕ</div><h2>Снижения цены</h2><p>Уведомления сохраняются только в этом браузере. Проверки работают, пока приложение открыто.</p></div>{permission === 'default' && <button className="secondary-button" onClick={onEnable}><Bell size={16} />Включить уведомления</button>}{permission === 'granted' && <span className="status-pill"><Bell size={14} />Системные уведомления включены</span>}</div>{permission === 'denied' && <p className="settings-note">Разрешение браузера отключено. Внутренний список уведомлений продолжает работать.</p>}{permission === 'unsupported' && <p className="settings-note">Системные уведомления недоступны в этом браузере; внутренний список остаётся доступен.</p>}{notifications.length ? <div className="price-notification-list">{notifications.map((notice) => <article className="price-notification" key={notice.id}><span className="price-notification-icon"><Bell size={17} /></span><div className="price-notification-copy"><b>Цена снизилась! {notice.offer.title} подешевел на {rub(notice.dropRub)}.</b><small>{notice.source} · Было {rub(notice.previousPriceRub)} → стало {rub(notice.newPriceRub)} · {dateText(notice.checkedAt)}</small></div><button className="text-action" onClick={() => onOpen(notice)}>Открыть товар <ArrowRight size={14} /></button></article>)}</div> : <p className="settings-note">Сохранённых уведомлений пока нет.</p>}</section>;
 }
 
-function ProfileView({ themeMode, setThemeMode, city, setCity, preferredSources, knownStores, sourceInventoryError, onToggleSource, onAllSources, onHistory, favoritesCount, cartCount, statusLabel, viewedOffers, favorites, cart, onDetail, onFavorite, onAddCart, onSimilar, onImageAvailability }: {
+function ProfileView({ themeMode, setThemeMode, city, setCity, preferredSources, knownStores, sourceInventoryError, onToggleSource, onAllSources, onHistory, favoritesCount, cartCount, viewedOffers, favorites, cart, onDetail, onFavorite, onAddCart, onSimilar, onImageAvailability }: {
   themeMode: ThemeMode; setThemeMode: (value: ThemeMode) => void; city: string; setCity: (value: string) => void;
   preferredSources: string[]; knownStores: string[]; sourceInventoryError: string; onToggleSource: (source: string) => void; onAllSources: () => void; onHistory: () => void;
-  favoritesCount: number; cartCount: number; statusLabel: string; viewedOffers: Offer[]; favorites: Offer[]; cart: CartItem[];
+  favoritesCount: number; cartCount: number; viewedOffers: Offer[]; favorites: Offer[]; cart: CartItem[];
   onDetail: (offer: Offer) => void; onFavorite: (offer: Offer) => void; onAddCart: (offer: Offer) => void; onSimilar: (offer: Offer) => void;
   onImageAvailability: (offer: Offer, state: ProductImageAvailability) => void;
 }) {
   return <section className="section-page"><PageHeading eyebrow="НАСТРОЙКИ НА ЭТОМ УСТРОЙСТВЕ" title="Профиль" description="Гостевой режим · аккаунт и синхронизация не подключены." />
     <div className="profile-grid"><div className="profile-main">
-      <section className="profile-identity surface-panel"><span className="avatar"><UserRound size={27} /></span><div><span className="eyebrow">BUYWISE GUEST</span><h2>Гость</h2><p>Настройки и списки хранятся локально в этом браузере.</p></div><span className="status-pill"><i />{statusLabel}</span></section>
+      <section className="profile-identity surface-panel"><span className="avatar"><UserRound size={27} /></span><div><span className="eyebrow">BUYWISE GUEST</span><h2>Гость</h2><p>Настройки и списки хранятся локально в этом браузере.</p></div></section>
       <section className="recently-viewed-profile">
         <SectionHeading eyebrow="ИСТОРИЯ ПРОСМОТРОВ" title="Вы смотрели" description={viewedOffers.length ? 'Последние ' + viewedOffers.length + ' товаров · максимум 64' : 'Открытые карточки товаров появятся здесь.'} />
         {viewedOffers.length ? <div className="viewed-rail">{viewedOffers.slice(0,64).map((offer) => <div className="viewed-rail-item" key={offerKey(offer)}>
