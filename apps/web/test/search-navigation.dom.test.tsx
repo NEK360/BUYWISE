@@ -114,15 +114,19 @@ test('photo picker cancellation keeps text search editable and results can retur
       const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')?.set;
       setter?.call(searchInput, 'Кофемашина');
       searchInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      searchInput.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
       await turn();
     });
     assert.equal(dom.window.document.querySelector<HTMLInputElement>('#product-search')?.value, 'Кофемашина');
+    const submit = dom.window.document.querySelector<HTMLButtonElement>('.search-submit');
+    assert.ok(submit, 'search submit button should be available');
+    assert.equal(submit.disabled, false, 'typing after picker cancellation should enable text search');
 
     await act(async () => {
-      dom.window.document.querySelector<HTMLButtonElement>('.search-submit')!.click();
-      await turn(); await turn();
+      submit.click();
+      for (let attempt = 0; attempt < 20 && !dom.window.document.querySelector('#results'); attempt += 1) await turn();
     });
-    assert.ok(dom.window.document.querySelector('#results'), 'search results should render');
+    assert.ok(dom.window.document.querySelector('#results'), `search results should render; alert: ${dom.window.document.querySelector('.inline-error')?.textContent ?? 'none'}`);
 
     const recommendationsButton = [...dom.window.document.querySelectorAll<HTMLButtonElement>('.results-heading-actions button')]
       .find((button) => button.textContent?.includes('К рекомендациям'));
