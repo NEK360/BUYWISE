@@ -56,7 +56,7 @@ describe('repositories (memory adapter)', () => {
 
   it('serializes rapid cart saves in the same order as user actions', async () => {
     const memory = createMemoryAdapter();
-    let releaseFirst: (() => void) | null = null;
+    const releaseFirst: Array<() => void> = [];
     let firstStarted = false;
     const adapter = {
       getItem: memory.getItem,
@@ -64,7 +64,7 @@ describe('repositories (memory adapter)', () => {
       setItem: async (key: string, value: string) => {
         if (key === STORAGE_KEYS.cart && value.includes('slow first write')) {
           firstStarted = true;
-          await new Promise<void>((resolve) => { releaseFirst = resolve; });
+          await new Promise<void>((resolve) => { releaseFirst.push(resolve); });
         }
         await memory.setItem(key, value);
       },
@@ -76,7 +76,7 @@ describe('repositories (memory adapter)', () => {
     await Promise.resolve();
     expect(firstStarted).toBe(true);
     const second = repos.cart.save([{ ...cartItem, title: 'latest user action' }]);
-    releaseFirst?.();
+    releaseFirst[0]?.();
     await Promise.all([first, second]);
     expect((await repos.cart.load())[0]?.title).toBe('latest user action');
   });

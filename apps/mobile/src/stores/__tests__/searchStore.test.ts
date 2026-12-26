@@ -79,12 +79,12 @@ describe('useSearchStore', () => {
   });
 
   it('does not let a late cancellation from an older search overwrite a newer success', async () => {
-    let rejectAborted: (() => void) | null = null;
+    const rejectAborted: Array<() => void> = [];
     mockSearchText.mockImplementationOnce(
       (_params: unknown, opts: { signal: AbortSignal }) =>
         new Promise((_resolve, reject) => {
           opts.signal.addEventListener('abort', () => {
-            rejectAborted = () => reject(new ApiError('aborted', 'Старый поиск отменён.'));
+            rejectAborted.push(() => reject(new ApiError('aborted', 'Старый поиск отменён.')));
           }, { once: true });
         }),
     );
@@ -99,8 +99,8 @@ describe('useSearchStore', () => {
     expect(useSearchStore.getState().status).toBe('success');
     expect(useSearchStore.getState().result).toBe(result);
 
-    expect(rejectAborted).not.toBeNull();
-    rejectAborted?.();
+    expect(rejectAborted).toHaveLength(1);
+    rejectAborted[0]?.();
     await oldRequest;
 
     expect(useSearchStore.getState().status).toBe('success');
