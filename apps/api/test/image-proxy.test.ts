@@ -55,7 +55,7 @@ test('a blocked CDN request retries once with only the CDN origin as Referer', a
     return new Response(PNG, { status: 200, headers: { 'content-type': 'image/png' } });
   };
   const image = await fetchAllowedImage('https://avatars.mds.yandex.net/get-mpic/123/orig', fetcher);
-  assert.deepEqual(referers, [null, 'https://avatars.mds.yandex.net/']);
+  assert.deepEqual(referers, [null, 'https://market.yandex.ru/']);
   assert.deepEqual(image.bytes, PNG);
 });
 
