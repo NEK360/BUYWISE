@@ -145,7 +145,7 @@ export function ProductTile({
 }: CardProps & { width?: number; onSimilar?: (offer: Offer) => void }) {
   const theme = useTheme();
   const reduceMotion = useReduceMotion();
-  const { toggleFavorite, addToCart, isFav } = useOfferActions(offer);
+  const { toggleFavorite, addToCart, isFav, isInCart, cartIsFull } = useOfferActions(offer);
   const { colors, typography, spacing, radii, shadows } = theme;
   const imageSize = width ?? 190;
   const openDetails = () => {
