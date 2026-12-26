@@ -15,15 +15,46 @@ function safeHttpsUrl(value: unknown): string | null {
   }
 }
 
+function yandexOptimizeVariant(value: string): string | null {
+  try {
+    const url = new URL(value);
+    const yandexHosts = ['avatars.mds.yandex.net', 'avatars.mdst.yandex.net'];
+    const suffix = '/orig';
+    if (!yandexHosts.includes(url.hostname.toLowerCase()) || !url.pathname.endsWith(suffix)) return null;
+    url.pathname = url.pathname.slice(0, -suffix.length) + '/optimize';
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
 /** Candidate order is the reported primary URL followed by every reported image URL. */
 export function productImageUrls(offer: Pick<Offer, 'imageUrl' | 'images'>): string[] {
   const raw: unknown[] = [offer.imageUrl, ...(Array.isArray(offer.images) ? offer.images : [])];
   const unique = new Set<string>();
   for (const value of raw) {
     const url = safeHttpsUrl(value);
-    if (url) unique.add(url);
+    if (url) {
+      unique.add(url);
+      const optimized = yandexOptimizeVariant(url);
+      if (optimized) unique.add(optimized);
+    }
   }
   return [...unique];
+}
+
+/** Hide a Yandex optimize URL from gallery navigation when its original URL is present. */
+export function productImageGalleryUrls(offer: Pick<Offer, 'imageUrl' | 'images'>): string[] {
+  const urls = productImageUrls(offer);
+  const available = new Set(urls);
+  const yandexHosts = ['avatars.mds.yandex.net', 'avatars.mdst.yandex.net'];
+  const suffix = '/optimize';
+  return urls.filter((value) => {
+    const url = new URL(value);
+    if (!yandexHosts.includes(url.hostname.toLowerCase()) || !url.pathname.endsWith(suffix)) return true;
+    url.pathname = url.pathname.slice(0, -suffix.length) + '/orig';
+    return !available.has(url.toString());
+  });
 }
 
 /** Includes the listing identity and image set so stale load state cannot affect a changed offer. */
