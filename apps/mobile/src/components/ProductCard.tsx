@@ -28,7 +28,7 @@ function useOfferActions(offer: Offer) {
   const isInCart = cart.some((item) => item.stableKey === offer.stableKey);
   const cartIsFull = cart.length >= MAX_CART_ITEMS;
   return { toggleFavorite, addToCart, isFav, isInCart, cartIsFull };
-}}
+}
 
 function nativePrice(value: number): string {
   return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value);
