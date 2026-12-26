@@ -70,7 +70,7 @@ export function ProductImage({
     ? 'strict-origin-when-cross-origin'
     : 'no-referrer';
   const contents = current
-    ? <img src={current} alt={offer.title} loading="lazy" decoding="async" referrerPolicy={isYandexImage ? yandexReferrerPolicy : 'strict-origin-when-cross-origin'} onLoad={() => availabilityCallback.current?.('loaded')} onError={markFailedAndAdvance} />
+    ? <img key={isYandexImage && yandexOriginReferrerUrl === current ? 'yandex-origin-retry' : 'default-referrer'} src={current} alt={offer.title} loading="lazy" decoding="async" referrerPolicy={isYandexImage ? yandexReferrerPolicy : 'strict-origin-when-cross-origin'} onLoad={() => availabilityCallback.current?.('loaded')} onError={markFailedAndAdvance} />
     : <span className="product-image-unavailable" role="img" aria-label={`Фото недоступно: ${offer.title}`}><PackageSearch size={22} aria-hidden="true" /><span>Извините, фото не загрузилось</span></span>;
 
   return <div className={`product-image-frame ${className}`} data-image-available={current ? 'pending' : 'no'}>
