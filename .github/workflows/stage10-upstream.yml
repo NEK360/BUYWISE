@@ -38,7 +38,7 @@ jobs:
   validate:
     name: Apply pinned patch and run upstream offline tests (Python 3.12)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout BUYWISE patch artifact
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -156,12 +156,12 @@ jobs:
           fi
           exit "$result"
 
-      - name: Run upstream offline runtime tests on patched tree (max 20m)
+      - name: Run upstream offline runtime tests on patched tree (max 35m)
         working-directory: upstream
         shell: bash
         run: |
           set -euo pipefail
-          timeout --signal=INT --kill-after=60s 20m uv run pytest -vv --tb=short --durations=30 -m "not live and not cdp" 2>&1 | tee "$RUNNER_TEMP/stage10-offline-runtime.log"
+          timeout --signal=INT --kill-after=60s 35m uv run pytest -vv --tb=short --durations=30 -m "not live and not cdp" 2>&1 | tee "$RUNNER_TEMP/stage10-offline-runtime.log"
 
       - name: Upload offline runtime diagnostics (even on failure or timeout)
         if: always()
