@@ -146,13 +146,12 @@ test('photo search is temporarily public for tests and link search remains free'
     assert.equal(photo.status, 400);
     assert.equal((await photo.json() as { code?: string }).code, 'invalid_image');
 
-    // The test window also passes the entitlement gate for async photo jobs.
-    // The test server intentionally has no vision provider configured.
+    // The request reaches image validation without being blocked by subscription access.
     const photoJob = await fetch(`${base}/api/search/jobs`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'photo', imageBase64: 'aW1hZ2U=', imageMimeType: 'image/jpeg' }),
     });
-    assert.equal(photoJob.status, 503);
-    assert.equal((await photoJob.json() as { code?: string }).code, 'vision_not_configured');
+    assert.equal(photoJob.status, 400);
+    assert.equal((await photoJob.json() as { code?: string }).code, 'invalid_image');
 
     // A supported marketplace URL reaches the ordinary free route; with no
     // MCP configured, its expected failure is infrastructure availability.
