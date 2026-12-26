@@ -11,26 +11,14 @@
   "lang": "ru",
   "icons": [
     {
-      "src": "/icons/buywise-dark.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    },
-    {
-      "src": "/icons/buywise-light.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    },
-    {
       "src": "/icons/buywise-dark.png",
-      "sizes": "1024x1024",
+      "sizes": "128x128",
       "type": "image/png",
       "purpose": "any"
     },
     {
       "src": "/icons/buywise-light.png",
-      "sizes": "1024x1024",
+      "sizes": "128x128",
       "type": "image/png",
       "purpose": "any"
     }
