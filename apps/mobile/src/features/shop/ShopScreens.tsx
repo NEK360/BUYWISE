@@ -489,7 +489,7 @@ export function CartScreen() {
               <Text style={typography.caption}>{selectedItems.length} выбранных товаров</Text>
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Закрыть сравнение" onPress={() => setComparisonOpen(false)} style={({ pressed }) => ({ width: 42, height: 42, borderRadius: radii.full, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface, opacity: pressed ? 0.7 : 1 })}>
-              <Icon name="close" size={20} color={colors.textPrimary} />
+              <Icon name="x" size={20} color={colors.textPrimary} />
             </Pressable>
           </View>
           <ScrollView contentContainerStyle={{ padding: spacing.screen, paddingBottom: insets.bottom + 24, gap: spacing.md }}>
