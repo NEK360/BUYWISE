@@ -26,6 +26,7 @@ export function FavoritesScreen() {
   const isFavorite = useShopStore((s) => s.isFavorite);
   const toggleFavorite = useShopStore((s) => s.toggleFavorite);
   const addToCart = useShopStore((s) => s.addToCart);
+  const cart = useShopStore((s) => s.cart);
   const [filter, setFilter] = useState<'all' | 'stock' | 'rated'>('all');
   const window = useWindowDimensions();
   const gridWidth = window.width - theme.spacing.screen * 2;
