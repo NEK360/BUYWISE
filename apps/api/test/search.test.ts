@@ -595,6 +595,7 @@ test('keeps listings with unknown availability visible without using them as pri
     offers: [
       { source: 'unknown-store', title: 'Товар с неизвестным наличием', currency: 'rub', price_rub: 100, url: 'https://unknown.example/item' },
       { source: 'unpriced-store', title: 'Товар без подтверждённой цены', url: 'https://unpriced.example/item' },
+      { source: 'confirmed-store', title: 'Товар в наличии', currency: 'rub', price_rub: 200, in_stock: true, url: 'https://confirmed.example/item' },
       { source: 'out-store', title: 'Товар отсутствует', currency: 'rub', price_rub: 90, in_stock: false, url: 'https://out.example/item' },
     ],
     cheapest: { source: 'unknown-store', title: 'Товар с неизвестным наличием', currency: 'rub', price_rub: 100, url: 'https://unknown.example/item' },
@@ -603,12 +604,12 @@ test('keeps listings with unknown availability visible without using them as pri
   const caller = fakeCaller(() => payload);
   const pipeline = new SearchPipeline(caller, null);
   const result = await pipeline.executeText({ mode: 'text', query: 'товар' });
-  assert.deepEqual(result.offers.map((offer) => offer.source), ['unknown-store', 'unpriced-store']);
+  assert.deepEqual(result.offers.map((offer) => offer.source), ['unknown-store', 'unpriced-store', 'confirmed-store']);
   assert.equal(result.offers[0]?.inStock, null);
   assert.equal(result.offers[1]?.priceRub, null);
-  assert.equal(result.cheapest, null);
+  assert.equal(result.cheapest?.source, 'confirmed-store');
   assert.equal(result.cheapestComparable, null);
-  assert.equal(result.acceptedOffers, 2);
+  assert.equal(result.acceptedOffers, 3);
   assert.equal(result.rejectedOffers, 1);
   assert.equal(caller.calls.find((call) => call.name === 'compare_prices')?.args.in_stock_only, true);
 });
