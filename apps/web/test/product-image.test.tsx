@@ -5,7 +5,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
 import { ProductImage } from '../src/ProductImage';
-import { productImageUrls } from '../src/productImages';
+import { productImageGalleryUrls, productImageUrls } from '../src/productImages';
 import type { Offer } from '../src/types';
 
 const base: Offer = { id: 'p1', source: 'fixture', title: 'Товар из теста', priceRub: 100, url: null, seller: null, inStock: true, observedAt: null, comparable: false, currencyExplicit: true };
@@ -42,6 +42,16 @@ test('normalizes all photo candidates, removes duplicates, empty strings, unsafe
     imageUrl: ' https://cdn.example/one.jpg ',
     images: ['https://cdn.example/one.jpg', '', 'http://cdn.example/no.jpg', 'javascript:alert(1)', 'https://user:pass@cdn.example/private.jpg', 'https://cdn.example/two.jpg'],
   }), ['https://cdn.example/one.jpg', 'https://cdn.example/two.jpg']);
+});
+
+test('does not expose Yandex optimize fallback as a duplicate gallery photo', () => {
+  const original = 'https://avatars.mds.yandex.net/get-mpic/123/image-hash/orig';
+  const next = 'https://avatars.mds.yandex.net/get-mpic/123/second-image/orig';
+  assert.deepEqual(productImageGalleryUrls({ imageUrl: original, images: [next] }), [original, next]);
+  assert.deepEqual(productImageGalleryUrls({
+    imageUrl: 'https://avatars.mds.yandex.net/get-mpic/123/image-hash/optimize',
+    images: [],
+  }), ['https://avatars.mds.yandex.net/get-mpic/123/image-hash/optimize']);
 });
 
 test('adds Yandex optimize rendition after the original image as a fallback', () => {
