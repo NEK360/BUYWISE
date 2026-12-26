@@ -8,6 +8,8 @@ import type { CartItem, FavoriteItem, HistoryEntry, Offer } from '../types/offer
  * survives app restarts. A future account sync implements the same repository
  * contracts without changing these actions.
  */
+export const MAX_CART_ITEMS = 15;
+
 interface ShopState {
   favorites: FavoriteItem[];
   cart: CartItem[];
@@ -108,7 +110,7 @@ export const useShopStore = create<ShopState>((set, get) => ({
 
   addToCart(offer) {
     const cart = get().cart;
-    if (cart.some((item) => item.stableKey === offer.stableKey)) return;
+    if (cart.some((item) => item.stableKey === offer.stableKey) || cart.length >= MAX_CART_ITEMS) return;
     const next = [{ ...offer, qty: 1, addedAt: new Date().toISOString() }, ...cart];
     set({ cart: next });
     void repositories.cart.save(next).catch(() => undefined);
