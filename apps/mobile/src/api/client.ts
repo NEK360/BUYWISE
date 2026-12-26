@@ -23,6 +23,11 @@ export function resolveApiBaseUrl(envUrl?: string, platform: typeof Platform.OS 
 
 export const API_BASE_URL = resolveApiBaseUrl();
 
+/** Route trusted marketplace image URLs through the BUYWISE API proxy. */
+export function imageProxyUrl(imageUrl: string): string {
+  return `${API_BASE_URL}/api/image?url=${encodeURIComponent(imageUrl)}`;
+}
+
 export interface RequestOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
