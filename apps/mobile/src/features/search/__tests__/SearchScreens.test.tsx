@@ -44,6 +44,16 @@ describe('TextSearchScreen', () => {
     expect(routerMock().push).not.toHaveBeenCalledWith('/processing');
   });
 
+  it('does not silently drop an invalid budget and run an unrestricted search', async () => {
+    await wrap(<TextSearchScreen />);
+    await fireEvent.changeText(screen.getByLabelText('Поисковый запрос'), 'наушники');
+    await fireEvent.changeText(screen.getByLabelText('Максимальный бюджет в рублях'), '0');
+    expect(screen.getByText(/Укажите сумму от 1 до/)).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Найти'));
+    expect(routerMock().push).not.toHaveBeenCalledWith('/processing');
+    expect(useSearchStore.getState().request).toBeNull();
+  });
+
   it('starts processing, saves history and stores the request on submit', async () => {
     await wrap(<TextSearchScreen />);
     await fireEvent.changeText(screen.getByLabelText('Поисковый запрос'), 'наушники');
