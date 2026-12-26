@@ -16,9 +16,10 @@ import { SearchPipeline, type MarketplaceCaller } from '../src/search/pipeline.t
 import { JobStore, runSearchJob } from '../src/search/jobs.ts';
 import { SearchPipelineError } from '../src/search/types.ts';
 
-test('server policy always enables stock-only and rejects explicitly empty source selections', () => {
-  assert.deepEqual(parseCommonOptions({ inStockOnly: false }), { inStockOnly: true });
-  assert.deepEqual(parseCommonOptions({}), { inStockOnly: true });
+test('search includes unknown-stock offers by default and enables stock-only only on explicit request', () => {
+  assert.deepEqual(parseCommonOptions({ inStockOnly: false }), { inStockOnly: false });
+  assert.deepEqual(parseCommonOptions({}), { inStockOnly: false });
+  assert.deepEqual(parseCommonOptions({ inStockOnly: true }), { inStockOnly: true });
   assert.throws(() => parseCommonOptions({ sources: [] }), /Выберите хотя бы один источник/);
 });
 
@@ -587,6 +588,12 @@ test('text pipeline preserves legacy intent fields and adds mode', async () => {
   assert.equal(result.sourcesOk.length, 2);
   assert.equal(result.priceSpreadRub, null, 'an upstream comparable ranking does not prove two exact product identities');
   assert.equal(result.serverVersion, '3.1.1');
+  assert.equal(caller.calls.find((call) => call.name === 'compare_prices')?.args.in_stock_only, false);
+});
+
+test('explicit stock-only request is preserved upstream', async () => {
+  const caller = fakeCaller(() => comparePayload);
+  await new SearchPipeline(caller, null).executeText({ mode: 'text', query: 'товар', inStockOnly: true });
   assert.equal(caller.calls.find((call) => call.name === 'compare_prices')?.args.in_stock_only, true);
 });
 
@@ -611,7 +618,7 @@ test('keeps listings with unknown availability visible without using them as pri
   assert.equal(result.cheapestComparable, null);
   assert.equal(result.acceptedOffers, 3);
   assert.equal(result.rejectedOffers, 1);
-  assert.equal(caller.calls.find((call) => call.name === 'compare_prices')?.args.in_stock_only, true);
+  assert.equal(caller.calls.find((call) => call.name === 'compare_prices')?.args.in_stock_only, false);
 });
 
 test('typed query understanding corrects only a high-confidence contextual typo and preserves the text API shape', async () => {
@@ -684,6 +691,7 @@ test('code pipeline classifies by code and routes storeHint to sources', async (
   const result = await pipeline.executeCode({ mode: 'sku', code: '123456789', storeHint: 'ozon' });
   assert.equal(result.mode, 'sku');
   assert.deepEqual(caller.calls.find((call) => call.name === 'compare_prices')?.args.sources, ['ozon']);
+  assert.equal(caller.calls.find((call) => call.name === 'compare_prices')?.args.in_stock_only, false);
   assert.equal(result.offers.find((o) => o.source === 'ozon')?.matchKind, 'exact');
   assert.equal(result.offers.find((o) => o.source === 'dns')?.matchKind, 'unknown');
 });
@@ -724,6 +732,7 @@ test('link pipeline maps source card, comparable set and savings', async () => {
   const result = await pipeline.executeLink({ mode: 'link', url: 'https://www.ozon.ru/product/iphone-15-123456789/' });
   assert.equal(result.mode, 'link');
   assert.equal(caller.calls[0]?.name, 'compare_from_url');
+  assert.equal(caller.calls[0]?.args.in_stock_only, false);
   assert.equal(result.sourceCard?.source, 'ozon');
   assert.equal(result.sourceCard?.priceRub, 54_990);
   assert.equal(result.sourceCard?.priceNative, 54_990);
@@ -777,6 +786,7 @@ test('photo pipeline fails fast without a vision provider and succeeds with one'
   );
   assert.equal(result.mode, 'photo');
   assert.equal(result.recognizedProduct?.title, 'iPhone 15 128GB');
+  assert.equal(caller.calls.at(-1)?.args.in_stock_only, false);
   assert.equal(result.offers.some((offer) => offer.title.includes('Чехол')), false);
   assert.equal(result.cheapest?.title.includes('Чехол'), false);
   assert.deepEqual(stages, ['identifying', 'comparing']);
