@@ -38,7 +38,7 @@ const dateText = (value?: string | null) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(date);
 };
-const emptyFilters = (): ResultFilters => ({ minPrice: '', maxPrice: '', inStockOnly: true, sort: 'relevance', stores: [] });
+const emptyFilters = (): ResultFilters => ({ minPrice: '', maxPrice: '', inStockOnly: false, sort: 'relevance', stores: [] });
 const parseViewHash = (): ViewKey => {
   const value = window.location.hash.slice(1);
   return value === 'favorites' || value === 'cart' || value === 'profile' || value === 'history' ? value : 'home';
@@ -582,7 +582,9 @@ function App() {
       <header className="site-header">
         <div className="header-inner">
           <button className="brand" onClick={returnToRecommendations} aria-label="BUYWISE — главная">
-            <span className="brand-symbol"><ArrowDownUp size={19} strokeWidth={2.6} /></span><span>BUYWISE</span>
+            <img className="brand-icon brand-icon-light" src="/icons/buywise-light.png" alt="" aria-hidden="true" />
+            <img className="brand-icon brand-icon-dark" src="/icons/buywise-dark.png" alt="" aria-hidden="true" />
+            <span>BUYWISE</span>
           </button>
           <UnifiedSearchBar mode={mode} setMode={setMode} query={query} setQuery={setQuery} image={image}
             onImage={handleImage} onRemoveImage={() => { setImage(null); setMode('text'); }} loading={loading} error={error}
@@ -610,7 +612,11 @@ function App() {
       </main>
 
       <footer className="site-footer">
-        <div className="footer-brand"><span className="brand-symbol"><ArrowDownUp size={16} /></span><b>BUYWISE</b></div>
+        <div className="footer-brand">
+          <img className="brand-icon brand-icon-light" src="/icons/buywise-light.png" alt="" aria-hidden="true" />
+          <img className="brand-icon brand-icon-dark" src="/icons/buywise-dark.png" alt="" aria-hidden="true" />
+          <b>BUYWISE</b>
+        </div>
         <span>Независимый помощник для сравнения покупок</span>
         <span>Цены и условия уточняйте на сайте продавца</span>
       </footer>
@@ -1144,7 +1150,12 @@ function OfferCard({ offer, favorite, cartItem, onDetail, onFavorite, onAddCart,
       <div className="offer-source"><Store size={13} /><span>{offer.source}</span>{offer.matchKind === 'exact' || offer.comparable ? <span className="verified-mark" title="Сопоставимость подтверждена API"><BadgeCheck size={14} /></span> : null}</div>
       <button className="offer-title" title={offer.title} onClick={onDetail}>{offer.title}</button>
       {offer.rating != null ? <div className="card-rating"><Star size={15} fill="currentColor" /><b>{offer.rating.toFixed(1).replace('.', ',')}</b>{offer.ratingCount != null && <span>{offer.ratingCount.toLocaleString('ru-RU')} оценок</span>}</div> : null}
-      {offer.inStock === false && <div className="offer-meta"><span className="stock unavailable">Нет в наличии</span></div>}
+      {(offer.inStock !== true || offer.priceRub === null) && <div className="offer-meta">
+        {offer.inStock === false
+          ? <span className="stock unavailable">Нет в наличии</span>
+          : offer.inStock === null ? <span className="stock unknown">Наличие уточняется</span> : null}
+        {offer.priceRub === null && <span className="price-unavailable">Цена не подтверждена</span>}
+      </div>}
       <div className="offer-actions">{storeUrl ? <a className="store-link" href={storeUrl} target="_blank" rel="noopener noreferrer">Открыть в магазине <ExternalLink size={13} /></a> : <span className="store-link unavailable-link">Ссылка продавца не предоставлена</span>}</div>
     </div>
   </article>;
@@ -1155,9 +1166,10 @@ function FilterDialog({ draft, setDraft, stores, onClose, onApply, onReset }: {
 }) {
   return <DialogShell title="Фильтры результатов" subtitle="Применяются только к данным текущей выдачи." onClose={onClose}>
     <div className="filter-content">
+      <div className="filter-block"><h3>Наличие</h3><label className="check-row"><input type="checkbox" checked={draft.inStockOnly} onChange={(event) => setDraft({ ...draft, inStockOnly: event.target.checked })} /><span>Только с подтверждённым наличием</span></label></div>
       <div className="filter-block"><h3>Цена, ₽</h3><div className="price-range-fields"><label>От<input inputMode="numeric" type="number" min="0" value={draft.minPrice} onChange={(event) => setDraft({ ...draft, minPrice: event.target.value })} placeholder="Без минимума" /></label><label>До<input inputMode="numeric" type="number" min="0" value={draft.maxPrice} onChange={(event) => setDraft({ ...draft, maxPrice: event.target.value })} placeholder="Без максимума" /></label></div></div>
       <div className="filter-block"><h3>Сортировка</h3><div className="sort-options">{[['relevance', 'Как в ответе сервиса'], ['price-asc', 'Сначала дешевле'], ['price-desc', 'Сначала дороже']].map(([value, label]) => <label className="radio-row" key={value}><input type="radio" name="result-sort" checked={draft.sort === value} onChange={() => setDraft({ ...draft, sort: value as ResultFilters['sort'] })} />{label}</label>)}</div></div>
-      <p className="settings-note">Поиск показывает только предложения с подтверждённым наличием; неизвестный статус не считается наличием.</p>
+      <p className="settings-note">По умолчанию показываются релевантные карточки, даже если магазин не сообщил наличие или цену. Включите фильтр выше, чтобы оставить только товары с подтверждённым наличием. Явно отсутствующие товары не показываются.</p>
       {stores.length > 0 && <div className="filter-block"><h3>Магазины из этого ответа</h3><div className="store-checks">{stores.map((store) => <label className="check-row" key={store}><input type="checkbox" checked={draft.stores.includes(store)} onChange={() => setDraft({ ...draft, stores: draft.stores.includes(store) ? draft.stores.filter((item) => item !== store) : [...draft.stores, store] })} /><span>{store}</span></label>)}</div></div>}
       <div className="dialog-actions"><button className="text-action" onClick={onReset}>Сбросить</button><button className="primary-button" onClick={onApply}>Показать результаты</button></div>
     </div>
@@ -1168,7 +1180,7 @@ function OfferDialog({ offer, onClose, isFavorite, onFavorite, onAddCart, onSimi
   const safe = safeUrl(offer.url);
   return <DialogShell title="Предложение" subtitle={offer.source} onClose={onClose} wide>
     <div className="product-detail"><ProductImage offer={offer} className="detail-image" gallery /><div className="detail-info"><span className="detail-source"><Store size={14} />{offer.source}</span><h3>{offer.title}</h3><strong className="detail-price">{rub(offer.priceRub)}</strong>{offer.matchKind === 'exact' ? <span className="detail-match"><BadgeCheck size={15} />Артикул совпал с идентификатором предложения</span> : offer.comparable ? <span className="detail-match muted">Сопоставимо для ценового ранжирования; точная модель не подтверждена</span> : <span className="detail-match muted">Совпадение не подтверждено</span>}
-      <dl className="detail-list">{offer.seller && <><dt>Продавец</dt><dd>{offer.seller}</dd></>}{offer.article && <><dt>Артикул</dt><dd>{offer.article}</dd></>}{offer.rating != null && <><dt>Рейтинг</dt><dd>{offer.rating.toFixed(1)}{offer.ratingCount != null ? ` · ${offer.ratingCount} отзывов` : ''}</dd></>}{offer.deliveryText && <><dt>Доставка</dt><dd>{offer.deliveryText}</dd></>}</dl>
+      <dl className="detail-list">{offer.seller && <><dt>Продавец</dt><dd>{offer.seller}</dd></>}<dt>Наличие</dt><dd>{offer.inStock === true ? 'Подтверждено' : offer.inStock === false ? 'Нет в наличии' : 'Не подтверждено'}</dd>{offer.priceRub === null && <><dt>Цена</dt><dd>Не подтверждена</dd></>}{offer.article && <><dt>Артикул</dt><dd>{offer.article}</dd></>}{offer.rating != null && <><dt>Рейтинг</dt><dd>{offer.rating.toFixed(1)}{offer.ratingCount != null ? ` · ${offer.ratingCount} отзывов` : ''}</dd></>}{offer.deliveryText && <><dt>Доставка</dt><dd>{offer.deliveryText}</dd></>}</dl>
       {offer.matchReason && <p className="detail-reason">{offer.matchReason}</p>}
       <div className="detail-actions"><button className="secondary-button" onClick={onFavorite}><Heart size={16} fill={isFavorite ? 'currentColor' : 'none'} />{isFavorite ? 'В избранном' : 'В избранное'}</button><button className="primary-button" onClick={onAddCart}><Plus size={16} />В корзину</button><button className="secondary-button" onClick={onSimilar}><Search size={16} />Похожие товары</button>{safe ? <a className="text-action store-link" href={safe} target="_blank" rel="noopener noreferrer">Страница продавца <ExternalLink size={14} /></a> : <span className="no-link">Ссылка продавца не предоставлена</span>}</div>
     </div></div>
