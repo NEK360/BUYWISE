@@ -165,8 +165,8 @@ function hasImageSignature(type: string, bytes: Buffer): boolean {
   if (type === 'image/webp') return bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
   if (type === 'image/gif') return bytes.length >= 6 && (bytes.toString('ascii', 0, 6) === 'GIF87a' || bytes.toString('ascii', 0, 6) === 'GIF89a');
   if (type === 'image/bmp' || type === 'image/x-ms-bmp') return bytes.length >= 2 && bytes.toString('ascii', 0, 2) === 'BM';
-  if (type === 'image/avif') return bytes.length >= 12 && bytes.toString('ascii', 4, 8) === 'ftyp'
-    && ['avif', 'avis'].includes(bytes.toString('ascii', 8, 12));
+  if (type === 'image/avif') return bytes.length >= 16 && bytes.toString('ascii', 4, 8) === 'ftyp'
+    && /avif|avis/u.test(bytes.toString('ascii', 8, Math.min(bytes.length, 32)));
   return false;
 }
 
