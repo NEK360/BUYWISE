@@ -173,7 +173,7 @@ describe('CartScreen', () => {
       const router = useRouter() as unknown as { push: jest.Mock };
       const comparisonPhoto = await screen.findByLabelText('Открыть товар');
       await fireEvent.press(comparisonPhoto);
-      await fireEvent.press(screen.getByLabelText(wbPriced.title));
+      await fireEvent.press(screen.getByTestId(`basket-comparison-offer-title-${wbPriced.stableKey}`));
       expect(router.push).toHaveBeenCalledTimes(2);
       expect(router.push).toHaveBeenLastCalledWith(`/product/${encodeURIComponent(wbPriced.stableKey)}`);
       expect(useShopStore.getState().viewedOffers.some((offer) => offer.stableKey === wbPriced.stableKey)).toBe(true);
