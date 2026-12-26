@@ -103,13 +103,10 @@ function App() {
   const [toast, setToast] = useState('');
 
   const theme = themeMode === 'system' ? (systemDark ? 'dark' : 'light') : themeMode;
-  const brandIconSrc = theme === 'dark' ? '/icons/buywise-dark.svg' : '/icons/buywise-light.svg';
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#101114' : '#F5F5F7');
-    const favicon = document.getElementById('buywise-favicon') as HTMLLinkElement | null;
-    if (favicon) favicon.href = brandIconSrc;
-  }, [theme, brandIconSrc]);
+  }, [theme]);
   useEffect(() => {
     const updateRoute = () => setView(parseViewHash());
     window.addEventListener('popstate', updateRoute);
@@ -557,8 +554,22 @@ function App() {
     if (window.location.hash !== `#${hash}`) window.history.pushState(null, '', `#${hash}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+  function returnToRecommendations() {
+    openView('home');
+    setResult(null);
+    setSimilarSearch(null);
+    setFilters(emptyFilters());
+    setError('');
+    setQuery('');
+    setMode('text');
+    setImage(null);
+    setBasketResult(null);
+  }
+
   function replayHistory(item: SearchHistoryItem) {
-    openView('home'); setQuery(item.label); setImage(null);
+    returnToRecommendations();
+    setQuery(item.label);
+    setImage(null);
     if (item.mode === 'photo') { if (photoSearchAvailable) setMode('photo'); else setPhotoPaywallOpen(true); return; }
     setMode(item.mode);
     void searchProducts(undefined, item.label, item.mode);
@@ -570,11 +581,11 @@ function App() {
       {IS_BUYWISE_PREVIEW_MODE && <div className="preview-mode-banner" role="status"><strong>ТЕСТОВАЯ ВЕРСИЯ BUYWISE</strong><span>Все товары, магазины и цены — демонстрационные. Снижение цены имитируется; реальные маркетплейсы и production API не используются.</span></div>}
       <header className="site-header">
         <div className="header-inner">
-          <button className="brand" onClick={() => openView('home')} aria-label="BUYWISE — главная">
-            <img className="brand-icon" src={brandIconSrc} alt="" /><span>BUYWISE</span>
+          <button className="brand" onClick={returnToRecommendations} aria-label="BUYWISE — главная">
+            <span className="brand-symbol"><ArrowDownUp size={19} strokeWidth={2.6} /></span><span>BUYWISE</span>
           </button>
           <UnifiedSearchBar mode={mode} setMode={setMode} query={query} setQuery={setQuery} image={image}
-            onImage={handleImage} onRemoveImage={() => setImage(null)} loading={loading} error={error}
+            onImage={handleImage} onRemoveImage={() => { setImage(null); setMode('text'); }} loading={loading} error={error}
             history={history} onReplay={(item) => { setQuery(item.label); setImage(null); setMode(item.mode); if (item.mode !== 'photo') void searchProducts(undefined, item.label, item.mode); }}
             photoSearchAvailable={photoSearchAvailable} onPhotoUnavailable={() => setPhotoPaywallOpen(true)} onSubmit={searchProducts} />
           <nav className="header-nav-actions" aria-label="Профиль и списки">
@@ -589,7 +600,7 @@ function App() {
         {view === 'home' && <>
           {!result && <AdCarousel />}
           {loading && <div className="loading-state"><span className="loading-icon"><CatLoader size={88} /></span><div><strong>Ищем предложения</strong><span>Собираем ответы доступных магазинов. Полнота поиска будет отмечена по ответам источников.</span></div></div>}
-          {result && <ResultsView result={result} similarContext={similarSearch} offers={matchingOffers} exact={exactOffers} similar={similarOffers} alternatives={alternativeOffers} others={otherOffers} hasBackendClassification={hasBackendClassification} respondedStores={respondedStores} displayedPrice={displayedPrice} filters={filters} onFilters={activateFilter} onFavorite={toggleFavorite} favorites={favorites} onAddCart={addToCart} cart={cart} onDetail={setSelectedOffer} onSimilar={searchSimilarProducts} onRestoreOrigin={restoreOriginOffer} onImageAvailability={setOfferImageAvailability} />}
+          {result && <ResultsView result={result} similarContext={similarSearch} offers={matchingOffers} exact={exactOffers} similar={similarOffers} alternatives={alternativeOffers} others={otherOffers} hasBackendClassification={hasBackendClassification} respondedStores={respondedStores} displayedPrice={displayedPrice} filters={filters} onFilters={activateFilter} onFavorite={toggleFavorite} favorites={favorites} onAddCart={addToCart} cart={cart} onDetail={setSelectedOffer} onSimilar={searchSimilarProducts} onRestoreOrigin={restoreOriginOffer} onImageAvailability={setOfferImageAvailability} onRecommendations={returnToRecommendations} />}
           {!result && <DiscoveryFeed history={history} preferredSources={preferredSources} availableSources={availableSources} favorites={favorites} cart={cart} paused={loading} onDetail={setSelectedOffer} onFavorite={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} />}
         </>}
         {view === 'favorites' && <FavoritesView items={favorites} filter={favoriteFilter} setFilter={setFavoriteFilter} sort={favoriteSort} setSort={setFavoriteSort} onDetail={setSelectedOffer} onRemove={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} imageAvailability={imageAvailability} cart={cart} onSearch={() => openView('home')} />}
@@ -599,13 +610,13 @@ function App() {
       </main>
 
       <footer className="site-footer">
-        <div className="footer-brand"><img className="brand-icon" src={brandIconSrc} alt="" /><b>BUYWISE</b></div>
+        <div className="footer-brand"><span className="brand-symbol"><ArrowDownUp size={16} /></span><b>BUYWISE</b></div>
         <span>Независимый помощник для сравнения покупок</span>
         <span>Цены и условия уточняйте на сайте продавца</span>
       </footer>
 
       <nav className="mobile-nav glass-panel" aria-label="Мобильная навигация">
-        <MobileNavButton view="home" active={view === 'home'} onClick={openView} icon={<Home size={20} />}>Главная</MobileNavButton>
+        <MobileNavButton view="home" active={view === 'home'} onClick={(next) => next === 'home' ? returnToRecommendations() : openView(next)} icon={<Home size={20} />}>Главная</MobileNavButton>
         <MobileNavButton view="favorites" active={view === 'favorites'} onClick={openView} icon={<Heart size={20} />}>Избранное</MobileNavButton>
         <MobileNavButton view="cart" active={view === 'cart'} onClick={openView} icon={<ShoppingBag size={20} />} badge={flatCart}>Корзина</MobileNavButton>
         <MobileNavButton view="profile" active={view === 'profile' || view === 'history'} onClick={openView} icon={<UserRound size={20} />}>Профиль</MobileNavButton>
@@ -650,7 +661,7 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
   }, []);
   const placeholder = mode === 'link' ? 'Вставьте ссылку на товар'
     : mode === 'sku' ? 'Введите артикул или модель'
-      : mode === 'photo' ? (image?.fileName ?? 'Найти товары по фото')
+      : mode === 'photo' ? (image ? 'Или введите название товара' : 'Введите название товара')
         : compact ? 'Поиск' : 'Найти на BUYWISE';
   const choosePhoto = () => {
     if (!photoSearchAvailable) { onPhotoUnavailable(); return; }
@@ -665,6 +676,16 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
     setIsDraggingPhoto(false);
     if (!image) setMode(previousModeForPhoto.current);
   };
+  useEffect(() => {
+    const handlePickerCancel = () => {
+      setPhotoDropOpen(false);
+      setIsDraggingPhoto(false);
+      if (!image) setMode(previousModeForPhoto.current);
+    };
+    const inputs = [cameraRef.current, photoRef.current];
+    inputs.forEach((input) => input?.addEventListener('cancel', handlePickerCancel));
+    return () => inputs.forEach((input) => input?.removeEventListener('cancel', handlePickerCancel));
+  }, [image, setMode]);
   const selectDroppedPhoto = (file: File) => {
     const target = { files: [file], value: '' } as unknown as HTMLInputElement;
     onImage({ target } as ChangeEvent<HTMLInputElement>);
@@ -681,8 +702,17 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
     <form className="search-panel unified-search-panel" onSubmit={(event) => { setOpen(false); onSubmit(event); }}>
       <div className="search-form">
         <Search className="search-field-icon" size={20} />
-        {mode === 'photo' ? <div className="photo-search-selected">{image?.fileName ?? 'Поиск по фото'}{image && <button type="button" className="photo-remove" onClick={onRemoveImage} aria-label="Убрать фото"><X size={15} /></button>}</div> :
-          <input id="product-search" autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} onFocus={() => setOpen(true)} maxLength={mode === 'text' ? 300 : mode === 'link' ? 2048 : 64} type={mode === 'link' ? 'url' : 'text'} placeholder={placeholder} aria-label="Поиск товаров BUYWISE" />}
+        <input id="product-search" autoComplete="off" value={query}
+          onChange={(event) => {
+            if (mode === 'photo') {
+              setMode('text');
+              if (image) onRemoveImage();
+              setPhotoDropOpen(false);
+            }
+            setQuery(event.target.value);
+          }}
+          onFocus={() => setOpen(true)} maxLength={mode === 'text' ? 300 : mode === 'link' ? 2048 : 64}
+          type={mode === 'link' ? 'url' : 'text'} placeholder={placeholder} aria-label="Поиск товаров BUYWISE" />
         <button type="button" className="photo-search-button" onClick={choosePhoto} aria-label="Найти товары по фото" title="Найти товары по фото"><Camera size={19} /></button>
         <button className="primary-button search-submit" type="submit" disabled={loading || (mode === 'photo' ? !image : query.trim().length < (mode === 'text' ? 2 : 3))} aria-label="Найти">
           {loading ? <CatLoader size={54} /> : <Search size={19} />}
@@ -690,6 +720,10 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
         <input ref={cameraRef} className="visually-hidden-file" type="file" accept="image/png,image/webp,image/jpeg,image/bmp,image/gif" capture="environment" onChange={(event) => { onImage(event); setOpen(false); setPhotoDropOpen(false); }} />
         <input ref={photoRef} className="visually-hidden-file" type="file" accept="image/png,image/webp,image/jpeg,image/bmp,image/gif" onChange={(event) => { onImage(event); setOpen(false); setPhotoDropOpen(false); }} />
       </div>
+      {mode === 'photo' && image && <div className="photo-search-chip" role="status">
+        <span>Выбрано фото: {image.fileName}</span>
+        <button type="button" className="photo-remove" onClick={onRemoveImage} aria-label="Убрать фото"><X size={15} /></button>
+      </div>}
       {error && <div className="inline-error" role="alert"><CircleAlert size={16} />{error}</div>}
     </form>
     {open && <div className="search-dropdown" role="dialog" aria-label="История и способы поиска">
@@ -987,13 +1021,14 @@ const SOURCE_STATUS_LABELS: Record<string, string> = {
   challenge_required: 'Нужна проверка', error: 'Ошибка', skipped: 'Пропущен',
 };
 
-function ResultsView({ result, similarContext, offers, exact, similar, alternatives, others, hasBackendClassification, respondedStores, displayedPrice, filters, onFilters, onFavorite, favorites, onAddCart, cart, onDetail, onSimilar, onRestoreOrigin, onImageAvailability }: {
+function ResultsView({ result, similarContext, offers, exact, similar, alternatives, others, hasBackendClassification, respondedStores, displayedPrice, filters, onFilters, onFavorite, favorites, onAddCart, cart, onDetail, onSimilar, onRestoreOrigin, onImageAvailability, onRecommendations }: {
   result: SearchResult; similarContext: { offer: Offer; previousResult: SearchResult | null; query: string } | null; offers: Offer[]; exact: Offer[]; similar: Offer[]; alternatives: Offer[]; others: Offer[];
   hasBackendClassification: boolean; respondedStores: number; displayedPrice: number | null;
   filters: ResultFilters; onFilters: () => void; onFavorite: (offer: Offer) => void; favorites: Offer[];
   onAddCart: (offer: Offer) => void; cart: CartItem[]; onDetail: (offer: Offer) => void; onSimilar: (offer: Offer) => void;
   onRestoreOrigin: (offer: Offer, result: SearchResult | null) => void;
   onImageAvailability: (offer: Offer, state: ProductImageAvailability) => void;
+  onRecommendations: () => void;
 }) {
   const totalStores = result.sourceOutcomes.length;
   const sourcesHadOffers = result.sourceOutcomes.some((outcome) => typeof outcome.offersReturned === 'number' && outcome.offersReturned > 0);
@@ -1018,7 +1053,7 @@ function ResultsView({ result, similarContext, offers, exact, similar, alternati
   let renderedOfferCount = 0;
   return <section className="results-section" id="results" aria-live="polite">
     <div className="results-heading-row">
-      <div>{similarContext && <button className="back-link similar-origin-link" onClick={() => onRestoreOrigin(similarContext.offer, similarContext.previousResult)}><ArrowLeft size={15} />К исходному товару</button>}<button className="back-link" onClick={() => document.getElementById('product-search')?.focus()}><ArrowLeft size={15} />Изменить запрос</button><div className="eyebrow">РЕЗУЛЬТАТЫ ПОИСКА</div><h2>{similarContext ? `Похожие товары на ${similarContext.offer.title}` : result.query || result.recognizedProduct?.title || 'Результаты'}</h2>
+      <div><div className="results-heading-actions"><button type="button" className="back-link" onClick={onRecommendations}><Home size={15} />К рекомендациям</button>{similarContext && <button type="button" className="back-link similar-origin-link" onClick={() => onRestoreOrigin(similarContext.offer, similarContext.previousResult)}><ArrowLeft size={15} />К исходному товару</button>}<button type="button" className="back-link" onClick={() => document.getElementById('product-search')?.focus()}><ArrowLeft size={15} />Изменить запрос</button></div><div className="eyebrow">РЕЗУЛЬТАТЫ ПОИСКА</div><h2>{similarContext ? `Похожие товары на ${similarContext.offer.title}` : result.query || result.recognizedProduct?.title || 'Результаты'}</h2>
         <p>{result.complete ? 'Источники завершили ответ' : 'Выдача может быть неполной'} · проверено {dateText(result.checkedAt)}</p>
       </div>
       <div className="result-price-card"><span>{result.cheapestComparable ? 'Лучшая сопоставимая цена' : 'Сопоставимая цена не подтверждена'}</span><strong>{rub(displayedPrice)}</strong>{result.cheapestComparable ? <small>Сопоставимость по правилам источника не подтверждает точную модель или комплектность</small> : <small>Сопоставимость не подтверждена</small>}</div>
