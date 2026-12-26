@@ -6,7 +6,8 @@ import { useTheme } from '../../theme/ThemeProvider';
 import { Logo } from '../../components/Logo';
 import { SearchBar } from '../../components/SearchBar';
 import { ProductTile } from '../../components/ProductCard';
-import { SkeletonCard } from '../../components/Skeleton';
+import { CatLoader } from '../../components/CatLoader';
+import { AdBanner } from '../../components/AdBanner';
 import { Icon, type IconName } from '../../components/Icon';
 import { GlassContainer } from '../../components/GlassContainer';
 import { useShopStore } from '../../stores/useShopStore';
@@ -150,6 +151,10 @@ export function HomeScreen() {
           </View>
         </View>
 
+        <View style={{ paddingHorizontal: spacing.screen, marginTop: spacing.lg }}>
+          <AdBanner />
+        </View>
+
         <View style={{ marginTop: spacing.xl, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <Text style={typography.title2}>Подборки товаров</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Открыть поиск товаров" onPress={() => router.push('/search')}>
@@ -163,7 +168,7 @@ export function HomeScreen() {
 
       <View style={{ marginTop: spacing.md }}>
         {collections.status === 'loading' ? (
-          <View style={{ paddingHorizontal: spacing.screen }}><SkeletonCard /></View>
+          <View style={{ paddingHorizontal: spacing.screen }}><CatLoader size={220} /></View>
         ) : collections.status === 'ideas' ? (
           <View style={{ marginHorizontal: spacing.screen, padding: spacing.lg, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}>
             <Text style={typography.bodySm}>Подборки пока не загрузились. Попробуйте поиск по одной из тем:</Text>

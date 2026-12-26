@@ -117,26 +117,43 @@ test('DELETE job cancel with JSON content-type and no body reaches the handler',
   }
 });
 
-test('photo search requires a server-verified entitlement and link search remains free', async () => {
+test('photo search is temporarily public for tests and link search remains free', async () => {
+  const previousVisionKey = process.env.VISION_API_KEY;
+  process.env.VISION_API_KEY = 'test-vision-key';
   const { base, stop } = await startTestServer();
   try {
     const accessResponse = await fetch(`${base}/api/features`);
     assert.equal(accessResponse.status, 200);
-    const access = await accessResponse.json() as { features: Record<string, { available: boolean; requiresSubscription: boolean; purchaseAvailable: boolean }> };
-    assert.deepEqual(access.features.photo_search, { available: false, requiresSubscription: true, purchaseAvailable: false, reason: 'entitlements_not_configured' });
+    const access = await accessResponse.json() as {
+      features: {
+        photo_search: { available: boolean; requiresSubscription: boolean; purchaseAvailable: boolean; reason: string; testing?: boolean; availableUntil?: string | null };
+        link_search: { available: boolean; requiresSubscription: boolean; purchaseAvailable: boolean; reason: string };
+      };
+    };
+    assert.deepEqual(access.features.photo_search, {
+      available: true,
+      requiresSubscription: false,
+      purchaseAvailable: false,
+      reason: 'free',
+      testing: true,
+      availableUntil: '2027-01-09T00:00:00.000Z',
+    });
     assert.deepEqual(access.features.link_search, { available: true, requiresSubscription: false, purchaseAvailable: false, reason: 'free' });
 
+    // No premium header is needed during the explicit public test window.
+    // Malformed image bytes are rejected by image validation, not subscription gating.
     const photo = await fetch(`${base}/api/search/photo`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-buywise-premium': 'true' }, body: JSON.stringify({ imageBase64: 'aW1hZ2U=', imageMimeType: 'image/jpeg' }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ imageBase64: 'aW1hZ2U=', imageMimeType: 'image/jpeg' }),
     });
-    assert.equal(photo.status, 403);
-    assert.equal((await photo.json() as { code?: string }).code, 'subscription_required');
+    assert.equal(photo.status, 400);
+    assert.equal((await photo.json() as { code?: string }).code, 'invalid_image');
 
+    // The request reaches image validation without being blocked by subscription access.
     const photoJob = await fetch(`${base}/api/search/jobs`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-buywise-premium': 'true' }, body: JSON.stringify({ mode: 'photo', imageBase64: 'aW1hZ2U=', imageMimeType: 'image/jpeg' }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'photo', imageBase64: 'aW1hZ2U=', imageMimeType: 'image/jpeg' }),
     });
-    assert.equal(photoJob.status, 403);
-    assert.equal((await photoJob.json() as { code?: string }).code, 'subscription_required');
+    assert.equal(photoJob.status, 400);
+    assert.equal((await photoJob.json() as { code?: string }).code, 'invalid_image');
 
     // A supported marketplace URL reaches the ordinary free route; with no
     // MCP configured, its expected failure is infrastructure availability.
@@ -147,6 +164,8 @@ test('photo search requires a server-verified entitlement and link search remain
     assert.equal((await link.json() as { code?: string }).code, 'mcp_not_configured');
   } finally {
     await stop();
+    if (previousVisionKey === undefined) delete process.env.VISION_API_KEY;
+    else process.env.VISION_API_KEY = previousVisionKey;
   }
 });
 
