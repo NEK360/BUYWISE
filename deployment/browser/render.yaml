@@ -1,0 +1,23 @@
+# Optional BUYWISE browser worker.
+# This is a separate Blueprint file so the existing free API and static web
+# service are not adopted, replaced, or modified by this Blueprint.
+#
+# The browser is intentionally 2 GB: a 512 MB Chromium process is too likely
+# to be OOM-killed under real page loads. Current Render compute price:
+# 1 CPU / 2 GB = $25 per month, in addition to the Hobby workspace tier.
+#
+# CDP has no authentication of its own. Deploy this only as a Private Service
+# in the same Render workspace and Frankfurt region as buywise-api. Never
+# convert it to a public Web Service or expose port 9222 publicly.
+services:
+  - type: pserv
+    name: buywise-browser
+    runtime: docker
+    region: frankfurt
+    plan: 1c-2g
+    dockerfilePath: ./deployment/browser/Dockerfile
+    dockerContext: .
+    autoDeployTrigger: commit
+    envVars:
+      - key: PORT
+        value: "9222"
