@@ -25,18 +25,26 @@ export function ProductImage({
   const signature = urls.join('\n');
   const [index, setIndex] = useState(0);
   const [failed, setFailed] = useState<Set<number>>(() => new Set());
+  const [yandexOriginReferrerUrl, setYandexOriginReferrerUrl] = useState<string | null>(null);
   const availabilityCallback = useRef(onAvailabilityChange);
   availabilityCallback.current = onAvailabilityChange;
 
   useEffect(() => {
     setIndex(0);
     setFailed(new Set());
+    setYandexOriginReferrerUrl(null);
     if (!urls.length) availabilityCallback.current?.('unavailable');
   }, [signature]);
 
   const current = urls[index];
   const isYandexImage = Boolean(current && /^https:\/\/avatars\.mds(?:t)?\.yandex\.net\//iu.test(current));
   const markFailedAndAdvance = () => {
+    // First retry a Yandex CDN URL with only the site origin as Referer.
+    // Some CDN edges reject no-referrer requests; never send the full page URL.
+    if (isYandexImage && yandexOriginReferrerUrl !== current) {
+      setYandexOriginReferrerUrl(current);
+      return;
+    }
     const nextFailed = new Set(failed);
     nextFailed.add(index);
     setFailed(nextFailed);
@@ -58,8 +66,11 @@ export function ProductImage({
     }
   };
 
+  const yandexReferrerPolicy = isYandexImage && yandexOriginReferrerUrl === current
+    ? 'strict-origin-when-cross-origin'
+    : 'no-referrer';
   const contents = current
-    ? <img src={current} alt={offer.title} loading="lazy" decoding="async" referrerPolicy={isYandexImage ? 'no-referrer' : 'strict-origin-when-cross-origin'} onLoad={() => availabilityCallback.current?.('loaded')} onError={markFailedAndAdvance} />
+    ? <img src={current} alt={offer.title} loading="lazy" decoding="async" referrerPolicy={isYandexImage ? yandexReferrerPolicy : 'strict-origin-when-cross-origin'} onLoad={() => availabilityCallback.current?.('loaded')} onError={markFailedAndAdvance} />
     : <span className="product-image-unavailable" role="img" aria-label={`Фото недоступно: ${offer.title}`}><PackageSearch size={22} aria-hidden="true" /><span>Извините, фото не загрузилось</span></span>;
 
   return <div className={`product-image-frame ${className}`} data-image-available={current ? 'pending' : 'no'}>
