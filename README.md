@@ -10,7 +10,7 @@
 - `vendor/ru-marketplace-mcp` — закреплённый git submodule исходного MIT-проекта [ru-marketplace-mcp](https://github.com/Vladimir-Human/ru-marketplace-mcp); лицензия и все интеграции/источники остаются в upstream, файлы не копируются и не модифицируются.
 - `docker-compose.yml` — API + MCP + PostgreSQL + Redis; MCP/DB/Redis не публикуют порты на хост, API доступен только через loopback для TLS reverse proxy.
 
-Upstream README и `docs/TOOLS.ru.md` описывают 51 площадку, 123 инструмента и разные классы источников: анонимный HTTP, гибридные и Chrome CDP. Наличие интеграции в исходном проекте **не означает**, что она доступна на конкретном сервере. HTTP/CDP могут блокироваться площадкой; Chrome CDP требует отдельно поднятого защищённого браузерного worker и здесь не включён. MCP `compare_prices` возвращает `source_outcomes`, частичные результаты не скрываются. Используются инструменты `compare_prices`, `compare_basket` профиля upstream `compare-mcp`.
+Upstream README и `docs/TOOLS.ru.md` описывают 51 площадку, 123 инструмента и разные классы источников: анонимный HTTP, гибридные и Chrome CDP. Наличие интеграции в исходном проекте **не означает**, что она доступна на конкретном сервере. HTTP/CDP могут блокироваться площадкой; Chrome CDP требует отдельно поднятого защищённого браузерного worker и по умолчанию не включён; опциональная конфигурация изолированного Render Private Service описана в [deployment/browser/README.md](deployment/browser/README.md). MCP `compare_prices` возвращает `source_outcomes`, частичные результаты не скрываются. Используются инструменты `compare_prices`, `compare_basket` профиля upstream `compare-mcp`.
 
 ## Быстрый локальный запуск
 
