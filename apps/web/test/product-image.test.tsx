@@ -89,11 +89,13 @@ test('Yandex Market CDN images retry with origin-only referrer after a no-referr
     const imageUrl = 'https://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/orig';
     const root = await mount(dom, { ...base, source: 'yandex_market', imageUrl });
     let image = dom.window.document.querySelector('img')!;
+    const firstAttempt = image;
     assert.equal(image.getAttribute('src'), imageUrl);
     assert.equal(image.getAttribute('referrerpolicy'), 'no-referrer');
 
     await act(async () => { image.dispatchEvent(new dom.window.Event('error')); await turn(); });
     image = dom.window.document.querySelector('img')!;
+    assert.notEqual(image, firstAttempt, 'remount the image so the browser performs a new request with the fallback policy');
     assert.equal(image.getAttribute('src'), imageUrl, 'retry the same original image URL');
     assert.equal(image.getAttribute('referrerpolicy'), 'strict-origin-when-cross-origin');
 
