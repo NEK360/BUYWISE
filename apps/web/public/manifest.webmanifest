@@ -11,15 +11,15 @@
   "lang": "ru",
   "icons": [
     {
-      "src": "/icons/buywise-dark.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/icons/buywise-dark.png",
+      "sizes": "128x128",
+      "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/buywise-light.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/icons/buywise-light.png",
+      "sizes": "128x128",
+      "type": "image/png",
       "purpose": "any"
     }
   ]

@@ -24,8 +24,8 @@
       "package": "ru.buywise.app",
       "versionCode": 1,
       "adaptiveIcon": {
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundColor": "#101114",
+        "foregroundImage": "./assets/icon-dark.png",
+        "backgroundColor": "#05050A",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": true,

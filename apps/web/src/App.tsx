@@ -1018,6 +1018,18 @@ function ResultsView({ result, similarContext, offers, exact, similar, alternati
     || (coverageView.emptyState === null && result.receivedOffers === undefined && !sourcesHadOffers && result.offers.length === 0);
   const noRelevantOffers = coverageView.emptyState === 'no_relevant_offers'
     || (!noCardsReceived && result.receivedOffers === undefined && sourcesHadOffers && result.offers.length === 0);
+  const groupsToRender = (groupMode
+    ? [
+        { title: 'Точные совпадения', note: 'Классифицированы сервисом как точные', offers: exact },
+        { title: 'Похожие товары', note: 'Группа присутствует в ответе сервиса', offers: similar },
+        { title: 'Альтернативы', note: 'Группа присутствует в ответе сервиса', offers: alternatives },
+        { title: 'Другие предложения', note: 'Тип совпадения не уточнён источником', offers: others },
+      ]
+    : [
+        { title: 'Подтверждённо сопоставимые', note: 'Отмечены источником как comparable', offers: exact },
+        { title: 'Другие предложения', note: 'Сервис не присвоил категорию совпадения', offers: others },
+      ]).filter((group) => group.offers.length > 0);
+  let renderedOfferCount = 0;
   return <section className="results-section" id="results" aria-live="polite">
     <div className="results-heading-row">
       <div>{similarContext && <button className="back-link similar-origin-link" onClick={() => onRestoreOrigin(similarContext.offer, similarContext.previousResult)}><ArrowLeft size={15} />К исходному товару</button>}<button className="back-link" onClick={() => document.getElementById('product-search')?.focus()}><ArrowLeft size={15} />Изменить запрос</button><div className="eyebrow">РЕЗУЛЬТАТЫ ПОИСКА</div><h2>{similarContext ? `Похожие товары на ${similarContext.offer.title}` : result.query || result.recognizedProduct?.title || 'Результаты'}</h2>
@@ -1056,27 +1068,29 @@ function ResultsView({ result, similarContext, offers, exact, similar, alternati
     {result.warnings.length > 0 && <div className="notice notice-warning" role="status"><CircleAlert size={17} /><div>{result.warnings.map((warning, index) => <p key={`${index}-${warning}`}>{warning}</p>)}</div></div>}
     {result.offers.length > 0 && !result.cheapestComparable && <div className="notice notice-info"><ShieldCheck size={17} /><p>Сервис не подтвердил точное совпадение. Сравните комплектацию и состояние у продавца перед покупкой.</p></div>}
     {offers.length === 0 ? <EmptyState icon={<PackageSearch size={24} />} title={result.offers.length ? 'По этим условиям ничего не найдено' : noRelevantOffers ? 'Карточки получены, но подходящих предложений нет' : noCardsReceived ? 'Источники не вернули предложений' : sourcesHadOffers ? 'Подходящих предложений не найдено' : 'Источники не вернули предложений'} description={result.offers.length ? 'Измените фильтры, чтобы снова увидеть доступные результаты.' : noRelevantOffers || sourcesHadOffers ? 'Источники вернули карточки, но ни одна не прошла фильтры доступности и релевантности.' : 'Пустой результат: BUYWISE не добавляет демонстрационные товары.'} /> : <div className="result-groups">
-      {groupMode ? <>
-        {exact.length > 0 && <OfferGroup title="Точные совпадения" note="Классифицированы сервисом как точные" offers={exact} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} onSimilar={onSimilar} onImageAvailability={(offer, state) => onImageAvailability(offer, state)} />}
-        {similar.length > 0 && <OfferGroup title="Похожие товары" note="Группа присутствует в ответе сервиса" offers={similar} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} onSimilar={onSimilar} onImageAvailability={(offer, state) => onImageAvailability(offer, state)} />}
-        {alternatives.length > 0 && <OfferGroup title="Альтернативы" note="Группа присутствует в ответе сервиса" offers={alternatives} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} onSimilar={onSimilar} onImageAvailability={(offer, state) => onImageAvailability(offer, state)} />}
-        {others.length > 0 && <OfferGroup title="Другие предложения" note="Тип совпадения не уточнён источником" offers={others} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} onSimilar={onSimilar} onImageAvailability={(offer, state) => onImageAvailability(offer, state)} />}
-      </> : <>
-        {exact.length > 0 && <OfferGroup title="Подтверждённо сопоставимые" note="Отмечены источником как comparable" offers={exact} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} onSimilar={onSimilar} onImageAvailability={(offer, state) => onImageAvailability(offer, state)} />}
-        {others.length > 0 && <OfferGroup title="Другие предложения" note="Сервис не присвоил категорию совпадения" offers={others} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} onSimilar={onSimilar} onImageAvailability={(offer, state) => onImageAvailability(offer, state)} />}
-      </>}
+      {groupsToRender.map((group) => {
+        const startIndex = renderedOfferCount;
+        renderedOfferCount += group.offers.length;
+        return <OfferGroup key={group.title} title={group.title} note={group.note} offers={group.offers} startIndex={startIndex} favorites={favorites} cart={cart} onDetail={onDetail} onFavorite={onFavorite} onAddCart={onAddCart} onSimilar={onSimilar} onImageAvailability={(offer, state) => onImageAvailability(offer, state)} />;
+      })}
       {!hasBackendClassification && <p className="classification-note"><CircleAlert size={15} />Категории «похожие» и «альтернативы» не создаются на клиенте — текущий ответ не содержит таких меток.</p>}
     </div>}
     <p className="results-footnote">Цены, наличие и условия доставки могут измениться или быть неполными. Сверяйте итог и комплектацию на странице продавца.</p>
   </section>;
 }
 
-function OfferGroup({ title, note, offers, favorites, cart, onDetail, onFavorite, onAddCart, onSimilar, onImageAvailability }: {
-  title: string; note: string; offers: Offer[]; favorites: Offer[]; cart: CartItem[];
+function OfferGroup({ title, note, offers, startIndex = 0, favorites, cart, onDetail, onFavorite, onAddCart, onSimilar, onImageAvailability }: {
+  title: string; note: string; offers: Offer[]; startIndex?: number; favorites: Offer[]; cart: CartItem[];
   onDetail: (offer: Offer) => void; onFavorite: (offer: Offer) => void; onAddCart: (offer: Offer) => void; onSimilar: (offer: Offer) => void;
   onImageAvailability: (offer: Offer, state: ProductImageAvailability) => void;
 }) {
-  return <section className="offer-group"><div className="group-heading"><div><h3>{title}</h3><p>{note}</p></div><span className="group-count">{offers.length}</span></div><div className="offer-grid">{offers.map((offer) => <OfferCard key={offer.id || offerKey(offer)} offer={offer} favorite={favorites.some((item) => offerKey(item) === offerKey(offer))} cartItem={cart.find((item) => offerKey(item.offer) === offerKey(offer))} onDetail={() => onDetail(offer)} onFavorite={() => onFavorite(offer)} onAddCart={() => onAddCart(offer)} onSimilar={() => onSimilar(offer)} onImageAvailability={(state) => onImageAvailability(offer, state)} />)}</div></section>;
+  return <section className="offer-group"><div className="group-heading"><div><h3>{title}</h3><p>{note}</p></div><span className="group-count">{offers.length}</span></div><div className="offer-grid">{offers.map((offer, index) => {
+    const absolutePosition = startIndex + index + 1;
+    return <Fragment key={offer.id || offerKey(offer)}>
+      <OfferCard offer={offer} favorite={favorites.some((item) => offerKey(item) === offerKey(offer))} cartItem={cart.find((item) => offerKey(item.offer) === offerKey(offer))} onDetail={() => onDetail(offer)} onFavorite={() => onFavorite(offer)} onAddCart={() => onAddCart(offer)} onSimilar={() => onSimilar(offer)} onImageAvailability={(state) => onImageAvailability(offer, state)} />
+      {(absolutePosition === 5 || absolutePosition === 9) && <AdCarousel variant="feed-wide" />}
+    </Fragment>;
+  })}</div></section>;
 }
 
 function OfferCard({ offer, favorite, cartItem, onDetail, onFavorite, onAddCart, onSimilar, onImageAvailability }: {
