@@ -5,6 +5,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
 import { ProductImage } from '../src/ProductImage';
+import { apiUrl } from '../src/api';
 import { productImageGalleryUrls, productImageIdentity, productImageUrls } from '../src/productImages';
 import type { Offer } from '../src/types';
 
@@ -69,13 +70,13 @@ test('uses the first image, retries the next valid image on error, and reports l
   try {
     const root = await mount(dom, { ...base, imageUrl: 'https://cdn.example/broken.jpg', images: ['https://cdn.example/working.jpg'] }, { onAvailabilityChange: (state) => states.push(state) });
     let image = dom.window.document.querySelector('img')!;
-    assert.equal(image.getAttribute('src'), 'https://cdn.example/broken.jpg');
+    assert.equal(image.getAttribute('src'), apiUrl('/api/image?url=https%3A%2F%2Fcdn.example%2Fbroken.jpg'));
     assert.equal(image.getAttribute('alt'), base.title);
     assert.equal(image.getAttribute('loading'), 'lazy');
     assert.equal(image.getAttribute('decoding'), 'async');
     await act(async () => { image.dispatchEvent(new dom.window.Event('error')); await turn(); });
     image = dom.window.document.querySelector('img')!;
-    assert.equal(image.getAttribute('src'), 'https://cdn.example/working.jpg');
+    assert.equal(image.getAttribute('src'), apiUrl('/api/image?url=https%3A%2F%2Fcdn.example%2Fworking.jpg'));
     await act(async () => { image.dispatchEvent(new dom.window.Event('load')); await turn(); });
     assert.deepEqual(states, ['loaded']);
     assert.equal(dom.window.document.querySelector('[role="img"]'), null);
@@ -102,7 +103,7 @@ test('shows an honest unavailable-photo placeholder after all URLs fail and when
   } finally { restore(); }
 });
 
-test('Yandex Market CDN images try each rendition with both safe referrer policies', async () => {
+test('all marketplace images load through the API proxy and Yandex renditions remain fallback candidates', async () => {
   const { dom, restore } = browser();
   try {
     const baseUrl = 'https://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff';
@@ -110,26 +111,15 @@ test('Yandex Market CDN images try each rendition with both safe referrer polici
     const root = await mount(dom, { ...base, source: 'yandex_market', imageUrl: renditions[0] });
 
     let image = dom.window.document.querySelector('img')!;
-    assert.equal(image.getAttribute('src'), renditions[0]);
+    assert.equal(image.getAttribute('src'), apiUrl(`/api/image?url=${encodeURIComponent(renditions[0]!)}`));
     assert.equal(image.getAttribute('referrerpolicy'), 'no-referrer');
 
-    for (const [index, rendition] of renditions.entries()) {
-      if (index > 0) {
-        image = dom.window.document.querySelector('img')!;
-        assert.equal(image.getAttribute('src'), rendition, 'advance to the next Yandex rendition');
-        assert.equal(image.getAttribute('referrerpolicy'), 'no-referrer');
-      }
-      const firstAttempt = image;
-      await act(async () => { image.dispatchEvent(new dom.window.Event('error')); await turn(); });
-      image = dom.window.document.querySelector('img')!;
-      assert.notEqual(image, firstAttempt, 'remount so the browser sends a new request');
-      assert.equal(image.getAttribute('src'), rendition);
-      assert.equal(image.getAttribute('referrerpolicy'), 'strict-origin-when-cross-origin');
-
+    for (let index = 0; index < renditions.length; index += 1) {
       await act(async () => { image.dispatchEvent(new dom.window.Event('error')); await turn(); });
       if (index < renditions.length - 1) {
         image = dom.window.document.querySelector('img')!;
-        assert.equal(image.getAttribute('src'), renditions[index + 1]);
+        assert.equal(image.getAttribute('src'), apiUrl(`/api/image?url=${encodeURIComponent(renditions[index + 1]!)}`));
+        assert.equal(image.getAttribute('referrerpolicy'), 'no-referrer');
       } else {
         assert.equal(dom.window.document.querySelector('img'), null);
         assert.match(dom.window.document.body.textContent ?? '', /Извините, фото не загрузилось/);
