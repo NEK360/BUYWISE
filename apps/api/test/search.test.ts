@@ -511,9 +511,9 @@ test('normalizes multiple source-provided image URLs and upgrades only the verif
     currency: 'rub',
     price_rub: 1000,
     in_stock: true,
-    image_url: 'http://avatars.mds.yandex.net/get-mpic/example/main',
+    image: 'http://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/orig',
     images: [
-      'https://avatars.mds.yandex.net/get-mpic/example/main',
+      'https://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/orig',
       'https://avatars.mds.yandex.net/get-mpic/example/alt',
       'https://user:pass@avatars.mds.yandex.net/private.jpg',
       'http://unverified-cdn.example/photo.jpg',
@@ -521,9 +521,9 @@ test('normalizes multiple source-provided image URLs and upgrades only the verif
       '/relative/photo.jpg',
     ],
   }] });
-  assert.equal(offer?.imageUrl, 'https://avatars.mds.yandex.net/get-mpic/example/main');
+  assert.equal(offer?.imageUrl, 'https://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/orig');
   assert.deepEqual(offer?.images, [
-    'https://avatars.mds.yandex.net/get-mpic/example/main',
+    'https://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/orig',
     'https://avatars.mds.yandex.net/get-mpic/example/alt',
   ]);
 });
