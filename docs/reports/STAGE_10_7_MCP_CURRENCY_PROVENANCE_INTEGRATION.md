@@ -177,3 +177,30 @@ Baseline upstream без patch и patched runtime comparison **не выполн
 Текущий submodule gitlink остался `ad73bdf87c3ba368a47b9b3ae78bde807cfb955e`; `patches/upstream-currency-provenance.patch`, upstream `pyproject.toml`/`uv.lock`, pricing, UI, smoke classification и marketplace architecture не изменялись. Не было live marketplace calls, production API/Render/secrets/DNS изменений, upstream writes или PR merge/close. Stage 10.5 compatibility tests остаются сохранёнными.
 
 **Совместимость: PASS** — на актуальном PR head настоящий upstream MCP `Client.call_tool()` capture получен и успешно прошёл через BUYWISE HTTP API replay в успешном GitHub Actions run `51218389651`. Stage 10.7.1 не означает baseline-versus-patched comparison; этот необязательный диагностический сценарий остаётся непроверенным.
+
+
+## Addendum — точная проверка upstream pin d6d7c783 (2026-12-26)
+
+### Итог
+
+Основной PR #14 обновлён на upstream commit `d6d7c78310790b7e2c0f47f7404213f7edca7f58`. До переноса pin получены оба обязательных подтверждения:
+
+- Upstream [PR #2](https://github.com/NEK360/ru-marketplace-mcp/pull/2): [CI run 51866417618](https://github.com/NEK360/ru-marketplace-mcp/actions/runs/51866417618) — **19/19 jobs SUCCESS**; все Linux, Windows и macOS matrix jobs завершились успешно, включая macOS Python 3.12/3.14 и macOS CDP simulator. [Image check 51866417626](https://github.com/NEK360/ru-marketplace-mcp/actions/runs/51866417626) — **PASS**.
+- BUYWISE exact-pin Stage 10 [run 51866480525](https://github.com/NEK360/BUYWISE/actions/runs/51866480525) — **SUCCESS**, все 23 шага job выполнены. Guard, gitlink/base SHA, checkout exact upstream revision и применение неизменённого Stage 10.4 patch прошли.
+
+### Результаты точного Stage 10
+
+- Focused Stage 10.4 provenance/MCP-wire tests: **24 passed**.
+- Upstream offline runtime suite: **13,210 passed, 2 skipped, 61 deselected** (19m23s).
+- Upstream operational suite: **936 passed**.
+- Реальный Python FastMCP `Client.call_tool("compare_prices")` по stdio: `call_tool_completed=true`, `is_error=false`, `structured_content_object=true`.
+- Proof зафиксировал `upstream_sha=d6d7c78310790b7e2c0f47f7404213f7edca7f58`, Python 3.12.16, uv 0.14.0, Node v22.24.0; SHA-256 captured fixture: `00bda006863e20c034a5ac3246a37fbabeb151919bc8b88b1158cd6beb71e63f`.
+- BUYWISE HTTP integration replay: **1 passed, 0 failed**.
+- Artifacts: `stage10-offline-runtime-log-e9fdcc435d45ac267fec06e6dbeb9b2975dcb8f2` и `stage10-7-mcp-capture-e9fdcc435d45ac267fec06e6dbeb9b2975dcb8f2`.
+
+### Перенос в PR #14
+
+- `vendor/ru-marketplace-mcp` gitlink и `patches/upstream-currency-provenance.base-sha` установлены в `d6d7c78310790b7e2c0f47f7404213f7edca7f58`.
+- `.github/workflows/stage10-upstream.yml` синхронизирован с проверенным bounded workflow: 45 минут на job, 20 минут на offline runtime suite, 5 минут на operational tests, MCP capture и API replay; offline log загружается даже при ошибке/timeout.
+- Stage 10.4 patch не изменялся; его SHA-256 по-прежнему `7a12137ba5a93f72562da56faf044929965fd5e9dcf6118fa4b74585fa4e1dc8`.
+- Это перенос проверенного submodule pin в Draft PR #14, а не слияние PR и не production deployment.

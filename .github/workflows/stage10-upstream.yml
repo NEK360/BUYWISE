@@ -55,7 +55,7 @@ jobs:
             echo "Invalid upstream base SHA: $expected" >&2
             exit 1
           fi
-          required="ad73bdf87c3ba368a47b9b3ae78bde807cfb955e"
+          required="d6d7c78310790b7e2c0f47f7404213f7edca7f58"
           gitlink="$(git ls-tree HEAD -- vendor/ru-marketplace-mcp | awk '$1 == "160000" {print $3}')"
           if [[ "$expected" != "$required" || "$gitlink" != "$required" ]]; then
             echo "Pinned upstream revision mismatch (file=$expected gitlink=$gitlink required=$required)" >&2
@@ -156,13 +156,28 @@ jobs:
           fi
           exit "$result"
 
-      - name: Run upstream offline runtime and operational tests on patched tree
+      - name: Run upstream offline runtime tests on patched tree (max 20m)
         working-directory: upstream
         shell: bash
         run: |
           set -euo pipefail
-          uv run pytest -q -m "not live and not cdp"
-          uv run pytest -q scripts
+          timeout --signal=INT --kill-after=60s 20m uv run pytest -vv --tb=short --durations=30 -m "not live and not cdp" 2>&1 | tee "$RUNNER_TEMP/stage10-offline-runtime.log"
+
+      - name: Upload offline runtime diagnostics (even on failure or timeout)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage10-offline-runtime-log-${{ github.sha }}
+          path: ${{ runner.temp }}/stage10-offline-runtime.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Run upstream operational tests on patched tree (max 5m)
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --signal=INT --kill-after=30s 5m uv run pytest -vv --tb=short --durations=20 scripts 2>&1 | tee "$RUNNER_TEMP/stage10-operational.log"
 
       - name: Capture patched upstream compare_prices through Python MCP stdio
         env:
@@ -173,12 +188,12 @@ jobs:
           fixture="$GITHUB_WORKSPACE/apps/api/test/fixtures/mcp-currency-provenance-structured-content.json"
           proof="$RUNNER_TEMP/stage10-7-mcp-capture-proof.json"
           rm -f "$fixture" "$proof"
-          uv run --locked --directory upstream python \
+          timeout --signal=INT --kill-after=30s 5m uv run --locked --directory upstream python \
             "$GITHUB_WORKSPACE/apps/api/test/capture_mcp_currency_provenance.py" \
             --upstream "$GITHUB_WORKSPACE/upstream" \
             --server-wrapper "$GITHUB_WORKSPACE/scripts/stage10_7_mcp_stdio_server.py" \
             --fixture "$fixture" \
-            --proof "$proof"
+            --proof "$proof" 2>&1 | tee "$RUNNER_TEMP/stage10-7-mcp-capture.log"
           test -s "$fixture"
           test -s "$proof"
 
@@ -200,18 +215,8 @@ jobs:
           BUYWISE_MCP_EXPECTED_UPSTREAM_SHA: ${{ steps.pin.outputs.sha }}
         shell: bash
         run: |
-          set +e
-          node --import tsx --test apps/api/test/mcp-currency-provenance.integration.ts > "$RUNNER_TEMP/stage10-7-api-integration.log" 2>&1
-          result=$?
-          cat "$RUNNER_TEMP/stage10-7-api-integration.log"
-          if (( result != 0 )); then
-            details="$(tail -n 45 "$RUNNER_TEMP/stage10-7-api-integration.log" | tr '\\r\\n' '  ')"
-            details="${details//'%'/'%25'}"
-            details="${details//:/%3A}"
-            details="${details//,/%2C}"
-            echo "::error title=Stage 10.7.1 API integration failure details::$details"
-          fi
-          exit "$result"
+          set -euo pipefail
+          timeout --signal=INT --kill-after=30s 5m node --import tsx --test apps/api/test/mcp-currency-provenance.integration.ts 2>&1 | tee "$RUNNER_TEMP/stage10-7-api-integration.log"
 
       - name: Upload MCP capture and call_tool proof
         uses: actions/upload-artifact@v4
