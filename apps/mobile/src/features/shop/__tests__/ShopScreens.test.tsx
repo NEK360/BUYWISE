@@ -138,10 +138,15 @@ describe('CartScreen', () => {
       ],
       single_store_totals: [{ source: 'Wildberries', complete_coverage: false, total_rub: 1000, matched_items: [wbPriced.title], missing_items: [ozonPriced.title] }],
     });
+    const comparisonOffer = {
+      ...wbPriced,
+      imageUrl: 'https://cdn.example/shoes/wb-1.jpg',
+      images: ['https://cdn.example/shoes/wb-1.jpg'],
+    };
     const sourceOffers = jest.spyOn(apiClient, 'basketSourceOffers').mockResolvedValue({
       source: 'Wildberries', checkedAt: '2026-12-26T14:00:00.000Z',
       items: [
-        { query: wbPriced.title, offers: [wbPriced], sourceOutcome: null },
+        { query: wbPriced.title, offers: [comparisonOffer], sourceOutcome: null },
         { query: ozonPriced.title, offers: [], sourceOutcome: null },
       ],
     });
@@ -165,6 +170,13 @@ describe('CartScreen', () => {
         expect.objectContaining({ signal: expect.any(AbortSignal), timeoutMs: 155_000 }),
       );
       expect(await screen.findByText('Предложения по площадкам')).toBeTruthy();
+      const router = useRouter() as unknown as { push: jest.Mock };
+      const comparisonPhoto = await screen.findByLabelText('Открыть товар');
+      await fireEvent.press(comparisonPhoto);
+      await fireEvent.press(screen.getByTestId(`basket-comparison-offer-title-${wbPriced.stableKey}`));
+      expect(router.push).toHaveBeenCalledTimes(2);
+      expect(router.push).toHaveBeenLastCalledWith(`/product/${encodeURIComponent(wbPriced.stableKey)}`);
+      expect(useShopStore.getState().viewedOffers.some((offer) => offer.stableKey === wbPriced.stableKey)).toBe(true);
     } finally {
       compare.mockRestore();
       sourceOffers.mockRestore();
@@ -187,7 +199,7 @@ describe('CartScreen', () => {
     useShopStore.setState({ cart: [{ ...wbPriced, qty: 1 }] });
     await wrap(<CartScreen />);
     expect(await screen.findByText('Наушники X200')).toBeTruthy();
-    expect(screen.getByLabelText('Купить в магазине')).toBeTruthy();
+    expect(screen.getByLabelText('Открыть в магазине')).toBeTruthy();
     expect(screen.getByLabelText('Выбрать товар для сравнения')).toBeTruthy();
     expect(screen.getByLabelText('Удалить Наушники X200 из корзины')).toBeTruthy();
     expect(screen.queryByLabelText(/Увеличить количество/)).toBeNull();

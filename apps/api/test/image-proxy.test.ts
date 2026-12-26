@@ -14,6 +14,7 @@ function fixtureServer(fetcher: typeof fetch = fetch) {
 test('allowlist accepts known marketplace image hosts and rejects arbitrary, unsafe and credentialed URLs', () => {
   assert.equal(parseAllowedImageUrl('https://avatars.mds.yandex.net/get-mpic/123/orig')?.hostname, 'avatars.mds.yandex.net');
   assert.equal(parseAllowedImageUrl('https://cdn.kns.ru/catalog/item.webp')?.hostname, 'cdn.kns.ru');
+  assert.equal(parseAllowedImageUrl('https://content.img-gorod.ru/products/cover.jpg')?.hostname, 'content.img-gorod.ru');
   assert.equal(parseAllowedImageUrl('http://www.regard.ru/image.jpg'), null);
   assert.equal(parseAllowedImageUrl('https://example.com/image.jpg'), null);
   assert.equal(parseAllowedImageUrl('https://regard.ru.evil.example/image.jpg'), null);
@@ -56,6 +57,18 @@ test('a blocked CDN request retries once with only the CDN origin as Referer', a
   };
   const image = await fetchAllowedImage('https://avatars.mds.yandex.net/get-mpic/123/orig', fetcher);
   assert.deepEqual(referers, [null, 'https://market.yandex.ru/']);
+  assert.deepEqual(image.bytes, PNG);
+});
+
+test('Chitai-gorod cover CDN retries blocked requests with the bookstore origin', async () => {
+  const referers: Array<string | null> = [];
+  const fetcher: typeof fetch = async (_input, init) => {
+    referers.push(new Headers(init?.headers).get('referer'));
+    if (referers.length === 1) return new Response(null, { status: 403 });
+    return new Response(PNG, { status: 200, headers: { 'content-type': 'image/png' } });
+  };
+  const image = await fetchAllowedImage('https://content.img-gorod.ru/products/cover.jpg', fetcher);
+  assert.deepEqual(referers, [null, 'https://www.chitai-gorod.ru/']);
   assert.deepEqual(image.bytes, PNG);
 });
 

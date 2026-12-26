@@ -314,9 +314,26 @@ export function collectOffersWithDiagnostics(payload: unknown): CollectedOffers 
       ? `url:${offer.url.toLocaleLowerCase('ru-RU')}|${offer.priceRub ?? ''}`
       : offer.productId
         ? `id:${offer.productId}|${offer.variantId ?? ''}|${offer.priceRub ?? ''}`
-        : null;
-    if (listing !== null) {
-      const key = `${source}|${listing}`;
+        : offer.article
+          ? `article:${offer.article.toLocaleLowerCase('ru-RU')}|${offer.variantId ?? ''}|${offer.priceRub ?? ''}`
+          : null;
+    // Some upstream sources repeat an identical card without a URL, SKU or
+    // native ID (notably price comparison aggregators). Collapse only exact
+    // visible duplicates from the same source; differing seller, price, stock
+    // or image data remains a separate offer.
+    const contentFingerprint = listing === null && offer.priceRub !== null
+      ? [
+        'content',
+        offer.title.toLocaleLowerCase('ru-RU').replace(/ё/g, 'е').replace(/\s+/gu, ' ').trim(),
+        String(offer.priceRub),
+        (offer.seller ?? '').toLocaleLowerCase('ru-RU').trim(),
+        offer.inStock === null ? 'unknown' : String(offer.inStock),
+        offer.imageUrl ?? '',
+      ].join('|')
+      : null;
+    const duplicateIdentity = listing ?? contentFingerprint;
+    if (duplicateIdentity !== null) {
+      const key = `${source}|${duplicateIdentity}`;
       if (seen.has(key)) {
         const duplicate = baseRecord('excluded_duplicate', {
           title: 'accepted', offer: 'accepted', duplicate: 'rejected', intent: 'not_evaluated',
