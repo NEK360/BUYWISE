@@ -197,7 +197,7 @@ export interface FeatureAccessInfo {
   available: boolean;
   requiresSubscription: boolean;
   purchaseAvailable: boolean;
-  reason: 'free' | 'entitled' | 'subscription_required' | 'entitlements_not_configured';
+  reason: 'free' | 'provider_not_configured';
 }
 
 export interface FeatureAccessSnapshot {

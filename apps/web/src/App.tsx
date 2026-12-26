@@ -638,7 +638,7 @@ function App() {
 
       {filtersOpen && <FilterDialog draft={filterDraft} setDraft={setFilterDraft} stores={knownStores} onClose={() => setFiltersOpen(false)} onApply={() => { setFilters(filterDraft); setFiltersOpen(false); }} onReset={() => setFilterDraft(emptyFilters())} />}
       {selectedOffer && <OfferDialog offer={selectedOffer} onClose={() => setSelectedOffer(null)} isFavorite={favorites.some((item) => offerKey(item) === offerKey(selectedOffer))} onFavorite={() => toggleFavorite(selectedOffer)} onAddCart={() => addToCart(selectedOffer)} onSimilar={() => { void searchSimilarProducts(selectedOffer); }} />}
-      {photoPaywallOpen && <PhotoSubscriptionDialog onClose={() => setPhotoPaywallOpen(false)} />}
+      {photoPaywallOpen && <PhotoAccessDialog onClose={() => setPhotoPaywallOpen(false)} />}
       {searchIntroOpen && <SearchIntroDialog onClose={() => { try { window.localStorage.setItem('buywise-search-intro-v1', 'seen'); } catch { /* dismissed for this session */ } setSearchIntroOpen(false); }} />}
       {toast && <div className="toast" role="status"><Check size={16} />{toast}</div>}
     </div>
@@ -1354,7 +1354,7 @@ function SearchIntroDialog({ onClose }: { onClose: () => void }) {
   </DialogShell>;
 }
 
-function PhotoSubscriptionDialog({ onClose }: { onClose: () => void }) {
+function PhotoAccessDialog({ onClose }: { onClose: () => void }) {
   return <DialogShell title="Поиск по фото — по подписке" subtitle="Оформление подписки пока не подключено" onClose={onClose}>
     <div className="photo-access-content">
       <p>Загрузите изображение, чтобы найти точный или максимально похожий товар и сопоставить предложения разных магазинов.</p>

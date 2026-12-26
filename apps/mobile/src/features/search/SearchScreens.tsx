@@ -258,12 +258,16 @@ export function PhotoSearchScreen() {
   const [photo, setPhoto] = useState<PickedPhoto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [photoAccess, setPhotoAccess] = useState<boolean | null>(null);
+  const [photoAccessReason, setPhotoAccessReason] = useState<'free' | 'provider_not_configured' | 'unknown'>('unknown');
   const reduceMotion = useReduceMotion();
 
   useEffect(() => {
     let active = true;
     void apiClient.featureAccess().then((snapshot) => {
-      if (active) setPhotoAccess(snapshot ? snapshot.features.photo_search.available === true : null);
+      if (active) {
+        setPhotoAccess(snapshot ? snapshot.features.photo_search.available === true : null);
+        setPhotoAccessReason(snapshot?.features.photo_search.reason ?? 'unknown');
+      }
     });
     return () => { active = false; };
   }, []);
@@ -277,12 +281,12 @@ export function PhotoSearchScreen() {
             <View style={{ width: 48, height: 48, borderRadius: radii.full, backgroundColor: colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="camera" size={24} color={colors.accent} />
             </View>
-            <Text style={typography.title3}>Поиск по фото доступен по подписке</Text>
-            <Text style={typography.bodySm}>Ищите точный или максимально похожий товар по изображению, сравнивайте предложения магазинов, цены и характеристики.</Text>
+            <Text style={typography.title3}>{photoAccess === false ? 'Поиск по фото временно недоступен' : 'Не удалось проверить поиск по фото'}</Text>
+            <Text style={typography.bodySm}>Поиск по фото — бесплатная функция BUYWISE. Она помогает распознать товар на снимке и сравнить предложения магазинов.</Text>
             <Text style={typography.caption}>
-              {photoAccess === false
-                ? 'Подписки и оформление покупки пока не подключены. Цена и кнопка оплаты не показываются.'
-                : 'Не удалось подтвердить доступ к функции. Фото не будет отправлено; повторите попытку позже.'}
+              {photoAccessReason === 'provider_not_configured'
+                ? 'На сервере пока не настроен провайдер распознавания изображений. Как только он будет подключён, фото-поиск станет доступен без подписки.'
+                : 'Не удалось подтвердить готовность сервиса распознавания изображений. Фото не будет отправлено; повторите попытку позже.'}
             </Text>
           </GlassContainer>
           <AddToCartButton variant="primary" label="Продолжить поиском по названию" onPress={() => router.replace('/search')} />

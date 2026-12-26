@@ -4,7 +4,7 @@
     "slug": "buywise-mobile",
     "version": "0.1.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/icon-light.png",
     "scheme": "buywise",
     "userInterfaceStyle": "automatic",
     "splash": {
@@ -14,7 +14,11 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "ru.buywise.app"
+      "bundleIdentifier": "ru.buywise.app",
+      "icon": {
+        "light": "./assets/icon-light.png",
+        "dark": "./assets/icon-dark.png"
+      }
     },
     "android": {
       "package": "ru.buywise.app",
@@ -24,7 +28,8 @@
         "backgroundColor": "#101114",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": true
+      "predictiveBackGestureEnabled": true,
+      "icon": "./assets/icon-dark.png"
     },
     "web": {
       "favicon": "./assets/favicon.png"

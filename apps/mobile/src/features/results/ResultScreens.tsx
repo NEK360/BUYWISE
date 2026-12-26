@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/ThemeProvider';
 import { ScreenHeader } from '../../components/ScreenHeader';
 import { ProductCard } from '../../components/ProductCard';
-import { SkeletonCard } from '../../components/Skeleton';
+import { CatLoader } from '../../components/CatLoader';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { Icon } from '../../components/Icon';
@@ -75,9 +75,7 @@ export function ProcessingScreen() {
         <Text style={[typography.headline, { marginBottom: spacing.md }]}>
           {requestQueryLabel(request)}
         </Text>
-        {[0, 1, 2].map((i) => (
-          <SkeletonCard key={i} />
-        ))}
+        <View style={{ alignItems: 'center', paddingVertical: theme.spacing.lg }}><CatLoader size={220} /></View>
         <Text style={[typography.caption, { textAlign: 'center', marginTop: spacing.md }]}>
           Это может занять до пары минут, если магазин отвечает медленно. Не закрывайте приложение.
         </Text>
@@ -326,6 +324,25 @@ export function ResultsScreen() {
                 </View>
               ))
             )}
+            {visible.length >= 4 ? (
+              <View style={{ marginTop: theme.spacing.lg, gap: theme.spacing.sm }}>
+                <View style={{ padding: theme.spacing.md, minHeight: 116, justifyContent: 'center', borderRadius: theme.radii.lg, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surface }}>
+                  <Text style={[theme.typography.caption, { color: theme.colors.accent, fontWeight: '700' }]}>РЕКЛАМА · ДЕМО</Text>
+                  <Text style={[theme.typography.title3, { marginTop: theme.spacing.xs }]}>Рекламное место BUYWISE</Text>
+                  <Text style={[theme.typography.caption, { marginTop: theme.spacing.xs }]}>Баннер для партнёров. Демонстрация формата; рекламодатель не подключён.</Text>
+                </View>
+                <View style={{ flexDirection: 'row', gap: theme.spacing.sm }}>
+                  <View style={{ flex: 1, minHeight: 120, padding: theme.spacing.md, justifyContent: 'flex-end', borderRadius: theme.radii.lg, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceSecondary }}>
+                    <Text style={[theme.typography.caption, { color: theme.colors.accent }]}>РЕКЛАМА · ДЕМО</Text>
+                    <Text style={[theme.typography.bodySm, { marginTop: theme.spacing.xs }]}>Бренд партнёра</Text>
+                  </View>
+                  <View style={{ flex: 1, minHeight: 120, padding: theme.spacing.md, justifyContent: 'flex-end', borderRadius: theme.radii.lg, borderWidth: 1, borderColor: theme.colors.border, backgroundColor: theme.colors.surfaceSecondary }}>
+                    <Text style={[theme.typography.caption, { color: theme.colors.accent }]}>РЕКЛАМА · ДЕМО</Text>
+                    <Text style={[theme.typography.bodySm, { marginTop: theme.spacing.xs }]}>Предложение партнёра</Text>
+                  </View>
+                </View>
+              </View>
+            ) : null}
             <Text style={[theme.typography.caption, { textAlign: 'center', paddingBottom: theme.spacing.lg }]}>
               Данные получены {formatCheckedAt(result.checkedAt)}. Перед покупкой проверьте цену и наличие на странице магазина.
             </Text>
@@ -481,9 +498,7 @@ export function PhotoResultsScreen() {
       <ScreenHeader title="Поиск по фото" onBack={() => router.back()} />
       <View style={{ paddingHorizontal: spacing.screen, paddingTop: spacing.xl }}>
         <Text style={[typography.headline, { marginBottom: spacing.md }]}>{request?.photoUri ? 'Обрабатываем фото…' : ''}</Text>
-        {[0, 1].map((i) => (
-          <SkeletonCard key={i} />
-        ))}
+        <View style={{ alignItems: 'center', paddingVertical: theme.spacing.lg }}><CatLoader size={220} /></View>
       </View>
     </View>
   );
@@ -519,9 +534,7 @@ export function PhotoProcessingScreen() {
       <ScreenHeader title="Поиск по фото" onBack={() => router.back()} />
       <ScrollView contentContainerStyle={{ paddingHorizontal: spacing.screen, paddingTop: spacing.xl, paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
         <Text style={[typography.headline, { marginBottom: spacing.md }]}>Определяем товар на фото</Text>
-        {[0, 1, 2].map((i) => (
-          <SkeletonCard key={i} />
-        ))}
+        <View style={{ alignItems: 'center', paddingVertical: theme.spacing.lg }}><CatLoader size={220} /></View>
         <Text style={[typography.caption, { textAlign: 'center', marginTop: spacing.md }]}>
           Загрузка может занять время. Покинуть экран можно кнопкой «Назад».
         </Text>
