@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import React, { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import type { Root } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
-import App from '../src/App';
 
 function jsonResponse(value: unknown): Response {
   return new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -54,6 +53,9 @@ function installBrowserGlobals(dom: JSDOM) {
 const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 async function mountApp(document: Document): Promise<Root> {
+  // Import React DOM and App only after installing JSDOM globals.
+  const { createRoot } = await import('react-dom/client');
+  const { default: App } = await import('../src/App');
   const root = createRoot(document.getElementById('root')!);
   await act(async () => { root.render(<App />); await turn(); await turn(); });
   return root;
