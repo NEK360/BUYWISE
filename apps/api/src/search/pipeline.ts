@@ -306,7 +306,7 @@ export class SearchPipeline {
     // unrelated cheapest_comparable payload from bypassing relevance checks.
     const candidate = candidateFromOffers && candidateFromOffers.priceRub !== null
       && matchesProductCategory(candidateFromOffers, productType, understanding.normalizedQuery)
-      ? filtered.find((offer) => sameComparableListing(offer, candidateFromOffers)) ?? null
+      ? filtered.find((offer) => offer.inStock === true && sameComparableListing(offer, candidateFromOffers)) ?? null
       : null;
     const cheapestComparableRaw = candidate ? { ...candidate, comparable: true } : null;
     const relevanceRanked = rankOffersByProtectedTerms(filtered, intent.protectedTerms, { newConditionOnly: intent.newConditionOnly });
@@ -406,7 +406,7 @@ export class SearchPipeline {
 
     const bestCandidate = bestRaw ? attachSourceObservedAt(normalizeOffer(bestRaw), observed) : null;
     const bestNormalized = bestCandidate?.inStock === true && bestCandidate.priceRub !== null ? bestCandidate : null;
-    const listedBest = bestNormalized ? collected.find((offer) => sameComparableListing(offer, bestNormalized) && offer.comparable) ?? null : null;
+    const listedBest = bestNormalized ? collected.find((offer) => offer.inStock === true && sameComparableListing(offer, bestNormalized) && offer.comparable) ?? null : null;
     const comparableWinner = listedBest ?? cheapestPricedOffer(confirmedInStock(collected.filter((offer) => offer.comparable)));
     const cheapestComparable = comparableWinner ? classifyOffers([comparableWinner], {})[0] ?? null : null;
     const cheapest = cheapestPricedOffer(confirmedInStock(collected));
@@ -464,7 +464,7 @@ export class SearchPipeline {
     const collected = displayableOffers(normalized).map((offer) => attachSourceObservedAt(offer, observed)!);
     const candidate = attachSourceObservedAt(normalizeOffer(findField(payload, 'cheapest_comparable')), observed);
     const rawCandidate = candidate?.inStock === true && candidate.priceRub !== null ? candidate : null;
-    const listedCandidate = rawCandidate ? collected.find((offer) => sameComparableListing(offer, rawCandidate)) ?? null : null;
+    const listedCandidate = rawCandidate ? collected.find((offer) => offer.inStock === true && sameComparableListing(offer, rawCandidate)) ?? null : null;
     const promoted = promoteComparableOffer(collected, listedCandidate);
     const classified = classifyOffers(promoted, { code });
     const cheapestComparable = listedCandidate
@@ -546,7 +546,7 @@ export class SearchPipeline {
     const rawCandidate = candidate?.inStock === true && candidate.priceRub !== null
       && matchesProductCategory(candidate, photoUnderstanding.category?.value ?? null, photoUnderstanding.normalizedQuery)
       ? candidate : null;
-    const listedCandidate = rawCandidate ? collected.find((offer) => sameComparableListing(offer, rawCandidate)) ?? null : null;
+    const listedCandidate = rawCandidate ? collected.find((offer) => offer.inStock === true && sameComparableListing(offer, rawCandidate)) ?? null : null;
     const promoted = promoteComparableOffer(collected, listedCandidate);
     const classified = classifyOffers(promoted, {});
     const cheapestComparable = listedCandidate
