@@ -82,6 +82,20 @@ describe('FavoritesScreen', () => {
 });
 
 describe('CartScreen', () => {
+  it('store refuses to exceed the 15-position comparison API limit', () => {
+    const fullCart = Array.from({ length: 15 }, (_, index) => ({
+      ...fav,
+      id: String(index),
+      stableKey: `wb|https://example.com/${index}`,
+      title: `Товар ${index}`,
+      qty: 1,
+      addedAt: '2026-12-22T10:00:00.000Z',
+    }));
+    useShopStore.setState({ cart: fullCart });
+    useShopStore.getState().addToCart({ ...fav, id: 'new', stableKey: 'wb|https://example.com/new', title: 'Новый товар' });
+    expect(useShopStore.getState().cart).toHaveLength(15);
+  });
+
   it('shows an honest empty state', async () => {
     await wrap(<CartScreen />);
     expect(screen.getByText('Корзина пуста')).toBeTruthy();

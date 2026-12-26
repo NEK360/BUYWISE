@@ -12,7 +12,7 @@ import { MarketplaceBadge } from './MarketplaceBadge';
 import { PriceLabel } from './PriceLabel';
 import { ProductGallery } from './ProductGallery';
 import { Rating } from './Rating';
-import { useShopStore } from '../stores/useShopStore';
+import { MAX_CART_ITEMS, useShopStore } from '../stores/useShopStore';
 
 interface CardProps {
   offer: Offer;

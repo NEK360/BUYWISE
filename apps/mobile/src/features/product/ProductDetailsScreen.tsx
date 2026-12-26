@@ -13,7 +13,7 @@ import { AddToCartButton } from '../../components/AddToCartButton';
 import { GlassContainer } from '../../components/GlassContainer';
 import { EmptyState } from '../../components/EmptyState';
 import { Icon } from '../../components/Icon';
-import { useShopStore } from '../../stores/useShopStore';
+import { MAX_CART_ITEMS, useShopStore } from '../../stores/useShopStore';
 import { useSearchStore } from '../../stores/useSearchStore';
 import { httpsUrlOrNull } from '../../api/mappers';
 import type { Offer } from '../../types/offer';

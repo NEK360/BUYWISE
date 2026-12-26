@@ -11,7 +11,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { Icon } from '../../components/Icon';
 import { PriceLabel, formatRub } from '../../components/PriceLabel';
 import { AddToCartButton } from '../../components/AddToCartButton';
-import { useShopStore } from '../../stores/useShopStore';
+import { MAX_CART_ITEMS, useShopStore } from '../../stores/useShopStore';
 import { useSearchStore } from '../../stores/useSearchStore';
 import { sourcesForKeys } from '../marketplaces/marketplaces';
 import { httpsUrlOrNull } from '../../api/mappers';
@@ -120,9 +120,10 @@ export function FavoritesScreen() {
                       </Pressable>
                       <AddToCartButton
                         variant="compact"
-                        label="В корзину"
+                        label={cart.some((item) => item.stableKey === offer.stableKey) ? 'В корзине' : cart.length >= MAX_CART_ITEMS ? 'Лимит 15' : 'В корзину'}
                         onPress={() => addToCart(offer)}
-                        accessibilityLabel="Добавить из избранного в корзину"
+                        disabled={cart.some((item) => item.stableKey === offer.stableKey) || cart.length >= MAX_CART_ITEMS}
+                        accessibilityLabel={cart.some((item) => item.stableKey === offer.stableKey) ? 'Товар уже в корзине' : 'Добавить из избранного в корзину'}
                       />
                     </View>
                   </View>
