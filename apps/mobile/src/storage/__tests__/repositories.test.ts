@@ -1,5 +1,5 @@
 import { createMemoryAdapter } from '../adapter';
-import { createRepositories } from '../repositories';
+import { createRepositories, STORAGE_KEYS } from '../repositories';
 import type { CartItem, FavoriteItem } from '../../types/offer';
 
 const fav: FavoriteItem = {
@@ -35,6 +35,50 @@ describe('repositories (memory adapter)', () => {
     expect(await repos.favorites.load()).toEqual([fav]);
     expect(await repos.cart.load()).toEqual([cartItem]);
     expect((await repos.history.load())[0]?.label).toBe('наушники');
+  });
+
+  it('treats a non-array cart payload and malformed rows as an empty/filtered cart', async () => {
+    const adapter = createMemoryAdapter({
+      [STORAGE_KEYS.cart]: JSON.stringify({
+        stableKey: 'not-an-array',
+      }),
+    });
+    const repos = createRepositories(adapter);
+    expect(await repos.cart.load()).toEqual([]);
+
+    await adapter.setItem(STORAGE_KEYS.cart, JSON.stringify([
+      cartItem,
+      null,
+      { stableKey: 'missing-required-fields' },
+    ]));
+    expect(await repos.cart.load()).toEqual([cartItem]);
+  });
+
+  it('serializes rapid cart saves in the same order as user actions', async () => {
+    const memory = createMemoryAdapter();
+    let releaseFirst: (() => void) | null = null;
+    let firstStarted = false;
+    const adapter = {
+      getItem: memory.getItem,
+      removeItem: memory.removeItem,
+      setItem: async (key: string, value: string) => {
+        if (key === STORAGE_KEYS.cart && value.includes('slow first write')) {
+          firstStarted = true;
+          await new Promise<void>((resolve) => { releaseFirst = resolve; });
+        }
+        await memory.setItem(key, value);
+      },
+    };
+    const repos = createRepositories(adapter);
+    const first = repos.cart.save([{ ...cartItem, title: 'slow first write' }]);
+    // Wait until the deliberately slow write has entered the adapter.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(firstStarted).toBe(true);
+    const second = repos.cart.save([{ ...cartItem, title: 'latest user action' }]);
+    releaseFirst?.();
+    await Promise.all([first, second]);
+    expect((await repos.cart.load())[0]?.title).toBe('latest user action');
   });
 
   it('defaults settings to the approved dark theme, Изобильный and all marketplaces', async () => {

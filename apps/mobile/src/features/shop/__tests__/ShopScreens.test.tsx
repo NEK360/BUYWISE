@@ -1,4 +1,5 @@
 import React from 'react';
+import { Alert } from 'react-native';
 import { render, fireEvent, screen } from '@testing-library/react-native';
 import { useRouter } from 'expo-router';
 import { ThemeProvider } from '../../../theme/ThemeProvider';
@@ -95,6 +96,25 @@ describe('CartScreen', () => {
     useShopStore.setState({ cart: fullCart });
     useShopStore.getState().addToCart({ ...fav, id: 'new', stableKey: 'wb|https://example.com/new', title: 'Новый товар' });
     expect(useShopStore.getState().cart).toHaveLength(15);
+  });
+
+  it('requires confirmation before clearing all cart items', async () => {
+    useShopStore.setState({ cart: [wbPriced, ozonPriced] });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+      buttons?.find((button) => button.style === 'destructive')?.onPress?.();
+    });
+    try {
+      await wrap(<CartScreen />);
+      await fireEvent.press(screen.getByLabelText('Очистить корзину'));
+      expect(alert).toHaveBeenCalledWith(
+        'Очистить корзину?',
+        'Все сохранённые в этой корзине товары будут удалены с этого устройства.',
+        expect.arrayContaining([expect.objectContaining({ text: 'Отмена', style: 'cancel' })]),
+      );
+      expect(useShopStore.getState().cart).toHaveLength(0);
+    } finally {
+      alert.mockRestore();
+    }
   });
 
   it('shows an honest empty state', async () => {

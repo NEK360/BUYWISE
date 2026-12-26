@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -274,6 +274,7 @@ export function CartScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const cart = useShopStore((s) => s.cart);
+  const clearCart = useShopStore((s) => s.clearCart);
   const marketplaceKeys = useShopStore((s) => s.marketplaceKeys);
   const groups = useMemo(() => groupCart(cart), [cart]);
   const [basketResult, setBasketResult] = useState<BasketComparisonResult | null>(null);
@@ -457,6 +458,30 @@ export function CartScreen() {
                 </View>
               ) : null}
             </View>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Очистить корзину"
+              onPress={() => Alert.alert(
+                'Очистить корзину?',
+                'Все сохранённые в этой корзине товары будут удалены с этого устройства.',
+                [
+                  { text: 'Отмена', style: 'cancel' },
+                  { text: 'Очистить', style: 'destructive', onPress: clearCart },
+                ],
+              )}
+              style={({ pressed }) => ({
+                minHeight: 48,
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderRadius: radii.full,
+                borderWidth: 1,
+                borderColor: colors.error,
+                opacity: pressed ? 0.72 : 1,
+              })}
+            >
+              <Text style={[typography.buttonMd, { color: colors.error }]}>Очистить корзину</Text>
+            </Pressable>
 
             <View style={{ marginTop: spacing.lg }}>
               <AddToCartButton
