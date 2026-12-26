@@ -45,7 +45,7 @@ jobs:
           blueprint_sources="$(sed -n '/- key: MARKETPLACE_SOURCES/{n;s/^[[:space:]]*value: //p;}' render.yaml)"
           test -n "$default_sources"
           test "$default_sources" = "$blueprint_sources"
-          test "$(tr ',' '\\n' <<< "$default_sources" | wc -l | tr -d ' ')" = "29"
+          test "$(awk -F, '{print NF}' <<< "$default_sources")" = "29"
           for source in ozon lamoda yandex_eda avito taobao megamarket dns citilink aliexpress cian onlinetrade lenta pyaterochka perekrestok av dixy apteka petrovich vseinstrumenti goldapple lemanapro; do
             case ",${default_sources}," in
               *",${source},"*) echo "Browser-backed source unexpectedly enabled: ${source}" >&2; exit 1 ;;
