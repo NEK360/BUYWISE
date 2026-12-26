@@ -179,7 +179,10 @@ function CartLineRow({ line, width, selected, onToggle }: { line: CartItem; widt
   const offer = line;
   const storeUrl = httpsUrlOrNull(offer.url ?? undefined);
   const imageWidth = Math.min(120, Math.max(76, Math.round(width * 0.29)));
-  const openOffer = () => router.push(`/product/${encodeURIComponent(offer.stableKey)}` as never);
+  const openOffer = () => {
+    useShopStore.getState().addViewedOffer(offer);
+    router.push(`/product/${encodeURIComponent(offer.stableKey)}` as never);
+  };
 
   return (
     <View style={{ width: '100%', minWidth: 0, position: 'relative', padding: spacing.sm, paddingTop: spacing.sm, borderRadius: radii.xl, backgroundColor: colors.surface, borderWidth: 1, borderColor: selected ? colors.accent : colors.border, gap: spacing.sm }}>
