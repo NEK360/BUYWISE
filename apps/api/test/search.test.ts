@@ -590,20 +590,27 @@ test('text pipeline preserves legacy intent fields and adds mode', async () => {
   assert.equal(caller.calls.find((call) => call.name === 'compare_prices')?.args.in_stock_only, true);
 });
 
-test('search pipeline excludes false and unknown stock from returned offers and winner fields', async () => {
+test('keeps listings with unknown availability visible without using them as price winners', async () => {
   const payload = { ...comparePayload,
     offers: [
-      { source: 'unknown-store', title: 'No stock field', currency: 'rub', price_rub: 100 },
-      { source: 'out-store', title: 'Unavailable', currency: 'rub', price_rub: 90, in_stock: false },
+      { source: 'unknown-store', title: 'Товар с неизвестным наличием', currency: 'rub', price_rub: 100, url: 'https://unknown.example/item' },
+      { source: 'unpriced-store', title: 'Товар без подтверждённой цены', url: 'https://unpriced.example/item' },
+      { source: 'out-store', title: 'Товар отсутствует', currency: 'rub', price_rub: 90, in_stock: false, url: 'https://out.example/item' },
     ],
-    cheapest: { source: 'unknown-store', title: 'No stock field', currency: 'rub', price_rub: 100 },
-    cheapest_comparable: { source: 'unknown-store', title: 'No stock field', currency: 'rub', price_rub: 100 },
+    cheapest: { source: 'unknown-store', title: 'Товар с неизвестным наличием', currency: 'rub', price_rub: 100, url: 'https://unknown.example/item' },
+    cheapest_comparable: { source: 'unknown-store', title: 'Товар с неизвестным наличием', currency: 'rub', price_rub: 100, url: 'https://unknown.example/item' },
   };
-  const pipeline = new SearchPipeline(fakeCaller(() => payload), null);
+  const caller = fakeCaller(() => payload);
+  const pipeline = new SearchPipeline(caller, null);
   const result = await pipeline.executeText({ mode: 'text', query: 'товар' });
-  assert.deepEqual(result.offers, []);
+  assert.deepEqual(result.offers.map((offer) => offer.source), ['unknown-store', 'unpriced-store']);
+  assert.equal(result.offers[0]?.inStock, null);
+  assert.equal(result.offers[1]?.priceRub, null);
   assert.equal(result.cheapest, null);
   assert.equal(result.cheapestComparable, null);
+  assert.equal(result.acceptedOffers, 2);
+  assert.equal(result.rejectedOffers, 1);
+  assert.equal(caller.calls.find((call) => call.name === 'compare_prices')?.args.in_stock_only, true);
 });
 
 test('typed query understanding corrects only a high-confidence contextual typo and preserves the text API shape', async () => {
