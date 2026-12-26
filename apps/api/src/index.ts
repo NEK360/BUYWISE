@@ -8,6 +8,7 @@ import { createClient } from 'redis';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { MarketplaceClient, McpBusyError } from './mcp.js';
+import { registerImageProxy } from './image-proxy.js';
 import { SearchPipeline } from './search/pipeline.js';
 import { diagnosticSource } from './search/diagnostics.js';
 import { installSafeErrorHandler, SafeFastifyLogController, safeErrorSerializer, safeErrorType, safeRequestSerializer } from './safe-error-handler.js';
@@ -110,6 +111,7 @@ await app.register(helmet, {
 });
 await app.register(cors, { origin: origins.length ? origins : false, credentials: false, methods: ['GET', 'POST', 'OPTIONS', 'DELETE'] });
 await app.register(rateLimit, { global: false });
+registerImageProxy(app);
 /**
  * Return live offers for one selected marketplace, grouped by the cart query.
  * This route intentionally reuses the normal search pipeline so stock,
