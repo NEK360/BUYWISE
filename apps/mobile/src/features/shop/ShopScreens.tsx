@@ -159,7 +159,7 @@ function groupCart(cart: CartItem[]): StoreGroup[] {
     if (line.priceRub === null || line.priceRub === undefined) {
       group.hasUnknown = true;
     } else {
-      group.subtotal = (group.subtotal ?? 0) + line.priceRub * line.qty;
+      group.subtotal = (group.subtotal ?? 0) + line.priceRub;
     }
   }
   const groups = [...map.values()];
@@ -382,11 +382,11 @@ export function CartScreen() {
         ) : (
           <>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm, padding: spacing.md, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: spacing.lg }}>
-              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: allSelected }} onPress={() => setSelectedKeys(allSelected ? [] : cart.map((item) => item.stableKey))} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: allSelected }} accessibilityLabel="Выбрать все товары для сравнения" onPress={() => setSelectedKeys(allSelected ? [] : cart.map((item) => item.stableKey))} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
                 <Text style={{ color: colors.accent, fontWeight: '800', fontSize: 17 }}>{allSelected ? '✓' : '□'}</Text>
                 <Text style={typography.buttonMd}>Все товары · {selectedItems.length}/{cart.length}</Text>
               </Pressable>
-              <Pressable disabled={basketLoading || Boolean(compareIssue)} onPress={() => { setComparisonOpen(true); void compareBasket(); }} style={({ pressed }) => ({ minHeight: 40, paddingHorizontal: 13, borderRadius: radii.full, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: basketLoading || Boolean(compareIssue) ? 0.42 : pressed ? 0.8 : 1 })}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Сравнить выбранные товары" disabled={basketLoading || Boolean(compareIssue)} onPress={() => { setComparisonOpen(true); void compareBasket(); }} style={({ pressed }) => ({ minHeight: 40, paddingHorizontal: 13, borderRadius: radii.full, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: basketLoading || Boolean(compareIssue) ? 0.42 : pressed ? 0.8 : 1 })}>
                 <Text style={[typography.buttonMd, { color: colors.onAccent }]}>Сравнить</Text>
               </Pressable>
             </View>
@@ -476,7 +476,7 @@ export function CartScreen() {
             <Text style={typography.buttonMd}>Сравнить на BUYWISE</Text>
             <Text style={typography.caption}>{selectedItems.length} выбрано</Text>
           </View>
-          <Pressable disabled={basketLoading || Boolean(compareIssue)} onPress={() => { setComparisonOpen(true); void compareBasket(); }} style={({ pressed }) => ({ minHeight: 44, paddingHorizontal: 15, borderRadius: radii.full, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: basketLoading || Boolean(compareIssue) ? 0.42 : pressed ? 0.8 : 1 })}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Сравнить на BUYWISE" disabled={basketLoading || Boolean(compareIssue)} onPress={() => { setComparisonOpen(true); void compareBasket(); }} style={({ pressed }) => ({ minHeight: 44, paddingHorizontal: 15, borderRadius: radii.full, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center', opacity: basketLoading || Boolean(compareIssue) ? 0.42 : pressed ? 0.8 : 1 })}>
             <Text style={[typography.buttonMd, { color: colors.onAccent }]}>{basketLoading ? 'Сравниваем…' : 'Сравнить'}</Text>
           </Pressable>
         </View>
@@ -525,7 +525,7 @@ export function CartScreen() {
                 <Text style={typography.caption}>Выберите магазин, чтобы загрузить его предложения только для отмеченных позиций.</Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
                   {sourceChoices.map((source) => (
-                    <Pressable key={source} accessibilityRole="button" accessibilityState={{ selected: activeSource === source }} onPress={() => void openSourceOffers(source)}
+                    <Pressable key={source} accessibilityRole="button" accessibilityLabel={`Показать предложения ${source}`} accessibilityState={{ selected: activeSource === source }} onPress={() => void openSourceOffers(source)}
                       style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: 12, borderRadius: radii.full, backgroundColor: activeSource === source ? colors.accent : colors.surfaceSecondary, borderWidth: 1, borderColor: activeSource === source ? colors.accent : colors.border, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.78 : 1 })}>
                       <Text style={[typography.caption, { color: activeSource === source ? colors.onAccent : colors.textPrimary }]}>{source}</Text>
                     </Pressable>

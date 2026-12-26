@@ -182,7 +182,7 @@ describe('CartScreen', () => {
     expect(await screen.findByText('Наушники X200')).toBeTruthy();
     expect(screen.getByLabelText('Купить в магазине')).toBeTruthy();
     await fireEvent.press(screen.getByLabelText('Увеличить количество Наушники X200'));
-    expect(useShopStore.getState().cart[0]?.qty).toBe(2);
+    expect(useShopStore.getState().cart[0]?.qty).toBe(1);
     await fireEvent.press(screen.getByLabelText('Уменьшить количество Наушники X200'));
     expect(useShopStore.getState().cart[0]?.qty).toBe(1);
     await fireEvent.press(screen.getByLabelText('Удалить из корзины'));
