@@ -166,3 +166,16 @@ export interface BasketResult {
   split_savings_rub?: number | null;
   warnings?: string[];
 }
+
+
+/** Live offers returned for one selected marketplace in the cart view. */
+export interface BasketSourceOffersResponse {
+  source: string;
+  checkedAt: string;
+  items: Array<{
+    query: string;
+    offers: Offer[];
+    sourceOutcome?: SearchResult['sourceOutcomes'][number] | null;
+    error?: string;
+  }>;
+}

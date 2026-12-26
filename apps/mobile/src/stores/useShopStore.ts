@@ -74,7 +74,7 @@ export const useShopStore = create<ShopState>((set, get) => ({
         repositories.settings.load(),
       ]);
       const normalizedCart = cart.map((item) => {
-        const qty = Number.isInteger(item.qty) && item.qty > 0 ? Math.min(MAX_CART_QUANTITY, item.qty) : 1;
+        const qty = 1;
         return item.qty === qty ? item : { ...item, qty };
       });
       set({

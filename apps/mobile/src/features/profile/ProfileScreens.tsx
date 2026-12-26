@@ -49,10 +49,11 @@ export function ProfileScreen() {
       >
         <ScreenHeader title="Профиль" subtitle="Локальный профиль без обязательной регистрации" />
 
-        <View style={{ paddingHorizontal: spacing.screen, gap: spacing.xl, marginTop: spacing.lg }}>
+        <View style={{ paddingHorizontal: spacing.screen, width: '100%', maxWidth: 960, alignSelf: 'center', gap: spacing.xl, marginTop: spacing.lg }}>
           <View
             style={{
               flexDirection: 'row',
+              flexWrap: 'wrap',
               alignItems: 'center',
               gap: spacing.md,
               padding: spacing.lg,
@@ -129,7 +130,7 @@ export function ProfileScreen() {
 
           <View>
             <Text style={[typography.headline, { marginBottom: spacing.sm }]}>Тема оформления</Text>
-            <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
               {THEME_OPTIONS.map((o) => {
                 const selected = themeMode === o.mode;
                 return (
@@ -140,7 +141,9 @@ export function ProfileScreen() {
                     accessibilityLabel={`Тема: ${o.label}`}
                     onPress={() => setThemeMode(o.mode)}
                     style={({ pressed }) => ({
-                      flex: 1,
+                      flexGrow: 1,
+                      flexBasis: window.width < 430 ? '44%' : 0,
+                      minWidth: window.width < 430 ? 128 : 0,
                       minHeight: 56,
                       borderRadius: radii.md,
                       backgroundColor: selected ? colors.accent : colors.surface,

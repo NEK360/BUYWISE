@@ -89,7 +89,7 @@ export function ProductDetailsScreen() {
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 118 + insets.bottom }}>
         <View style={{ paddingHorizontal: spacing.screen }}>
           <View style={{ borderRadius: radii.xl, overflow: 'hidden', backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}>
-            <ProductGallery images={images} storeUrl={storeUrl} width={window.width - spacing.screen * 2 - 2} height={Math.min(360, Math.max(280, window.width * 0.88))} radius={radii.xl} />
+            <ProductGallery images={images} storeUrl={storeUrl} width={window.width - spacing.screen * 2 - 2} height={Math.min(420, Math.max(260, window.width * 0.9))} radius={radii.xl} />
           </View>
 
           <View style={{ marginTop: spacing.lg }}>
@@ -120,14 +120,7 @@ export function ProductDetailsScreen() {
             {offer.identity?.gtin ? <Fact label="GTIN" value={offer.identity.gtin} /> : null}
             {offer.currency && offer.priceNative != null ? <Fact label="Цена источника" value={`${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(offer.priceNative)} ${offer.currency.toUpperCase()} (не в RUB-ранжировании)`} /> : null}
             {offer.priceWithSubscriptionRub != null ? <Fact label="Цена при подписке" value={`${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(offer.priceWithSubscriptionRub)} ₽`} /> : null}
-            {offer.unitPriceRub != null && offer.unitPriceUnit ? <Fact label="Цена за единицу" value={`${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(offer.unitPriceRub)} ₽/${offer.unitPriceUnit}`} /> : null}
-            <Fact
-              label="Наличие"
-              value={offer.inStock === null || offer.inStock === undefined ? 'Неизвестно' : offer.inStock ? 'В наличии у магазина' : 'Нет в наличии'}
-            />
-            {offer.deliveryText ? <Fact label="Доставка" value={offer.deliveryText} /> : null}
-            {offer.observedAt ? <Fact label="Цена проверена" value={formatWhen(offer.observedAt)} /> : null}
-          </View>
+            {offer.unitPriceRub != null && offer.unitPriceUnit ? <Fact label="Цена за единицу" value={`${new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(offer.unitPriceRub)} ₽/${offer.unitPriceUnit}`} /> : null}{offer.deliveryText ? <Fact label="Доставка" value={offer.deliveryText} /> : null}</View>
 
           <Text style={[typography.caption, { marginTop: spacing.md }]}>
             Цена и наличие могут измениться на странице магазина. BUYWISE не оформляет покупку за вас — кнопка ниже
@@ -206,8 +199,3 @@ function Fact({ label, value }: { label: string; value: string }) {
   );
 }
 
-function formatWhen(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-}

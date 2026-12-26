@@ -65,6 +65,37 @@ describe('mobile API base URL selection', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it('posts only selected cart titles to the chosen marketplace offers endpoint', async () => {
+    const fetcher = jest.fn().mockResolvedValue({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => ({
+        source: 'Wildberries',
+        checkedAt: '2026-12-26T14:00:00.000Z',
+        items: [{
+          query: 'Наушники',
+          offers: [{
+            id: 'offer-1', source: 'Wildberries', title: 'Наушники X200', priceRub: 1200,
+            url: 'https://example.com/headphones', seller: null, inStock: true, observedAt: null,
+            comparable: true, currencyExplicit: true,
+          }],
+          sourceOutcome: null,
+        }],
+      }),
+    });
+    const client = new BuywiseApiClient('https://api.example', fetcher);
+    const result = await client.basketSourceOffers('Wildberries', ['Наушники'], { timeoutMs: 155_000 });
+    expect(result.source).toBe('Wildberries');
+    expect(result.items[0]?.offers[0]?.title).toBe('Наушники X200');
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://api.example/api/basket/source-offers',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ source: 'Wildberries', items: ['Наушники'] }),
+        signal: expect.any(AbortSignal),
+      }),
+    );
+  });
+
   it('keeps HTTP failures distinct from network failures', async () => {
     const client = new BuywiseApiClient('https://api.example', jest.fn().mockResolvedValue({
       ok: false, status: 503, headers: new Headers(), json: async () => ({ error: 'unavailable', code: 'search_busy' }),

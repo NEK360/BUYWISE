@@ -125,6 +125,27 @@ test('text category relevance excludes non-footwear sneaker results and never tr
     'same-source, same-product-id listings remain associated when canonical URLs differ');
 });
 
+test('coffee machine relevance excludes descaler, robot vacuum and coffee accessories', async () => {
+  const offers = [
+    { source: 'kns', title: 'Кофемашина DeLonghi Magnifica S ECAM22.110.B', price_rub: 38202, currency: 'rub', in_stock: true, url: 'https://kns.example/coffee/delonghi' },
+    { source: 'yandex_market', title: 'Кофемашина рожковая с капучинатором для дома', price_rub: 14374, currency: 'rub', in_stock: true, url: 'https://market.yandex.ru/product/coffee-1' },
+    { source: 'mvideo', title: 'Портативная итальянская кофемашина для дома', price_rub: 5270, currency: 'rub', in_stock: true, url: 'https://mvideo.example/coffee-2' },
+    { source: 'maxidom', title: 'Средство от накипи MISTER DEZ для чайников и кофемашин 500 мл', price_rub: 120, currency: 'rub', in_stock: true, url: 'https://maxidom.example/descaler' },
+    { source: 'regard', title: 'Робот-пылесос ECOVACS Deebot T50S PRO OMNI White', price_rub: 39750, currency: 'rub', in_stock: true, url: 'https://regard.example/vacuum' },
+    { source: 'yandex_eda', title: 'Френч-пресс Homeclub 350 мл', price_rub: 232, currency: 'rub', in_stock: true, url: 'https://eda.example/french-press' },
+    { source: 'yandex_eda', title: 'Турка Homeclub Basic 440 мл', price_rub: 232, currency: 'rub', in_stock: true, url: 'https://eda.example/turka' },
+  ];
+  const payload = { ...comparePayload, query: 'Кофемашина для дома', offers, cheapest: offers[3], cheapest_comparable: offers[3], total_offers: offers.length };
+  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText({ mode: 'text', query: 'Кофемашина для дома' });
+  assert.deepEqual(result.offers.map((offer) => offer.title), [
+    'Кофемашина DeLonghi Magnifica S ECAM22.110.B',
+    'Кофемашина рожковая с капучинатором для дома',
+    'Портативная итальянская кофемашина для дома',
+  ]);
+  assert.equal(result.cheapest?.title, 'Портативная итальянская кофемашина для дома');
+  assert.equal(result.cheapestComparable, null, 'a descaler cannot become the lowest comparable offer');
+});
+
 test('text relevance matrix keeps target products and removes accessory, adjacent-category, and word-only cards', async () => {
   const matrix = [
     {

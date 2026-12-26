@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 import { ApiError } from './errors';
 import { mapSearchResponse } from './mappers';
 import type { CodeSearchRequest, FeatureAccessSnapshot, JobSearchRequest, LinkSearchRequest, RawSearchJob, TextSearchRequest } from './types';
-import type { SearchResult } from '../types/offer';
+import type { Offer, SearchResult, SourceOutcome } from '../types/offer';
 
 /**
  * HTTP client for the existing BUYWISE Fastify API (apps/api).
@@ -49,6 +49,17 @@ export interface BasketComparisonResult {
   split_missing_items?: string[];
   split_savings_rub?: number | null;
   warnings?: string[];
+}
+
+export interface BasketSourceOffersResponse {
+  source: string;
+  checkedAt: string;
+  items: Array<{
+    query: string;
+    offers: Offer[];
+    sourceOutcome?: SourceOutcome | null;
+    error?: string;
+  }>;
 }
 
 type FetchFn = typeof fetch;
@@ -280,6 +291,43 @@ export class BuywiseApiClient {
   }
 
   /** GET /api/features — access is supplied by the server and defaults to denied for paid features. */
+  /** POST /api/basket/source-offers — fetch offers for one selected marketplace and selected cart titles. */
+  async basketSourceOffers(source: string, items: string[], opts: RequestOptions = {}): Promise<BasketSourceOffersResponse> {
+    const normalizedSource = source.trim();
+    const normalizedItems = items.map((item) => item.trim());
+    if (!normalizedSource || normalizedSource.length > 80 || normalizedItems.length < 1 || normalizedItems.length > 15
+      || normalizedItems.some((item) => item.length < 2 || item.length > 200)) {
+      throw new ApiError('validation', 'Выберите площадку и от 1 до 15 корректных названий товаров.', { code: 'invalid_source_offers_request' });
+    }
+    const { body } = await this.requestJson('/api/basket/source-offers', {
+      method: 'POST',
+      body: JSON.stringify({ source: normalizedSource, items: normalizedItems }),
+    }, { timeoutMs: 155_000, ...opts });
+    const data = body as { source?: unknown; checkedAt?: unknown; items?: unknown } | null;
+    if (!data || data.source !== normalizedSource || !Array.isArray(data.items)) {
+      throw new ApiError('backend', 'Сервис вернул некорректный ответ по предложениям площадки.', { code: 'invalid_source_offers_response' });
+    }
+    return {
+      source: normalizedSource,
+      checkedAt: typeof data.checkedAt === 'string' ? data.checkedAt : new Date().toISOString(),
+      items: data.items.map((raw) => {
+        const row = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+        const query = typeof row.query === 'string' ? row.query : '';
+        const offers = mapSearchResponse({ query, offers: Array.isArray(row.offers) ? row.offers : [] }).offers
+          .filter((offer) => offer.source === normalizedSource);
+        const sourceOutcome = row.sourceOutcome && typeof row.sourceOutcome === 'object'
+          ? row.sourceOutcome as SourceOutcome
+          : null;
+        return {
+          query,
+          offers,
+          sourceOutcome,
+          ...(typeof row.error === 'string' ? { error: row.error } : {}),
+        };
+      }),
+    };
+  }
+
   async marketplaces(opts: RequestOptions = {}): Promise<{ searchable: string[] }> {
     const { body } = await this.requestJson('/api/marketplaces', { method: 'GET' }, { timeoutMs: 15_000, ...opts });
     const searchable = (body as { searchable?: unknown } | null)?.searchable;

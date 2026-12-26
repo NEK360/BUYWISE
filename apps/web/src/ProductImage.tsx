@@ -35,6 +35,7 @@ export function ProductImage({
   }, [signature]);
 
   const current = urls[index];
+  const isYandexImage = Boolean(current && /^https:\/\/avatars\.mds(?:t)?\.yandex\.net\//iu.test(current));
   const markFailedAndAdvance = () => {
     const nextFailed = new Set(failed);
     nextFailed.add(index);
@@ -58,8 +59,8 @@ export function ProductImage({
   };
 
   const contents = current
-    ? <img src={current} alt={offer.title} loading="lazy" decoding="async" onLoad={() => availabilityCallback.current?.('loaded')} onError={markFailedAndAdvance} />
-    : <span className="product-image-unavailable" role="img" aria-label={`Фото недоступно: ${offer.title}`}><PackageSearch size={22} aria-hidden="true" /><span>Фото недоступно</span></span>;
+    ? <img src={current} alt={offer.title} loading="lazy" decoding="async" referrerPolicy={isYandexImage ? 'no-referrer' : 'strict-origin-when-cross-origin'} onLoad={() => availabilityCallback.current?.('loaded')} onError={markFailedAndAdvance} />
+    : <span className="product-image-unavailable" role="img" aria-label={`Фото недоступно: ${offer.title}`}><PackageSearch size={22} aria-hidden="true" /><span>Извините, фото не загрузилось</span></span>;
 
   return <div className={`product-image-frame ${className}`} data-image-available={current ? 'pending' : 'no'}>
     {interactive && onClick

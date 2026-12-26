@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { FlatList, Linking, Pressable, View } from 'react-native';
+import { FlatList, Linking, Pressable, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useTheme } from '../theme/ThemeProvider';
 import { useReduceMotion } from '../hooks/useAccessibility';
@@ -25,8 +25,9 @@ export function ProductGallery({ images, storeUrl, height = 112, width, radius =
   const theme = useTheme();
   const reduceMotion = useReduceMotion();
   const [index, setIndex] = useState(0);
+  const [failedUrls, setFailedUrls] = useState<string[]>([]);
   const lastOffset = useRef(0);
-  const valid = images.map((i) => httpsUrlOrNull(i)).filter((i): i is string => Boolean(i));
+  const valid = images.map((i) => httpsUrlOrNull(i)).filter((i): i is string => Boolean(i)).filter((uri) => !failedUrls.includes(uri));
   const frameWidth = width ?? height;
   const safeStoreUrl = httpsUrlOrNull(storeUrl ?? undefined);
 
@@ -49,6 +50,7 @@ export function ProductGallery({ images, storeUrl, height = 112, width, radius =
         }}
       >
         <Icon name="imageOff" size={26} color={theme.colors.textSecondary} />
+        <Text style={{ marginTop: 8, paddingHorizontal: 14, color: theme.colors.textSecondary, textAlign: 'center', fontSize: 11 }}>Извините, фото не загрузилось</Text>
       </View>
     );
   }
@@ -64,9 +66,10 @@ export function ProductGallery({ images, storeUrl, height = 112, width, radius =
         <Image
           source={{ uri: valid[0] }}
           style={{ width: frameWidth, height, borderRadius: radius }}
-          contentFit="cover"
+          contentFit="contain"
           transition={reduceMotion ? 0 : 160}
           accessibilityLabel="Фотография товара"
+          onError={() => setFailedUrls((current) => current.includes(valid[0]!) ? current : [...current, valid[0]!])}
         />
       </Pressable>
     );
@@ -91,8 +94,9 @@ export function ProductGallery({ images, storeUrl, height = 112, width, radius =
             <Image
               source={{ uri: item }}
               style={{ width: frameWidth, height, borderRadius: radius }}
-              contentFit="cover"
+              contentFit="contain"
               transition={reduceMotion ? 0 : 160}
+              onError={() => setFailedUrls((current) => current.includes(item) ? current : [...current, item])}
             />
           </Pressable>
         )}
