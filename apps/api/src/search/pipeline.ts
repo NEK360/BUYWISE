@@ -246,7 +246,7 @@ export class SearchPipeline {
     }, {
       query: capUpstreamQuery(retrievalQuery),
       per_source_limit: 5,
-      in_stock_only: true,
+      in_stock_only: request.inStockOnly === true,
       sort_by: 'price',
     }, request.sources, signal);
     const payload = requireCompareResponse(grouped.payload);
@@ -379,7 +379,7 @@ export class SearchPipeline {
       url: resolved.url,
       per_source_limit: 10,
       ...(request.sources?.length ? { sources: request.sources } : {}),
-      in_stock_only: true,
+      in_stock_only: request.inStockOnly === true,
     }, LINK_TIMEOUT_MS, signal)) ?? {};
     const root = payload;
     const comparison = requireCompareResponse(root.comparison);
@@ -456,7 +456,7 @@ export class SearchPipeline {
     const grouped = await compareInSourceGroups({
       configured: this.caller.configured,
       callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal),
-    }, { query: code, per_source_limit: 5, in_stock_only: true, sort_by: 'price' }, effectiveSources, signal);
+    }, { query: code, per_source_limit: 5, in_stock_only: request.inStockOnly === true, sort_by: 'price' }, effectiveSources, signal);
     const payload = requireCompareResponse(grouped.payload);
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const observed = sourceObservedAt(sourceOutcomes);
@@ -534,7 +534,7 @@ export class SearchPipeline {
     const grouped = await compareInSourceGroups({
       configured: this.caller.configured,
       callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal),
-    }, { query: capUpstreamQuery(photoQuery), per_source_limit: 5, in_stock_only: true, sort_by: 'price' }, request.sources, signal);
+    }, { query: capUpstreamQuery(photoQuery), per_source_limit: 5, in_stock_only: request.inStockOnly === true, sort_by: 'price' }, request.sources, signal);
     const payload = requireCompareResponse(grouped.payload);
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const observed = sourceObservedAt(sourceOutcomes);
