@@ -165,6 +165,10 @@ describe('CartScreen', () => {
         expect.objectContaining({ signal: expect.any(AbortSignal), timeoutMs: 155_000 }),
       );
       expect(await screen.findByText('Предложения по площадкам')).toBeTruthy();
+      const router = useRouter() as unknown as { push: jest.Mock };
+      await fireEvent.press(screen.getByLabelText('Открыть товар'));
+      expect(router.push).toHaveBeenCalledWith(`/product/${encodeURIComponent(wbPriced.stableKey)}`);
+      expect(useShopStore.getState().viewedOffers.some((offer) => offer.stableKey === wbPriced.stableKey)).toBe(true);
     } finally {
       compare.mockRestore();
       sourceOffers.mockRestore();
@@ -187,7 +191,7 @@ describe('CartScreen', () => {
     useShopStore.setState({ cart: [{ ...wbPriced, qty: 1 }] });
     await wrap(<CartScreen />);
     expect(await screen.findByText('Наушники X200')).toBeTruthy();
-    expect(screen.getByLabelText('Купить в магазине')).toBeTruthy();
+    expect(screen.getByLabelText('Открыть в магазине')).toBeTruthy();
     expect(screen.getByLabelText('Выбрать товар для сравнения')).toBeTruthy();
     expect(screen.getByLabelText('Удалить Наушники X200 из корзины')).toBeTruthy();
     expect(screen.queryByLabelText(/Увеличить количество/)).toBeNull();
