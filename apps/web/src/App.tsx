@@ -680,7 +680,7 @@ function UnifiedSearchBar({ mode, setMode, query, setQuery, image, onImage, onRe
     const handlePickerCancel = () => {
       setPhotoDropOpen(false);
       setIsDraggingPhoto(false);
-      if (!image) setMode(previousModeForPhoto.current);
+      if (!image) setMode('text');
     };
     const inputs = [cameraRef.current, photoRef.current];
     inputs.forEach((input) => input?.addEventListener('cancel', handlePickerCancel));
