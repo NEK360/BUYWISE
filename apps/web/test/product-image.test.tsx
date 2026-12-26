@@ -5,7 +5,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { JSDOM } from 'jsdom';
 import { ProductImage } from '../src/ProductImage';
-import { productImageGalleryUrls, productImageUrls } from '../src/productImages';
+import { productImageGalleryUrls, productImageIdentity, productImageUrls } from '../src/productImages';
 import type { Offer } from '../src/types';
 
 const base: Offer = { id: 'p1', source: 'fixture', title: 'Товар из теста', priceRub: 100, url: null, seller: null, inStock: true, observedAt: null, comparable: false, currencyExplicit: true };
@@ -44,26 +44,23 @@ test('normalizes all photo candidates, removes duplicates, empty strings, unsafe
   }), ['https://cdn.example/one.jpg', 'https://cdn.example/two.jpg']);
 });
 
-test('does not expose Yandex optimize fallback as a duplicate gallery photo', () => {
+test('tries Yandex CDN renditions without adding duplicate gallery photos', () => {
   const original = 'https://avatars.mds.yandex.net/get-mpic/123/image-hash/orig';
+  const base = 'https://avatars.mds.yandex.net/get-mpic/123/image-hash';
+  const variants = ['/orig', '/optimize', '/x1200', '/x300', '/x160'].map((suffix) => base + suffix);
   const next = 'https://avatars.mds.yandex.net/get-mpic/123/second-image/orig';
-  assert.deepEqual(productImageGalleryUrls({ imageUrl: original, images: [next] }), [original, next]);
-  assert.deepEqual(productImageGalleryUrls({
-    imageUrl: 'https://avatars.mds.yandex.net/get-mpic/123/image-hash/optimize',
-    images: [],
-  }), ['https://avatars.mds.yandex.net/get-mpic/123/image-hash/optimize']);
-});
 
-test('adds Yandex optimize rendition after the original image as a fallback', () => {
-  const original = 'https://avatars.mds.yandex.net/get-mpic/123/image-hash/orig';
-  assert.deepEqual(productImageUrls({ imageUrl: original, images: [] }), [
-    original,
-    'https://avatars.mds.yandex.net/get-mpic/123/image-hash/optimize',
-  ]);
+  assert.deepEqual(productImageUrls({ imageUrl: original, images: [] }), variants);
+  assert.deepEqual(productImageGalleryUrls({ imageUrl: original, images: [next] }), [original, next]);
+  assert.deepEqual(variants.map(productImageIdentity), Array(5).fill(base));
   assert.deepEqual(productImageUrls({
     imageUrl: 'https://cdn.example/image/orig',
     images: [],
   }), ['https://cdn.example/image/orig']);
+  assert.deepEqual(productImageUrls({
+    imageUrl: 'https://avatars.mds.yandex.net/get-mpic/123/image-hash/custom-size',
+    images: [],
+  }), ['https://avatars.mds.yandex.net/get-mpic/123/image-hash/custom-size']);
 });
 
 test('uses the first image, retries the next valid image on error, and reports loaded state with title alt', async () => {
@@ -105,36 +102,39 @@ test('shows an honest unavailable-photo placeholder after all URLs fail and when
   } finally { restore(); }
 });
 
-test('Yandex Market CDN images retry with origin-only referrer and then the optimize rendition', async () => {
+test('Yandex Market CDN images try each rendition with both safe referrer policies', async () => {
   const { dom, restore } = browser();
   try {
-    const imageUrl = 'https://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/orig';
-    const optimizedUrl = 'https://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff/optimize';
-    const root = await mount(dom, { ...base, source: 'yandex_market', imageUrl });
+    const baseUrl = 'https://avatars.mds.yandex.net/get-mpic/16334235/2a0000019ef4d84383b977b567ce574dd4ff';
+    const renditions = ['/orig', '/optimize', '/x1200', '/x300', '/x160'].map((suffix) => baseUrl + suffix);
+    const root = await mount(dom, { ...base, source: 'yandex_market', imageUrl: renditions[0] });
+
     let image = dom.window.document.querySelector('img')!;
-    const firstAttempt = image;
-    assert.equal(image.getAttribute('src'), imageUrl);
+    assert.equal(image.getAttribute('src'), renditions[0]);
     assert.equal(image.getAttribute('referrerpolicy'), 'no-referrer');
 
-    await act(async () => { image.dispatchEvent(new dom.window.Event('error')); await turn(); });
-    image = dom.window.document.querySelector('img')!;
-    assert.notEqual(image, firstAttempt, 'remount the image so the browser performs a new request with the fallback policy');
-    assert.equal(image.getAttribute('src'), imageUrl, 'retry the original URL with only the site origin as Referer');
-    assert.equal(image.getAttribute('referrerpolicy'), 'strict-origin-when-cross-origin');
+    for (const [index, rendition] of renditions.entries()) {
+      if (index > 0) {
+        image = dom.window.document.querySelector('img')!;
+        assert.equal(image.getAttribute('src'), rendition, 'advance to the next Yandex rendition');
+        assert.equal(image.getAttribute('referrerpolicy'), 'no-referrer');
+      }
+      const firstAttempt = image;
+      await act(async () => { image.dispatchEvent(new dom.window.Event('error')); await turn(); });
+      image = dom.window.document.querySelector('img')!;
+      assert.notEqual(image, firstAttempt, 'remount so the browser sends a new request');
+      assert.equal(image.getAttribute('src'), rendition);
+      assert.equal(image.getAttribute('referrerpolicy'), 'strict-origin-when-cross-origin');
 
-    await act(async () => { image.dispatchEvent(new dom.window.Event('error')); await turn(); });
-    image = dom.window.document.querySelector('img')!;
-    assert.equal(image.getAttribute('src'), optimizedUrl, 'try Yandex documented optimize rendition after original fails');
-    assert.equal(image.getAttribute('referrerpolicy'), 'no-referrer');
-
-    await act(async () => { image.dispatchEvent(new dom.window.Event('error')); await turn(); });
-    image = dom.window.document.querySelector('img')!;
-    assert.equal(image.getAttribute('src'), optimizedUrl);
-    assert.equal(image.getAttribute('referrerpolicy'), 'strict-origin-when-cross-origin');
-
-    await act(async () => { image.dispatchEvent(new dom.window.Event('error')); await turn(); });
-    assert.equal(dom.window.document.querySelector('img'), null, 'show the unavailable placeholder after both renditions fail safely');
-    assert.match(dom.window.document.body.textContent ?? '', /Извините, фото не загрузилось/);
+      await act(async () => { image.dispatchEvent(new dom.window.Event('error')); await turn(); });
+      if (index < renditions.length - 1) {
+        image = dom.window.document.querySelector('img')!;
+        assert.equal(image.getAttribute('src'), renditions[index + 1]);
+      } else {
+        assert.equal(dom.window.document.querySelector('img'), null);
+        assert.match(dom.window.document.body.textContent ?? '', /Извините, фото не загрузилось/);
+      }
+    }
     await act(async () => root.unmount());
   } finally { restore(); }
 });
