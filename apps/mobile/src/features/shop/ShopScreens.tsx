@@ -241,6 +241,7 @@ export function CartScreen() {
   const [comparisonOpen, setComparisonOpen] = useState(false);
   const selectedItems = useMemo(() => cart.filter((item) => selectedKeys.includes(item.stableKey)), [cart, selectedKeys]);
   const allSelected = cart.length > 0 && selectedItems.length === cart.length;
+  const [basketResult, setBasketResult] = useState<BasketComparisonResult | null>(null);
   const sourceChoices = useMemo(() => {
     const values = [
       ...(basketResult?.single_store_totals ?? []).map((row) => row.source ?? ''),
@@ -248,7 +249,6 @@ export function CartScreen() {
     ].filter(Boolean);
     return [...new Set(values)].sort((a, b) => a.localeCompare(b, 'ru'));
   }, [basketResult]);
-  const [basketResult, setBasketResult] = useState<BasketComparisonResult | null>(null);
   const [basketLoading, setBasketLoading] = useState(false);
   const [basketError, setBasketError] = useState('');
   const [activeSource, setActiveSource] = useState<string | null>(null);
