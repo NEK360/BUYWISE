@@ -27,7 +27,7 @@ import { McpBusyError } from '../mcp.js';
 /** Minimal surface of the MCP marketplace client the pipeline depends on. */
 export interface MarketplaceCaller {
   readonly configured: boolean;
-  callTool(name: string, args: Record<string, unknown>, timeoutMs?: number, signal?: AbortSignal): Promise<unknown>;
+  callTool(name: string, args: Record<string, unknown>, timeoutMs?: number, signal?: AbortSignal, handoffScopeId?: string): Promise<unknown>;
 }
 
 const TEXT_TIMEOUT_MS = 100_000;
@@ -111,6 +111,8 @@ export function normalizeSourceOutcomes(raw: unknown): SourceOutcomeInfo[] {
       userAction: outcomeString(findField(obj, 'user_action', 'userAction'), 160),
       requiresUserAction: outcomeBoolean(findField(obj, 'requires_user_action', 'requiresUserAction')),
       challengeType: outcomeString(findField(obj, 'challenge_type', 'challengeType'), 80),
+      handoffId: outcomeString(findField(obj, 'handoff_id', 'handoffId'), 128),
+      handoffExpiresAt: outcomeString(findField(obj, 'handoff_expires_at', 'handoffExpiresAt'), 80),
     });
   }
   return result;
@@ -224,10 +226,19 @@ export class SearchPipeline {
     if (!this.caller.configured) throw notConfiguredError();
   }
 
-  private async callCompare(tool: string, args: Record<string, unknown>, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
+  private async callCompare(
+    tool: string,
+    args: Record<string, unknown>,
+    timeoutMs: number,
+    signal?: AbortSignal,
+    handoffScopeId?: string,
+  ): Promise<unknown> {
     if (!this.caller.configured) throw notConfiguredError();
     try {
-      return await this.caller.callTool(tool, args, timeoutMs, signal);
+      const scopedArgs = handoffScopeId && ['compare_prices', 'compare_from_url', 'compare_basket'].includes(tool)
+        ? { ...args, handoff_scope_id: handoffScopeId }
+        : args;
+      return await this.caller.callTool(tool, scopedArgs, timeoutMs, signal, handoffScopeId);
     } catch (error) {
       if (error instanceof SearchPipelineError) throw error;
       if (signal?.aborted) throw error;
@@ -242,13 +253,14 @@ export class SearchPipeline {
     request: TextSearchRequest,
     signal?: AbortSignal,
     onDiagnostics?: TextSearchDiagnosticsSink,
+    handoffScopeId?: string,
   ): Promise<SearchResponse> {
     const intent = parseIntent(request.query);
     const understanding = understandQuery(intent.query, intent.query, intent.searchQuery, null);
     const retrievalQuery = understanding.retrievalQuery || intent.searchQuery;
     const grouped = await compareInSourceGroups({
       configured: this.caller.configured,
-      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal),
+      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal, handoffScopeId),
     }, {
       query: capUpstreamQuery(retrievalQuery),
       per_source_limit: 5,
@@ -387,7 +399,7 @@ export class SearchPipeline {
     };
   }
 
-  async executeLink(request: LinkSearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
+  async executeLink(request: LinkSearchRequest, signal?: AbortSignal, handoffScopeId?: string): Promise<SearchResponse> {
     const resolved = resolveMarketplaceUrl(request.url);
     if (!resolved) throw unsupportedUrlError();
     const payload = asObject(await this.callCompare('compare_from_url', {
@@ -395,7 +407,7 @@ export class SearchPipeline {
       per_source_limit: 10,
       ...(request.sources?.length ? { sources: request.sources } : {}),
       in_stock_only: request.inStockOnly === true,
-    }, LINK_TIMEOUT_MS, signal)) ?? {};
+    }, LINK_TIMEOUT_MS, signal, handoffScopeId)) ?? {};
     const root = payload;
     const comparison = requireCompareResponse(root.comparison);
     const rawOffers = Array.isArray(comparison.offers) ? comparison.offers : [];
@@ -462,7 +474,7 @@ export class SearchPipeline {
     };
   }
 
-  async executeCode(request: CodeSearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
+  async executeCode(request: CodeSearchRequest, signal?: AbortSignal, handoffScopeId?: string): Promise<SearchResponse> {
     const code = normalizeProductCode(request.code);
     if (!code) {
       throw new SearchPipelineError(400, 'invalid_code', 'Некорректный артикул.');
@@ -525,6 +537,7 @@ export class SearchPipeline {
     request: PhotoSearchRequest,
     signal?: AbortSignal,
     onStage?: (stage: JobStage) => void,
+    handoffScopeId?: string,
   ): Promise<SearchResponse> {
     if (!this.vision) {
       throw new SearchPipelineError(503, 'vision_not_configured', 'Поиск по фото не настроен на сервере: не задан провайдер распознавания изображений.');
@@ -604,12 +617,17 @@ export class SearchPipeline {
     };
   }
 
-  async execute(request: SearchRequest, signal?: AbortSignal, onStage?: (stage: JobStage) => void): Promise<SearchResponse> {
+  async execute(
+    request: SearchRequest,
+    signal?: AbortSignal,
+    onStage?: (stage: JobStage) => void,
+    handoffScopeId?: string,
+  ): Promise<SearchResponse> {
     switch (request.mode) {
-      case 'text': return this.executeText(request, signal);
-      case 'link': return this.executeLink(request, signal);
-      case 'sku': return this.executeCode(request, signal);
-      case 'photo': return this.executePhoto(request, signal, onStage);
+      case 'text': return this.executeText(request, signal, undefined, handoffScopeId);
+      case 'link': return this.executeLink(request, signal, handoffScopeId);
+      case 'sku': return this.executeCode(request, signal, handoffScopeId);
+      case 'photo': return this.executePhoto(request, signal, onStage, handoffScopeId);
     }
   }
 }
