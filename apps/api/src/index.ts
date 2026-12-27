@@ -268,6 +268,8 @@ app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-of
             userAction: null,
             requiresUserAction: null,
             challengeType: null,
+            handoffId: null,
+            handoffExpiresAt: null,
           },
           error: error instanceof SearchPipelineError ? error.message : 'Не удалось получить предложения этой площадки.',
         };
