@@ -1034,7 +1034,7 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
 
 
 const SOURCE_STATUS_LABELS: Record<string, string> = {
-  ok: 'Ответил, есть товары', success: 'Ответил, есть товары', no_offers: 'Ответил, товаров нет',
+  ok: 'Ответил', success: 'Ответил', no_offers: 'Ответил, товаров нет',
   blocked: 'Заблокирован', rate_limited: 'Лимит запросов', timeout: 'Тайм-аут',
   parser_drift: 'Изменился формат', unavailable: 'Недоступен', unhealthy: 'Некорректный ответ',
   challenge_required: 'Нужна проверка', error: 'Ошибка', skipped: 'Пропущен',
