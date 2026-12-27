@@ -493,12 +493,12 @@ avito = "packages/avito-connector/src/avito_connector/server.py"
 replace_once(
     avito,
     "from mcp_core.resources import register_reference_resources",
-    "from mcp_core.resources import register_reference_resources\\nfrom mcp_core.runtime import browser_handoff_lifespan, current_client_scope\\nfrom mcp_core.transport.browser_handoff import get_handoff_id, read_with_handoff",
+    "from mcp_core.resources import register_reference_resources\nfrom mcp_core.runtime import browser_handoff_lifespan, current_client_scope\nfrom mcp_core.transport.browser_handoff import get_handoff_id, read_with_handoff",
 )
 replace_once(
     avito,
-    'mcp = FastMCP(\\n    name="avito-connector",\\n    version=SERVER_VERSION,',
-    'mcp = FastMCP(\\n    name="avito-connector",\\n    version=SERVER_VERSION,\\n    lifespan=browser_handoff_lifespan,',
+    'mcp = FastMCP(\n    name="avito-connector",\n    version=SERVER_VERSION,',
+    'mcp = FastMCP(\n    name="avito-connector",\n    version=SERVER_VERSION,\n    lifespan=browser_handoff_lifespan,',
 )
 avito_replacement = '''async def _cdp_fetch(url: str, ctx: Context | None) -> tuple[int, str]:
     """Tier-2 fetch inside the logged-in Avito tab, retaining a human challenge.
@@ -613,7 +613,7 @@ avito_replacement = '''async def _cdp_fetch(url: str, ctx: Context | None) -> tu
 replace_function(
     avito,
     "async def _cdp_fetch(url: str, ctx: Context | None) -> tuple[int, str]:",
-    "\\n\\ndef _looks_like_json(",
+    "\n\ndef _looks_like_json(",
     avito_replacement,
 )
 
