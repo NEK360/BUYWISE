@@ -181,9 +181,18 @@ fi
 
 if [ "$BROWSER_ENABLED" = "true" ]; then
   echo "buywise-backend: starting headed Chrome; user login/challenges stay manual"
+  umask 077
+  : > /tmp/buywise-chromium.log
+  chmod 0600 /tmp/buywise-chromium.log
   if ! marketplace-mcp browser start > /tmp/buywise-browser-start.log 2>&1; then
     echo "ERROR: browser start failed" >&2
     tail -n 25 /tmp/buywise-browser-start.log >&2 || true
+    if [ -s /tmp/buywise-chromium.log ]; then
+      echo "Chromium startup diagnostics (ephemeral, private):" >&2
+      tail -n 100 /tmp/buywise-chromium.log >&2 || true
+    else
+      echo "Chromium did not write diagnostics; check executable and profile permissions." >&2
+    fi
     stop_children 1
   fi
   tries=0
