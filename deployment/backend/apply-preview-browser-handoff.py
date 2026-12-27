@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+"""Patch the pinned ru-marketplace-mcp tree with BUYWISE scoped browser handoff.
+
+The upstream helper keeps its public HTTP scope disabled by default because
+FastMCP 2026 HTTP requests do not have a stable session id. BUYWISE owns the
+authenticated MCP caller and supplies one random, short-lived search-job id.
+This patch accepts that id only on compare_prices, carries it through the
+async source fan-out, and enables the upstream retained-page helper for WB and
+Ozon. No CAPTCHA solver, token replay, fingerprint alteration or auto-clicking
+is added: the user must complete the original page manually.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(".preview-mcp").resolve()
+
+
+def replace_once(path: str, old: str, new: str) -> None:
+    target = ROOT / path
+    content = target.read_text(encoding="utf-8")
+    count = content.count(old)
+    if count != 1:
+        raise SystemExit(f"{path}: expected exactly one patch anchor, found {count}")
+    target.write_text(content.replace(old, new, 1), encoding="utf-8")
+
+
+def replace_function(path: str, start: str, end: str, replacement: str) -> None:
+    target = ROOT / path
+    content = target.read_text(encoding="utf-8")
+    a = content.find(start)
+    if a < 0:
+        raise SystemExit(f"{path}: start anchor not found: {start}")
+    b = content.find(end, a + len(start))
+    if b < 0:
+        raise SystemExit(f"{path}: end anchor not found: {end}")
+    if content.find(start, a + len(start)) >= 0:
+        raise SystemExit(f"{path}: start anchor is not unique: {start}")
+    target.write_text(content[:a] + replacement + content[b:], encoding="utf-8")
+
+
+# 1) Give only the authenticated compare_prices call a stable per-search scope.
+runtime = "packages/mcp-core/src/mcp_core/runtime.py"
+replace_once(
+    runtime,
+    "from contextlib import asynccontextmanager",
+    "from contextlib import asynccontextmanager, contextmanager",
+)
+replace_once(
+    runtime,
+    "import os\nimport secrets",
+    "import os\nimport re\nimport secrets",
+)
+replace_once(
+    runtime,
+    "from dataclasses import dataclass, field\n",
+    "from dataclasses import dataclass, field\nfrom contextvars import ContextVar\n",
+)
+replace_once(
+    runtime,
+    'STDIO_CLIENT_SCOPE = "stdio-process"\n\n\ndef current_client_scope',
+    '''STDIO_CLIENT_SCOPE = "stdio-process"
+_EXPLICIT_BROWSER_HANDOFF_SCOPE: ContextVar[str | None] = ContextVar(
+    "buywise_browser_handoff_scope", default=None
+)
+_HANDOFF_SCOPE_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+
+
+@contextmanager
+def browser_handoff_scope(scope: str | None):
+    """Temporarily bind one authenticated BUYWISE search job to browser leases.
+
+    ContextVars flow into asyncio tasks created by gather_sources, so each
+    marketplace gets the same job-owned scope without adding the scope to every
+    connector's public tool schema. The caller must be an authenticated
+    first-party BUYWISE API process; invalid or caller-sized handles are refused.
+    """
+    if scope is None:
+        yield
+        return
+    if not isinstance(scope, str) or not _HANDOFF_SCOPE_RE.fullmatch(scope):
+        raise ValueError("invalid browser handoff scope")
+    token = _EXPLICIT_BROWSER_HANDOFF_SCOPE.set(scope)
+    try:
+        yield
+    finally:
+        _EXPLICIT_BROWSER_HANDOFF_SCOPE.reset(token)
+
+
+def current_client_scope''',
+)
+replace_once(
+    runtime,
+    '''    try:
+        context = ctx or get_context()
+        request = context.request_context''',
+    '''    # BUYWISE's authenticated compare tool binds a random per-job scope for
+    # the complete async fan-out. It deliberately takes precedence over
+    # FastMCP's request-local HTTP session id, which changes on every call.
+    explicit_scope = _EXPLICIT_BROWSER_HANDOFF_SCOPE.get()
+    if explicit_scope is not None:
+        return explicit_scope
+    try:
+        context = ctx or get_context()
+        request = context.request_context''',
+)
+
+compare = "packages/compare-connector/src/compare_connector/server.py"
+replace_once(
+    compare,
+    "from mcp_core.runtime import browser_handoff_lifespan, current_client_scope",
+    "from mcp_core.runtime import browser_handoff_lifespan, browser_handoff_scope, current_client_scope",
+)
+replace_once(
+    compare,
+    '''    ] = None,
+    ctx: Context | None = None,
+) -> CompareResponse:''',
+    '''    ] = None,
+    handoff_scope_id: Annotated[
+        str | None,
+        Field(
+            default=None,
+            min_length=16,
+            max_length=128,
+            pattern=r"^[A-Za-z0-9_-]+$",
+            description="Internal opaque scope for resuming a user-owned browser challenge; supplied only by BUYWISE.",
+        ),
+    ] = None,
+    ctx: Context | None = None,
+) -> CompareResponse:''',
+)
+replace_once(
+    compare,
+    '''    return await _compare_prices_core(
+        query,
+        per_source_limit=per_source_limit,
+        sources=sources,
+        in_stock_only=in_stock_only,
+        sort_by=sort_by,
+        eur_rub_rate=eur_rub_rate,
+        fit_answer=True,
+    )''',
+    '''    # HTTP MCP requests are not a stable browser owner across calls. BUYWISE
+    # authenticates this internal call and supplies the same random job id when
+    # the user resumes after a human challenge. The ContextVar is inherited by
+    # gather_sources tasks and never appears in connector arguments or logs.
+    with browser_handoff_scope(handoff_scope_id):
+        return await _compare_prices_core(
+            query,
+            per_source_limit=per_source_limit,
+            sources=sources,
+            in_stock_only=in_stock_only,
+            sort_by=sort_by,
+            eur_rub_rate=eur_rub_rate,
+            fit_answer=True,
+        )''',
+)
+
+# 2) Wildberries rendered DOM fallback: retain the exact page on a visible
+# challenge, publish a same-job opaque handoff, and resume the same URL/page.
+wb = "packages/wb-connector/src/wb_connector/dom_transport.py"
+wb_replacement = '''async def render(url: str, extract_js: str, want: str) -> dict[str, Any]:
+    """Open or resume one job-owned WB page, wait, extract, then close when clear.
+
+    Positive CAPTCHA evidence is handed back to the caller only after the
+    original page is retained by the bounded browser-handoff registry. The
+    page itself is never solved or clicked by automation.
+    """
+    global _last_nav
+    from mcp_core.runtime import current_client_scope
+    from mcp_core.transport.browser_handoff import get_handoff_id, has_pending_handoff, read_with_handoff
+    from mcp_core.transport.chrome_cdp import NavBlocked, open_page
+    from playwright.async_api import Error as PlaywrightError
+
+    scope = current_client_scope()
+    operation = f"wb_{want}"
+    pending = has_pending_handoff(scope=scope, operation=operation, url=url)
+    cached = None if pending else _dom_cache.get(url)
+    if cached is not None:
+        return cached
+
+    async with _dom_lock:
+        pending = has_pending_handoff(scope=scope, operation=operation, url=url)
+        cached = None if pending else _dom_cache.get(url)
+        if cached is not None:
+            return cached
+
+        reopened = False
+        while True:
+            await _gap()
+
+            async def read(page) -> dict[str, Any]:
+                if match := detect_challenge_url(getattr(page, "url", "")):
+                    return {
+                        "raw": "",
+                        "probe": {"state": "blocked"},
+                        "challenge_type": match.challenge_type,
+                        "challenge_reason": match.reason,
+                    }
+                attempt = 0
+                while True:
+                    try:
+                        probe = await _wait_ready(page, want, url)
+                        raw = await asyncio.wait_for(page.evaluate(extract_js), timeout=30.0)
+                        break
+                    except PlaywrightError as exc:
+                        # Re-read only the same owned page when WB reloads during
+                        # its automatic browser check; never retry a CAPTCHA.
+                        if attempt or "Execution context was destroyed, most likely because of a navigation" not in str(exc):
+                            raise
+                        attempt += 1
+                        log_event("wb_dom.navigation_retry", attempt=attempt)
+                challenge_type = None
+                challenge_reason = None
+                if isinstance(raw, str):
+                    try:
+                        extracted = json.loads(raw)
+                    except json.JSONDecodeError:
+                        extracted = None
+                    if isinstance(extracted, dict):
+                        if match := detect_challenge_page_payload(extracted):
+                            challenge_type = match.challenge_type
+                            challenge_reason = match.reason
+                if probe.get("state") == "blocked" and not challenge_type:
+                    challenge_type = "captcha"
+                    challenge_reason = "visible WB browser verification"
+                return {
+                    "raw": raw if isinstance(raw, str) else "",
+                    "probe": probe,
+                    "challenge_type": challenge_type,
+                    "challenge_reason": challenge_reason,
+                }
+
+            try:
+                async with _dom_lock:
+                    payload, expires_at = await read_with_handoff(
+                        url=url,
+                        wait_ms=_settings.dom_settle_ms,
+                        scope=scope,
+                        operation=operation,
+                        allowed_hosts=ALLOWED_HOSTS,
+                        read=read,
+                        challenge=lambda item: item.get("challenge_type"),
+                    )
+            except NavBlocked as exc:
+                log_event("wb_dom.nav_blocked", status=exc.status)
+                if err := classify_nav_blocked(exc, provider="wb", user_action=_WB_CHALLENGE_USER_ACTION):
+                    raise_tool_error(err)
+                raise_tool_error(
+                    TransportDownError(
+                        f"WB refused the page (HTTP {exc.status}) in the scraping-profile Chrome",
+                        provider="wb",
+                        status_code=exc.status,
+                    )
+                )
+            except TimeoutError:
+                raise_tool_error(TransportDownError("WB page did not answer the extractor in time", provider="wb"))
+            finally:
+                _last_nav = time.monotonic()
+
+            if payload.get("challenge_type"):
+                match_type = str(payload["challenge_type"])
+                handle = get_handoff_id(scope=scope, operation=operation, url=url) if expires_at else None
+                raise_tool_error(
+                    ChallengeRequiredError(
+                        f"WB requires a person to complete the {match_type} check in the retained browser page. "
+                        "Complete the check manually, then continue this same BUYWISE search.",
+                        provider="wb",
+                        challenge_type=match_type,
+                        handoff_expires_at=expires_at,
+                        handoff_id=handle,
+                        user_action=(
+                            "Open the BUYWISE verification window, complete the visible WB check yourself, "
+                            "return to BUYWISE and press Continue."
+                            if handle
+                            else _WB_CHALLENGE_USER_ACTION
+                        ),
+                    )
+                )
+
+            raw = payload.get("raw")
+            probe = payload.get("probe") if isinstance(payload.get("probe"), dict) else {}
+            if payload.get("_resume"):
+                payload["_resume"] = payload["_resume"]
+            if not reopened and want == "search" and _search_grid_is_empty(probe):
+                reopened = True
+                log_event("wb_dom.empty_reopen")
+                continue
+            break
+
+    if not isinstance(raw, str) or len(raw.encode()) > MAX_PAYLOAD_BYTES:
+        raise_tool_error(ParserDriftError("WB page extractor returned no payload or an oversized one", provider="wb"))
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise_tool_error(
+            ParserDriftError(f"WB page extractor returned invalid JSON: {_redact(str(exc))}", provider="wb")
+        )
+    if not isinstance(data, dict):
+        raise_tool_error(ParserDriftError("WB page extractor returned a non-object payload", provider="wb"))
+    data["page_says_empty"] = bool(probe.get("empty"))
+    if _usable(data, want):
+        _dom_cache.set(url, data)
+    return data
+'''
+replace_function(
+    wb,
+    "async def render(url: str, extract_js: str, want: str) -> dict[str, Any]:",
+    "\n\ndef _usable(",
+    wb_replacement,
+)
+
+# 3) Ozon CDP fallback: classify a challenge in the same authenticated tab,
+# keep it under the compare job scope, and return a typed handoff on 403/HTML.
+ozon = "packages/ozon-connector/src/ozon_connector/server.py"
+replace_once(
+    ozon,
+    "from mcp_core.runtime import browser_handoff_lifespan",
+    "from mcp_core.runtime import browser_handoff_lifespan, current_client_scope",
+)
+replace_once(
+    ozon,
+    "from mcp_core.transport.chrome_cdp import NavBlocked, cdp_setup_hint, open_page",
+    "from mcp_core.transport.browser_handoff import get_handoff_id, read_with_handoff\nfrom mcp_core.transport.chrome_cdp import NavBlocked, cdp_setup_hint, open_page",
+)
+ozon_replacement = '''async def _cdp_fetch_json(api_url: str, ctx: Context | None) -> tuple[int, str]:
+    """Tier-2: fetch from an owned Ozon tab and retain only a confirmed challenge.
+
+    A retained tab belongs to the authenticated compare_prices search scope.
+    After the person clears the visible check, the same search repeats the same
+    in-page request on the same tab. No CAPTCHA-solving or scripted clicking.
+    """
+    scope = current_client_scope(ctx)
+    homepage = "https://www.ozon.ru/"
+    # Keep one retained operation per exact composer endpoint within the search.
+    import hashlib
+    operation = "ozon_composer_" + hashlib.sha256(api_url.encode("utf-8")).hexdigest()[:20]
+
+    async def _read(page) -> dict[str, Any]:
+        if match := detect_challenge_url(getattr(page, "url", "")):
+            return {
+                "status": 403,
+                "text": "",
+                "challenge_type": match.challenge_type,
+                "challenge_reason": match.reason,
+            }
+        raw = await asyncio.wait_for(
+            page.evaluate(
+                """async (args) => {
+                const url = args.url;
+                const cap = args.cap;
+                const res = await fetch(url, {
+                    credentials: 'include',
+                    redirect: url.includes('/entrypoint-api.bx/') ? 'error' : 'follow',
+                    headers: {
+                        'Accept': 'application/json',
+                        'x-o3-app-name': 'dweb_client',
+                        'x-o3-app-version': 'release_2-7-1',
+                        'x-o3-page-type': 'detail'
+                    }
+                });
+                const reader = res.body.getReader();
+                let total = 0;
+                let chunks = [];
+                while (true) {
+                    const {done, value} = await reader.read();
+                    if (done) break;
+                    total += value.length;
+                    if (total > cap) return JSON.stringify({status: 0, text: 'BODY_CAP_EXCEEDED'});
+                    chunks.push(value);
+                }
+                const buf = new Uint8Array(total);
+                let off = 0;
+                for (const c of chunks) { buf.set(c, off); off += c.length; }
+                return JSON.stringify({status: res.status, text: new TextDecoder().decode(buf)});
+            }""",
+                {"url": api_url, "cap": MAX_BODY_BYTES},
+            ),
+            timeout=30.0,
+        )
+        result = json.loads(raw) if isinstance(raw, str) else raw
+        status = int(result.get("status", 0))
+        body = result.get("text", "")
+        challenge_error = _challenge.classify_http_challenge(
+            status, body if isinstance(body, str) else "", provider="ozon", what="composer", tier="cdp"
+        )
+        return {
+            "status": status,
+            "text": body if isinstance(body, str) else "",
+            "challenge_type": challenge_error.challenge_type if challenge_error else None,
+            "challenge_reason": str(challenge_error)[:160] if challenge_error else None,
+        }
+
+    try:
+        note: dict[str, Any] = {}
+        payload, expires_at = await bounded_attempt(
+            read_with_handoff(
+                url=homepage,
+                wait_ms=4000,
+                scope=scope,
+                operation=operation,
+                allowed_hosts=ALLOWED_HOSTS,
+                read=_read,
+                challenge=lambda item: item.get("challenge_type"),
+                note_out=note,
+            ),
+            timeout_s=max(0.01, float(TIMEOUT)),
+        )
+        status, body = int(payload.get("status", 0)), str(payload.get("text", ""))
+        if payload.get("challenge_type"):
+            handle = get_handoff_id(scope=scope, operation=operation, url=homepage) if expires_at else None
+            raise_tool_error(
+                ChallengeRequiredError(
+                    "Ozon requires a person to complete its visible browser verification. "
+                    "Complete the check manually, then continue this same BUYWISE search.",
+                    provider="ozon",
+                    challenge_type=str(payload.get("challenge_type") or "captcha"),
+                    handoff_expires_at=expires_at,
+                    handoff_id=handle,
+                    user_action=(
+                        "Open the BUYWISE verification window, complete the visible Ozon check yourself, "
+                        "return to BUYWISE and press Continue."
+                        if handle
+                        else None
+                    ),
+                )
+            )
+        return status, body
+    except TimeoutError:
+        return 0, f"CDP timeout after {TIMEOUT}s"
+'''
+replace_function(
+    ozon,
+    "async def _cdp_fetch_json(api_url: str, ctx: Context | None) -> tuple[int, str]:",
+    "\n\n# START_BLOCK_VALIDATED_CACHE",
+    ozon_replacement,
+)
+
+# 4) A one-time offline test proves an explicit authenticated scope is inherited
+# by an asyncio task and is always reset after the compare call.
+test_path = ROOT / "packages/mcp-core/tests/test_buywise_handoff_scope.py"
+test_path.write_text(
+    '''from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from mcp_core.runtime import browser_handoff_scope, current_client_scope
+
+
+@pytest.mark.asyncio
+async def test_explicit_browser_handoff_scope_flows_to_asyncio_child_tasks_and_resets() -> None:
+    assert current_client_scope() is None
+    with browser_handoff_scope("buywise-job-scope-1234567890"):
+        assert current_client_scope() == "buywise-job-scope-1234567890"
+        child = asyncio.create_task(asyncio.sleep(0, result=current_client_scope()))
+        assert await child == "buywise-job-scope-1234567890"
+    assert current_client_scope() is None
+
+
+@pytest.mark.parametrize("value", ["", "short", "../not-a-scope", "has spaces", "x" * 129])
+def test_explicit_browser_handoff_scope_rejects_untrusted_handles(value: str) -> None:
+    with pytest.raises(ValueError):
+        with browser_handoff_scope(value):
+            pass
+''',
+    encoding="utf-8",
+)
+
+print("BUYWISE scoped browser handoff patch applied.")
