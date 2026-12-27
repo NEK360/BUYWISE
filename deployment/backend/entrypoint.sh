@@ -83,6 +83,7 @@ launch_as_browser_user() {
       LOGNAME=buywise-browser \
       PATH=/usr/bin:/bin \
       LANG=C.UTF-8 \
+      XDG_DATA_HOME=/home/buywise-browser/.local/share \
       DISPLAY="$DISPLAY" \
       XAUTHORITY=/home/buywise-browser/.Xauthority \
       "$@"
@@ -100,6 +101,7 @@ launch_browser_session() {
       LOGNAME=buywise-browser \
       PATH=/usr/bin:/bin \
       LANG=C.UTF-8 \
+      XDG_DATA_HOME=/home/buywise-browser/.local/share \
       DISPLAY="$DISPLAY" \
       XAUTHORITY=/home/buywise-browser/.Xauthority \
       "$@"
@@ -282,6 +284,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   launch_as_browser_user /usr/bin/xauth -f "$XAUTHORITY" add "$DISPLAY" . "$cookie"
   unset cookie
   install -d -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0700 "$BROWSER_PROFILE"
+  install -d -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0700 /home/buywise-browser/.local/share/xorg
   for log_file in "$BROWSER_LOG" "$XVFB_LOG" "$VNC_LOG" "$WEBSOCKIFY_LOG"; do
     install -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0600 /dev/null "$log_file"
   done
@@ -296,7 +299,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   # Keep a tiny supervisor under the browser UID so the actual Xvfb exit code
   # is recorded even when the X server exits without writing stderr.
   launch_browser_session /bin/sh -c '
-    /usr/bin/Xvfb "$@" &
+    /usr/bin/Xvfb -keeptty -verbose 3 -logverbose 6 "$@" &
     xvfb_pid=$!
     trap "kill -TERM $xvfb_pid 2>/dev/null || true" TERM INT
     wait "$xvfb_pid"
@@ -310,6 +313,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
     if ! alive "$XVFB_PID"; then
       echo "ERROR: Xvfb exited during startup" >&2
       tail -n 60 "$XVFB_LOG" >&2 || true
+      tail -n 100 /home/buywise-browser/.local/share/xorg/Xorg.99.log >&2 || true
       stop_children 1
     fi
     if [ -S "/tmp/.X11-unix/X${DISPLAY#:}" ]; then break; fi
@@ -319,6 +323,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   if [ "$tries" -ge 30 ]; then
     echo "ERROR: Xvfb did not create its display socket" >&2
     tail -n 60 "$XVFB_LOG" >&2 || true
+    tail -n 100 /home/buywise-browser/.local/share/xorg/Xorg.99.log >&2 || true
     stop_children 1
   fi
 
