@@ -51,6 +51,7 @@ test('one favorite can launch a real text search with explicit source context; c
     if (url.endsWith('/api/status')) return json({ status: 'ok', services: { api: 'ready', compare: 'ready' } });
     if (url.endsWith('/api/features')) return json({ features: { photo_search: { available: false } } });
     if (url.endsWith('/api/marketplaces')) return json({ searchable: [] });
+    if (url.endsWith('/api/search/jobs')) return new Response(JSON.stringify({ error: 'Job API not available in this fixture' }), { status: 404, headers: { 'content-type': 'application/json' } });
     if (url.endsWith('/api/search')) {
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
       searchRequests.push({ url, body });

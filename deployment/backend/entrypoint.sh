@@ -29,7 +29,12 @@ case "$BROWSER_ENABLED" in
   true|1|yes) BROWSER_ENABLED=true ;;
   *) BROWSER_ENABLED=false ;;
 esac
-export BROWSER_ENABLED
+BROWSER_WORKER_ONLY="${BROWSER_WORKER_ONLY:-false}"
+case "$BROWSER_WORKER_ONLY" in
+  true|1|yes) BROWSER_WORKER_ONLY=true ;;
+  *) BROWSER_WORKER_ONLY=false ;;
+esac
+export BROWSER_ENABLED BROWSER_WORKER_ONLY
 
 NGINX_CONFIG=/tmp/buywise-nginx.conf
 NGINX_TEMPLATE=/etc/buywise/nginx.conf.template
@@ -44,12 +49,21 @@ API_PID=""
 if [ "$(id -u)" -eq 0 ]; then
   APP_UID="$(id -u buywise)"
   APP_GID="$(id -g buywise)"
+  API_UID="$(id -u buywise-api)"
+  API_GID="$(id -g buywise-api)"
   BROWSER_UID="$(id -u buywise-browser)"
   BROWSER_GID="$(id -g buywise-browser)"
+  install -d -o "$API_UID" -g "$API_GID" -m 0700 /home/buywise-api/.cache /home/buywise-api/.local/share
   export HOME=/home/buywise USER=buywise LOGNAME=buywise
+  export XDG_CACHE_HOME=/home/buywise/.cache
+  export XDG_DATA_HOME=/home/buywise/.local/share
+  mkdir -p "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
+  chown -R buywise:buywise /home/buywise/.cache /home/buywise/.local
 else
   APP_UID="$(id -u)"
   APP_GID="$(id -g)"
+  API_UID="$APP_UID"
+  API_GID="$APP_GID"
   BROWSER_UID=""
   BROWSER_GID=""
 fi
@@ -68,6 +82,33 @@ start_as_app() {
     exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups --no-new-privs -- /bin/sh -c "$command"
   else
     exec /bin/sh -c "$command"
+  fi
+}
+
+# Launch a long-running executable without an intermediate shell. This keeps
+# the tracked PID attached to the MCP process rather than a shell wrapper.
+start_exec_as_app() {
+  if [ "$(id -u)" -eq 0 ]; then
+    exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups --no-new-privs -- "$@"
+  else
+    exec "$@"
+  fi
+}
+
+# The API gets a dedicated Linux UID so it alone can read its ticket-signing
+# key. MCP stays on the application UID, and Chromium stays isolated again.
+start_exec_as_api() {
+  if [ "$(id -u)" -eq 0 ]; then
+    exec setpriv --reuid="$API_UID" --regid="$API_GID" --clear-groups --no-new-privs -- \
+      /usr/bin/env \
+        HOME=/home/buywise-api \
+        USER=buywise-api \
+        LOGNAME=buywise-api \
+        XDG_CACHE_HOME=/home/buywise-api/.cache \
+        XDG_DATA_HOME=/home/buywise-api/.local/share \
+        "$@"
+  else
+    exec "$@"
   fi
 }
 
@@ -109,7 +150,15 @@ launch_browser_session() {
 
 mkdir -p "$BROWSER_RUNTIME_DIR"
 if [ "$BROWSER_ENABLED" = "true" ]; then
-  : "${BROWSER_ACCESS_PASSWORD:?ERROR: BROWSER_ACCESS_PASSWORD is required when BROWSER_ENABLED=true}"
+  # The hosted Preview has one shared VNC display: each opened page gets a
+  # fresh incognito context and only one page may own the display at a time.
+  export CHROME_ISOLATE_CONTEXTS=true
+  export CHROME_SINGLE_BROWSER_SESSION=true
+  if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
+    : "${BROWSER_AUTH_URL:?ERROR: BROWSER_AUTH_URL is required in browser-worker mode}"
+  else
+    : "${BROWSER_ACCESS_PASSWORD:?ERROR: BROWSER_ACCESS_PASSWORD is required when BROWSER_ENABLED=true}"
+  fi
   if [ "$(id -u)" -ne 0 ]; then
     echo "ERROR: BROWSER_ENABLED requires the root supervisor; refusing an unisolated browser launch" >&2
     exit 1
@@ -128,15 +177,92 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   chown root:www-data "$BROWSER_RUNTIME_DIR"
   chmod 0750 "$BROWSER_RUNTIME_DIR"
 
-  # Nginx workers can read the hash, but the API/browser users cannot.
-  printf '%s\n' "$BROWSER_ACCESS_PASSWORD" | htpasswd -ni -B buywise > "$BROWSER_RUNTIME_DIR/browser.htpasswd"
-  chown root:www-data "$BROWSER_RUNTIME_DIR/browser.htpasswd"
-  chmod 0640 "$BROWSER_RUNTIME_DIR/browser.htpasswd"
-  unset BROWSER_ACCESS_PASSWORD
+  if [ "$BROWSER_WORKER_ONLY" != "true" ]; then
+    # Nginx workers can read the hash, but the API/browser users cannot.
+    printf '%s\n' "$BROWSER_ACCESS_PASSWORD" | htpasswd -ni -B buywise > "$BROWSER_RUNTIME_DIR/browser.htpasswd"
+    chown root:www-data "$BROWSER_RUNTIME_DIR/browser.htpasswd"
+    chmod 0640 "$BROWSER_RUNTIME_DIR/browser.htpasswd"
+    # Keep the ticket-signing key in a root-owned runtime file. Only the API
+    # UID can read it; the isolated browser UID and Nginx worker cannot.
+    python3 -c 'import secrets; print(secrets.token_urlsafe(48))' > /home/buywise-api/.browser-handoff.key
+    chown buywise-api:buywise /home/buywise-api/.browser-handoff.key
+    chmod 0400 /home/buywise-api/.browser-handoff.key
+    unset BROWSER_ACCESS_PASSWORD
+  else
+    unset BROWSER_ACCESS_PASSWORD || true
+  fi
 
-  cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_BROWSER'
+  # The noVNC tab is an authenticated viewer, not a durable session. Poll the
+  # same job ticket so a completed/expired handoff unloads its WebSocket before
+  # the single shared display can be assigned to another search.
+  cat > /usr/share/novnc/buywise-session-guard.js <<'BUYWISE_GUARD'
+(() => {
+  let stopped = false;
+  const expire = () => {
+    if (stopped) return;
+    stopped = true;
+    window.location.replace('/browser-session-ended.html');
+  };
+  const check = async () => {
+    try {
+      const response = await fetch('/browser/session-check', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache' }
+      });
+      if (!response.ok) expire();
+    } catch {
+      expire();
+    }
+  };
+  const timer = window.setInterval(check, 750);
+  window.addEventListener('pagehide', () => window.clearInterval(timer), { once: true });
+  void check();
+})();
+BUYWISE_GUARD
+  cat > /usr/share/novnc/buywise-session-ended.html <<'BUYWISE_ENDED'
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сеанс BUYWISE завершён</title>
+<style>body{font:16px system-ui,sans-serif;background:#f6f7f8;color:#20242a;display:grid;min-height:90vh;place-items:center;margin:0}main{max-width:440px;padding:32px;text-align:center;background:white;border-radius:16px}p{line-height:1.55;color:#5a626b}</style>
+<main><h1>Окно проверки закрыто</h1><p>Сеанс подтверждения BUYWISE завершён или истёк. Вернитесь на страницу поиска и откройте новое окно проверки при необходимости.</p></main>
+</html>
+BUYWISE_ENDED
+  if ! grep -q 'buywise-session-guard.js' /usr/share/novnc/vnc.html; then
+    sed -i 's#</body>#<script src="/browser/buywise-session-guard.js"></script></body>#' /usr/share/novnc/vnc.html
+  fi
+  if ! grep -q 'buywise-session-guard.js' /usr/share/novnc/vnc.html; then
+    echo "ERROR: could not install the noVNC ticket-expiry guard" >&2
+    stop_children 1
+  fi
+
+  if [ "$BROWSER_WORKER_ONLY" != "true" ]; then
+    cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_BROWSER'
     location = /browser { return 301 /browser/; }
+    location = /_browser_auth {
+      internal;
+      proxy_pass http://127.0.0.1:3001/api/internal/browser-auth;
+      proxy_pass_request_body off;
+      proxy_set_header Content-Length "";
+      proxy_set_header Cookie $http_cookie;
+      proxy_set_header Host $host;
+    }
+    location = /browser/session-check {
+      proxy_pass http://127.0.0.1:3001/api/internal/browser-auth;
+      proxy_pass_request_body off;
+      proxy_set_header Content-Length "";
+      proxy_set_header Cookie $http_cookie;
+      proxy_set_header Host $host;
+      add_header Cache-Control "no-store" always;
+    }
+    location = /browser-session-ended.html {
+      default_type text/html;
+      alias /usr/share/novnc/buywise-session-ended.html;
+      add_header Cache-Control "no-store" always;
+    }
     location = /browser/websockify {
+      satisfy any;
+      auth_request /_browser_auth;
       auth_basic "BUYWISE private browser";
       auth_basic_user_file /run/buywise/browser.htpasswd;
       proxy_pass http://127.0.0.1:6080/websockify;
@@ -147,15 +273,17 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
       proxy_buffering off;
     }
     location ^~ /browser/ {
+      satisfy any;
+      auth_request /_browser_auth;
       auth_basic "BUYWISE private browser";
       auth_basic_user_file /run/buywise/browser.htpasswd;
       alias /usr/share/novnc/;
       index vnc.html;
-      try_files $request_filename $request_filename/ =404;
     }
 NGINX_BROWSER
-  chown root:www-data "$BROWSER_RUNTIME_DIR/browser-locations.conf"
-  chmod 0640 "$BROWSER_RUNTIME_DIR/browser-locations.conf"
+    chown root:www-data "$BROWSER_RUNTIME_DIR/browser-locations.conf"
+    chmod 0640 "$BROWSER_RUNTIME_DIR/browser-locations.conf"
+  fi
 else
   unset BROWSER_ACCESS_PASSWORD || true
   export WB_DOM_FALLBACK=0
@@ -169,6 +297,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   export WB_DOM_FALLBACK=1
   echo "Wildberries forced to public API; supervised isolated Chrome/CDP fallback enabled" >&2
 else
+  export WB_DOM_FALLBACK=0
   echo "Wildberries forced to public API; Chrome/CDP fallback disabled" >&2
 fi
 
@@ -176,7 +305,19 @@ MCP_BIN="${COMPARE_MCP_BIN:-compare-mcp}"
 API_CMD="${BUYWISE_API_CMD:-node apps/api/dist/index.js}"
 
 alive() {
-  [ -n "$1" ] && kill -0 "$1" 2>/dev/null
+  __alive_pid="$1"
+  case "$__alive_pid" in ''|*[!0-9]*) return 1 ;; esac
+  [ -r "/proc/$__alive_pid/status" ] || return 1
+  __alive_state="$(awk '$1 == "State:" { print $2; exit }' "/proc/$__alive_pid/status" 2>/dev/null)" || return 1
+  [ -n "$__alive_state" ] && [ "$__alive_state" != "Z" ] && [ "$__alive_state" != "X" ]
+}
+
+mcp_http_ready() {
+  python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' 127.0.0.1 "$MCP_HTTP_PORT" 2>/dev/null
+}
+
+api_http_ready() {
+  python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' 127.0.0.1 "$API_PORT" 2>/dev/null
 }
 
 browser_user_processes_alive() {
@@ -279,7 +420,8 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   WEBSOCKIFY_LOG=/home/buywise-browser/websockify.log
   export CHROME_CDP_PORT
 
-  # xvfb-run writes the private Xauthority cookie into this user-owned file.
+  # Build a private Xauthority cookie, then start Xvfb directly so the
+  # supervisor tracks the actual X server PID (not an xvfb-run wrapper).
   install -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0600 /dev/null "$XAUTHORITY"
   install -d -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0700 "$BROWSER_PROFILE"
   install -d -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0700 /home/buywise-browser/.local/share/xorg
@@ -290,38 +432,69 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   # Render can recreate /tmp for each instance start, so prepare the X11
   # socket directory at runtime while still root. Xvfb itself remains isolated.
   install -d -o root -g root -m 1777 /tmp/.X11-unix
+  rm -f "/tmp/.X${DISPLAY#:}-lock" "/tmp/.X11-unix/X${DISPLAY#:}"
   echo "buywise-backend: prepared /tmp/.X11-unix (mode 1777)"
   launch_as_browser_user /usr/bin/id >&2
   launch_as_browser_user /usr/bin/stat -c '%A %a %U:%G %n' /tmp/.X11-unix "$XAUTHORITY" >&2
+  COOKIE="$(mcookie)"
+  if ! printf 'add %s MIT-MAGIC-COOKIE-1 %s\n' "$DISPLAY" "$COOKIE" | launch_as_browser_user /usr/bin/xauth -q -f "$XAUTHORITY"; then
+    echo "ERROR: could not create private Xauthority cookie" >&2
+    stop_children 1
+  fi
+  unset COOKIE
   echo "buywise-backend: starting private authenticated Xvfb display as buywise-browser"
-  # Use Debian's xvfb-run to create and manage the Xauthority cookie,
-  # wait for the X server to become ready, and supervise its real PID.
-  # The long-lived shell is only a local X client to keep the display open.
-  launch_browser_session /usr/bin/xvfb-run \
-    --auth-file="$XAUTHORITY" \
-    --error-file="$XVFB_LOG" \
-    --server-num="${DISPLAY#:}" \
-    --server-args="-screen 0 1280x900x24 -nolisten tcp -noreset" \
-    /bin/sh -c 'while :; do sleep 3600; done' &
+  # Invoke setpriv/env/Xvfb as one direct background command. Avoid a
+  # backgrounded shell function here: on Render the function wrapper can stay
+  # attached without returning control to the supervisor before port binding.
+  setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups --no-new-privs -- \
+    /usr/bin/env -i \
+      HOME=/home/buywise-browser \
+      USER=buywise-browser \
+      LOGNAME=buywise-browser \
+      PATH=/usr/bin:/bin \
+      LANG=C.UTF-8 \
+      DISPLAY="$DISPLAY" \
+      XAUTHORITY="$XAUTHORITY" \
+      /usr/bin/Xvfb "$DISPLAY" \
+        -auth "$XAUTHORITY" \
+        -screen 0 1280x900x24 \
+        -nolisten tcp \
+        -noreset >> "$XVFB_LOG" 2>&1 &
   XVFB_PID=$!
+  echo "buywise-backend: Xvfb process PID is $XVFB_PID"
   tries=0
   while [ "$tries" -lt 30 ]; do
+    echo "buywise-backend: Xvfb readiness poll (attempt=$((tries + 1))/30 pid=$XVFB_PID)" >&2
     if ! alive "$XVFB_PID"; then
-      xvfb_status=unknown
-      if wait "$XVFB_PID"; then xvfb_status=0; else xvfb_status=$?; fi
-      echo "ERROR: xvfb-run exited during startup (status=$xvfb_status)" >&2
+      echo "ERROR: tracked Xvfb PID is no longer alive" >&2
+      ps -eo pid,ppid,stat,uid,args >&2 || true
       echo "Xvfb log follows:" >&2
       tail -n 80 "$XVFB_LOG" >&2 || true
       stop_children 1
     fi
-    if [ -S "/tmp/.X11-unix/X${DISPLAY#:}" ]; then break; fi
+    if [ -S "/tmp/.X11-unix/X${DISPLAY#:}" ]; then
+      echo "buywise-backend: Xvfb display socket is ready at /tmp/.X11-unix/X${DISPLAY#:}"
+      break
+    fi
     tries=$((tries + 1))
+    if [ "$((tries % 5))" -eq 0 ]; then
+      if [ -r "/proc/$XVFB_PID/stat" ]; then
+        printf 'Xvfb process state: '
+        awk '{print "state=" $3, "ppid=" $4}' "/proc/$XVFB_PID/stat" >&2 || true
+      else
+        echo "Xvfb process no longer has a /proc entry" >&2
+      fi
+      ls -ld /tmp/.X11-unix >&2 || true
+      ls -l "/tmp/.X11-unix/X${DISPLAY#:}" "/tmp/.X${DISPLAY#:}-lock" >&2 || true
+      tail -n 20 "$XVFB_LOG" >&2 || true
+      ps -eo pid,ppid,stat,uid,args >&2 || true
+    fi
     sleep 1
   done
   if [ "$tries" -ge 30 ]; then
     echo "ERROR: Xvfb did not create its display socket" >&2
     tail -n 60 "$XVFB_LOG" >&2 || true
-    tail -n 100 /home/buywise-browser/.local/share/xorg/Xorg.99.log >&2 || true
+    ps -eo pid,ppid,stat,uid,args >&2 || true
     stop_children 1
   fi
 
@@ -340,24 +513,37 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
 fi
 
 echo "buywise-backend: starting MCP on 127.0.0.1:$MCP_HTTP_PORT as buywise"
-# Both application processes receive the app environment, but never run as root.
-start_as_app "$MCP_BIN" &
+# Launch the Python console entrypoint directly: the supervisor tracks the
+# actual long-running process and cannot mistake a short-lived shell wrapper
+# for a stopped MCP server.
+if ! command -v "$MCP_BIN" >/dev/null 2>&1; then
+  echo "ERROR: MCP executable not found: $MCP_BIN" >&2
+  stop_children 1
+fi
+echo "buywise-backend: MCP executable resolved to $(command -v "$MCP_BIN")"
+start_exec_as_app "$MCP_BIN" &
 MCP_PID=$!
+echo "buywise-backend: MCP process PID is $MCP_PID"
 
+# MCP imports the complete connector set before its HTTP listener opens.
+# Use the actual socket as the readiness signal; a short-lived launcher PID can
+# disappear before FastMCP has completed initialization.
 tries=0
 while [ "$tries" -lt 45 ]; do
-  if ! alive "$MCP_PID"; then
-    echo "ERROR: MCP process exited during startup" >&2
-    stop_children 1
-  fi
-  if python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' 127.0.0.1 "$MCP_HTTP_PORT" 2>/dev/null; then break; fi
+  if mcp_http_ready; then break; fi
   tries=$((tries + 1))
   sleep 2
 done
 if [ "$tries" -ge 45 ]; then
   echo "ERROR: MCP did not start listening within ~90s" >&2
+  if [ -r "/proc/$MCP_PID/status" ]; then
+    echo "MCP tracked PID state:" >&2
+    sed -n '1,8p' "/proc/$MCP_PID/status" >&2 || true
+  fi
+  ps -eo pid,ppid,stat,uid,args >&2 || true
   stop_children 1
 fi
+echo "buywise-backend: MCP HTTP listener is ready on 127.0.0.1:$MCP_HTTP_PORT"
 
 if [ "$BROWSER_ENABLED" = "true" ]; then
   echo "buywise-backend: starting isolated headed Chromium with sandbox disabled by explicit experiment"
@@ -396,32 +582,52 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   fi
 fi
 
-echo "buywise-backend: starting API on 127.0.0.1:$API_PORT as buywise"
-start_as_app "$API_CMD" &
-API_PID=$!
+if [ "$BROWSER_WORKER_ONLY" != "true" ]; then
+  echo "buywise-backend: starting API on 127.0.0.1:$API_PORT as buywise"
+  # Keep the tracked child PID attached to the Node process, not a shell wrapper.
+  start_exec_as_api /bin/sh -c "exec $API_CMD" &
+  API_PID=$!
+  echo "buywise-backend: API process PID is $API_PID"
 
-if [ "${BUYWISE_ENTRYPOINT_TEST_MODE:-false}" = "true" ]; then
-  echo "buywise-backend: isolated entrypoint test mode; skipping API readiness and Nginx"
-  while alive "$API_PID" && alive "$MCP_PID"; do sleep 1; done
-  stop_children 1
-fi
-
-tries=0
-while [ "$tries" -lt 45 ]; do
-  if ! alive "$API_PID"; then
-    echo "ERROR: API process exited during startup" >&2
+  if [ "${BUYWISE_ENTRYPOINT_TEST_MODE:-false}" = "true" ]; then
+    echo "buywise-backend: isolated entrypoint test mode; skipping API readiness and Nginx"
+    while alive "$API_PID" && alive "$MCP_PID"; do sleep 1; done
     stop_children 1
   fi
-  if python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' 127.0.0.1 "$API_PORT" 2>/dev/null; then break; fi
-  tries=$((tries + 1))
-  sleep 1
-done
-if [ "$tries" -ge 45 ]; then
-  echo "ERROR: API did not start listening within 45s" >&2
-  stop_children 1
+
+  # Wait for the API socket rather than failing on a transient launcher PID.
+  tries=0
+  while [ "$tries" -lt 45 ]; do
+    if api_http_ready; then break; fi
+    tries=$((tries + 1))
+    sleep 1
+  done
+  if [ "$tries" -ge 45 ]; then
+    echo "ERROR: API did not start listening within 45s" >&2
+    if [ -r "/proc/$API_PID/status" ]; then
+      echo "API tracked PID state:" >&2
+      sed -n '1,8p' "/proc/$API_PID/status" >&2 || true
+    fi
+    ps -eo pid,ppid,stat,uid,args >&2 || true
+    stop_children 1
+  fi
+  echo "buywise-backend: API HTTP listener is ready on 127.0.0.1:$API_PORT"
+else
+  echo "buywise-backend: browser-worker mode; Node API is intentionally not started"
 fi
 
-envsubst '${PORT}' < "$NGINX_TEMPLATE" > "$NGINX_CONFIG"
+# Render may present a fresh writable /tmp at runtime even when these paths
+# existed in the image. Nginx's temp paths must be recreated by the supervisor.
+mkdir -p /tmp/nginx/body /tmp/nginx/proxy /tmp/nginx/fastcgi /tmp/nginx/uwsgi /tmp/nginx/scgi
+chown -R www-data:www-data /tmp/nginx
+chmod 0700 /tmp/nginx /tmp/nginx/body /tmp/nginx/proxy /tmp/nginx/fastcgi /tmp/nginx/uwsgi /tmp/nginx/scgi
+
+if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
+  : "${BROWSER_AUTH_URL:?ERROR: BROWSER_AUTH_URL is required in browser-worker mode}"
+  envsubst '${PORT} ${BROWSER_AUTH_URL}' < /etc/buywise/nginx-browser-worker.conf.template > "$NGINX_CONFIG"
+else
+  envsubst '${PORT}' < "$NGINX_TEMPLATE" > "$NGINX_CONFIG"
+fi
 echo "buywise-backend: starting public Nginx listener on 0.0.0.0:$PORT"
 nginx -c "$NGINX_CONFIG" -g 'daemon off;' &
 NGINX_PID=$!
@@ -431,8 +637,21 @@ if ! alive "$NGINX_PID"; then
   stop_children 1
 fi
 
-echo "buywise-backend: ready (API/MCP app UID; Chrome/Xvfb/VNC isolated browser UID; CDP/VNC loopback-only; Nginx public)"
-while alive "$NGINX_PID" && alive "$API_PID" && alive "$MCP_PID"; do
+echo "buywise-backend: ready (MCP app UID; Chrome/Xvfb/VNC isolated browser UID; CDP/VNC loopback-only; Nginx public)"
+if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
+  while alive "$NGINX_PID" && mcp_http_ready; do
+    if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! chrome_cdp_ready; }; then
+      echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2
+      stop_children 1
+    fi
+    sleep 2
+  done
+  if ! alive "$NGINX_PID"; then echo "ERROR: Nginx exited" >&2
+  else echo "ERROR: MCP HTTP listener stopped responding" >&2
+  fi
+  stop_children 1
+fi
+while alive "$NGINX_PID" && api_http_ready && mcp_http_ready; do
   if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! chrome_cdp_ready; }; then
     echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2
     stop_children 1
@@ -441,7 +660,7 @@ while alive "$NGINX_PID" && alive "$API_PID" && alive "$MCP_PID"; do
 done
 
 if ! alive "$NGINX_PID"; then echo "ERROR: Nginx exited" >&2
-elif ! alive "$API_PID"; then echo "ERROR: API exited" >&2
-else echo "ERROR: MCP exited" >&2
+elif ! api_http_ready; then echo "ERROR: API HTTP listener stopped responding" >&2
+else echo "ERROR: MCP HTTP listener stopped responding" >&2
 fi
 stop_children 1

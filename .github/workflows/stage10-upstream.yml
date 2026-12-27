@@ -6,6 +6,7 @@ on:
     paths:
       - "patches/upstream-currency-provenance.patch"
       - "patches/upstream-currency-provenance.base-sha"
+      - "deployment/backend/apply-preview-browser-handoff.py"
       - ".github/workflows/stage10-upstream.yml"
       - "scripts/stage10_7_mcp_stdio_server.py"
       - "apps/api/src/**"
@@ -18,6 +19,7 @@ on:
     paths:
       - "patches/upstream-currency-provenance.patch"
       - "patches/upstream-currency-provenance.base-sha"
+      - "deployment/backend/apply-preview-browser-handoff.py"
       - ".github/workflows/stage10-upstream.yml"
       - "scripts/stage10_7_mcp_stdio_server.py"
       - "apps/api/src/**"
@@ -104,6 +106,7 @@ jobs:
             exit 1
           fi
           git -C upstream diff --check
+          python "$GITHUB_WORKSPACE/deployment/backend/apply-preview-browser-handoff.py" "$GITHUB_WORKSPACE/upstream"
           printf '%s\n' "$changes"
           echo "Applied unchanged Stage 10.4 patch $actual_patch_sha to upstream $actual"
 

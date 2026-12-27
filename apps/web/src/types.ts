@@ -52,6 +52,8 @@ export interface SearchResult {
   sourcesQueried?: string[];
   sourcesOk?: string[];
   serverVersion?: string | null;
+  /** Internal async-job identifier; present only for searches created through the job API. */
+  jobId?: string;
   sourceOutcomes: Array<{
     source: string;
     status: string;
@@ -70,6 +72,8 @@ export interface SearchResult {
     userAction?: string | null;
     requiresUserAction?: boolean | null;
     challengeType?: string | null;
+    handoffId?: string | null;
+    handoffExpiresAt?: string | null;
     [key: string]: unknown;
   }>;
   complete: boolean;

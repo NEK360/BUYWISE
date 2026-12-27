@@ -5,7 +5,8 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import { Pool } from 'pg';
 import { createClient } from 'redis';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { MarketplaceClient, McpBusyError } from './mcp.js';
 import { registerImageProxy } from './image-proxy.js';
@@ -92,6 +93,60 @@ const marketplace = new MarketplaceClient();
 const vision = createVisionProviderFromEnv();
 const pipeline = new SearchPipeline(marketplace, vision);
 const jobStore = new JobStore();
+
+const BROWSER_ACCESS_COOKIE = 'buywise_browser_access';
+const BROWSER_ACCESS_TTL_MS = 5 * 60 * 1000;
+
+function loadBrowserHandoffSecret(): string {
+  const configured = process.env.BROWSER_HANDOFF_TOKEN_SECRET;
+  if (configured) return configured;
+  const secretPath = '/home/buywise-api/.browser-handoff.key';
+  try {
+    return existsSync(secretPath) ? readFileSync(secretPath, 'utf8').trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+function browserTicketSignature(payload: string, secret: string): Buffer {
+  return createHmac('sha256', secret).update(payload).digest();
+}
+
+function createBrowserAccessTicket(jobId: string, expiresAtMs: number, secret: string): string {
+  const payload = `${jobId}.${expiresAtMs}`;
+  return `${payload}.${browserTicketSignature(payload, secret).toString('base64url')}`;
+}
+
+function cookieValue(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const segment of cookieHeader.split(';')) {
+    const trimmed = segment.trim();
+    const prefix = `${name}=`;
+    if (trimmed.startsWith(prefix)) return trimmed.slice(prefix.length);
+  }
+  return null;
+}
+
+/** Validate a short-lived HttpOnly ticket against its original live search handoff. */
+function verifyBrowserAccessTicket(token: string | null, secret: string, now = Date.now()): boolean {
+  if (!token) return false;
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  const [jobId, expiryText, signatureText] = parts;
+  if (typeof jobId !== 'string' || typeof expiryText !== 'string' || typeof signatureText !== 'string') return false;
+  if (!/^[0-9a-f-]{36}$/i.test(jobId) || !/^[0-9]{13}$/.test(expiryText) || !signatureText) return false;
+  const expiresAt = Number(expiryText);
+  if (!Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt - now > BROWSER_ACCESS_TTL_MS) return false;
+  const payload = `${jobId}.${expiryText}`;
+  const expected = browserTicketSignature(payload, secret);
+  let provided: Buffer;
+  try { provided = Buffer.from(signatureText, 'base64url'); } catch { return false; }
+  if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) return false;
+  if (!jobStore.canResume(jobId)) return false;
+  const handoffExpiry = jobStore.getHandoffExpiry(jobId);
+  const handoffExpiryMs = handoffExpiry ? Date.parse(handoffExpiry) : Number.NaN;
+  return Number.isFinite(handoffExpiryMs) && expiresAt <= handoffExpiryMs;
+}
 const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, max: 5, connectionTimeoutMillis: 3_000 }) : null;
 const redis = process.env.REDIS_URL ? createClient({ url: process.env.REDIS_URL, socket: { connectTimeout: 3_000, reconnectStrategy: false } }) : null;
 redis?.on('error', () => {
@@ -268,6 +323,8 @@ app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-of
             userAction: null,
             requiresUserAction: null,
             challengeType: null,
+            handoffId: null,
+            handoffExpiresAt: null,
           },
           error: error instanceof SearchPipelineError ? error.message : 'Не удалось получить предложения этой площадки.',
         };
@@ -586,10 +643,10 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
     if (!releaseSearch) return;
 
     const release = releaseSearch;
-    const job = jobStore.create(searchRequest.mode);
+    const job = jobStore.create(searchRequest.mode, searchRequest);
     runSearchJob(jobStore, job.id, async (signal, setStage) => {
       try {
-        return await pipeline.execute(searchRequest, signal, setStage);
+        return await pipeline.execute(searchRequest, signal, setStage, job.id);
       } finally {
         release();
       }
@@ -608,12 +665,102 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
     return sendError(reply, error);
   }
 });
+app.get<{ Params: { id: string } }>('/api/search/jobs/:id/browser-access', {
+  config: { rateLimit: { max: 6, timeWindow: '1 minute' } },
+}, async (request, reply) => {
+  const id = request.params.id;
+  const job = jobStore.get(id);
+  const handoffExpiry = jobStore.getHandoffExpiry(id);
+  const handoffExpiryMs = handoffExpiry ? Date.parse(handoffExpiry) : Number.NaN;
+  if (!job || !jobStore.canResume(id) || !Number.isFinite(handoffExpiryMs) || handoffExpiryMs <= Date.now()) {
+    return reply.code(410).send({ error: 'Сеанс проверки магазина истёк. Запустите новый поиск.', code: 'browser_handoff_expired' });
+  }
+  const secret = loadBrowserHandoffSecret();
+  if (!secret) {
+    request.log.warn({ event: 'browser_handoff_secret_missing' }, 'Browser handoff access is not configured');
+    return reply.code(503).send({ error: 'Окно проверки магазина временно недоступно.', code: 'browser_handoff_not_configured' });
+  }
+  const now = Date.now();
+  const expiresAtMs = Math.min(now + BROWSER_ACCESS_TTL_MS, handoffExpiryMs);
+  const maxAge = Math.max(1, Math.floor((expiresAtMs - now) / 1000));
+  const ticket = createBrowserAccessTicket(id, expiresAtMs, secret);
+  const browserPublicUrl = process.env.BROWSER_PUBLIC_URL?.trim().replace(/\/+$/, '');
+  reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache').header('Referrer-Policy', 'no-referrer');
+  if (browserPublicUrl) {
+    let target: URL;
+    try {
+      target = new URL(browserPublicUrl);
+    } catch {
+      return reply.code(503).send({ error: 'Окно проверки магазина временно недоступно.', code: 'browser_handoff_not_configured' });
+    }
+    if (target.protocol !== 'https:') {
+      return reply.code(503).send({ error: 'Окно проверки магазина временно недоступно.', code: 'browser_handoff_not_configured' });
+    }
+    return reply.redirect(`${browserPublicUrl}/browser/access?ticket=${encodeURIComponent(ticket)}`, 302);
+  }
+  const expiresAt = new Date(expiresAtMs).toUTCString();
+  reply.header('Set-Cookie', `${BROWSER_ACCESS_COOKIE}=${ticket}; Path=/; Max-Age=${maxAge}; Expires=${expiresAt}; HttpOnly; Secure; SameSite=Strict`);
+  return reply.redirect('/browser/vnc.html?autoconnect=1&path=browser/websockify');
+});
+
+app.get('/api/internal/browser-auth', async (request, reply) => {
+  const secret = loadBrowserHandoffSecret();
+  const authorization = request.headers.authorization;
+  const bearer = authorization?.match(/^Bearer\s+(.+)$/i)?.[1] ?? null;
+  const originalUriHeader = request.headers['x-original-uri'];
+  let forwardedTicket: string | null = null;
+  if (typeof originalUriHeader === 'string') {
+    try {
+      const originalUri = new URL(originalUriHeader, 'https://buywise-browser.invalid');
+      if (originalUri.pathname === '/browser/access') {
+        forwardedTicket = originalUri.searchParams.get('ticket');
+      }
+    } catch {
+      forwardedTicket = null;
+    }
+  }
+  const token = bearer || forwardedTicket || cookieValue(request.headers.cookie, BROWSER_ACCESS_COOKIE);
+  const allowed = Boolean(secret && verifyBrowserAccessTicket(token, secret));
+  reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
+  if (!allowed) return reply.code(401).send();
+  return reply.code(204).send();
+});
+
 app.get<{ Params: { id: string } }>('/api/search/jobs/:id', {
   config: { rateLimit: { max: 120, timeWindow: '1 minute' } },
 }, async (request, reply) => {
   const job = jobStore.get(request.params.id);
   if (!job) return reply.code(404).send({ error: 'Задача поиска не найдена или устарела.', code: 'job_not_found' });
   return reply.send(job);
+});
+
+app.post<{ Params: { id: string } }>('/api/search/jobs/:id/continue', {
+  config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
+}, async (request, reply) => {
+  const id = request.params.id;
+  const job = jobStore.get(id);
+  if (!job) return reply.code(404).send({ error: 'Задача поиска не найдена или устарела.', code: 'job_not_found' });
+  if (job.status !== 'succeeded') {
+    return reply.code(409).send({ error: 'Сначала дождитесь завершения текущего этапа поиска.', code: 'job_not_ready_to_resume' });
+  }
+  if (!jobStore.canResume(id)) {
+    return reply.code(409).send({
+      error: 'У этой задачи нет активной проверки человека. Запустите новый поиск, чтобы получить свежий сеанс.',
+      code: 'browser_handoff_not_available',
+    });
+  }
+  const originalRequest = jobStore.getRequest(id);
+  if (!originalRequest) {
+    return reply.code(410).send({ error: 'Исходный запрос поиска больше не сохранён. Запустите новый поиск.', code: 'job_request_expired' });
+  }
+  runSearchJob(jobStore, id, async (signal, setStage) =>
+    pipeline.execute(originalRequest, signal, setStage, job.id), true);
+  return reply.code(202).send({
+    jobId: id,
+    mode: job.mode,
+    status: 'running',
+    pollPath: `/api/search/jobs/${id}`,
+  });
 });
 
 app.delete<{ Params: { id: string } }>('/api/search/jobs/:id', {

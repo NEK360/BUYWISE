@@ -48,13 +48,26 @@ if [ "$ready" != "true" ]; then
   exit 1
 fi
 
+echo "Checking that the noVNC route rejects anonymous access..."
 unauth_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:${PORT}/browser/vnc.html?host=127.0.0.1&port=${PORT}&path=browser/websockify&autoconnect=1")"
-test "$unauth_status" = "401"
+echo "Anonymous noVNC response: HTTP ${unauth_status}"
+if [ "$unauth_status" != "401" ]; then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Expected HTTP 401 from the protected noVNC route without credentials" >&2
+  exit 1
+fi
 
+echo "Checking that the noVNC route accepts the configured browser password..."
 auth_status="$(curl --silent --output /dev/null --write-out '%{http_code}' --user "buywise:${PASSWORD}" "http://127.0.0.1:${PORT}/browser/vnc.html?host=127.0.0.1&port=${PORT}&path=browser/websockify&autoconnect=1")"
-test "$auth_status" = "200"
+echo "Authenticated noVNC response: HTTP ${auth_status}"
+if [ "$auth_status" != "200" ]; then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Expected HTTP 200 from the protected noVNC route with valid credentials" >&2
+  exit 1
+fi
 
-docker exec "$CONTAINER" python3 - <<'PY'
+echo "Checking loopback CDP and browser/API process isolation..."
+if ! docker exec "$CONTAINER" python3 - <<'PY'
 import json
 import os
 import pwd
@@ -68,8 +81,9 @@ assert "Browser" in payload
 print("Loopback CDP is ready:", payload.get("Browser", "unknown"))
 
 browser_uid = pwd.getpwnam("buywise-browser").pw_uid
-app_uid = pwd.getpwnam("buywise").pw_uid
-assert browser_uid != app_uid, "browser and API users must be different"
+mcp_uid = pwd.getpwnam("buywise").pw_uid
+api_uid = pwd.getpwnam("buywise-api").pw_uid
+assert len({browser_uid, mcp_uid, api_uid}) == 3, "browser, MCP and API must run under different Linux UIDs"
 
 def processes():
     for item in os.listdir("/proc"):
@@ -94,12 +108,12 @@ chrome = next(
 )
 api = next(
     entry for entry in all_processes
-    if entry[1] == app_uid
+    if entry[1] == api_uid
     and any(b"apps/api/dist/index.js" in arg for arg in entry[2])
 )
 mcp = next(
     entry for entry in all_processes
-    if entry[1] == app_uid
+    if entry[1] == mcp_uid
     and any(b"compare-mcp" in arg for arg in entry[2])
 )
 assert any(b"--no-sandbox" == arg for arg in chrome[2]), "approved experimental mode must be explicit"
@@ -109,12 +123,21 @@ browser_env = open(f"{chrome[3]}/environ", "rb").read().split(b"\\0")
 assert not any(item.startswith(b"MCP_HTTP_AUTH_TOKEN=") for item in browser_env)
 assert not any(item.startswith(b"MCP_HTTP_TENANT_ID=") for item in browser_env)
 assert not any(item.startswith(b"BROWSER_ACCESS_PASSWORD=") for item in browser_env)
-assert api[1] == app_uid and mcp[1] == app_uid
+assert api[1] == api_uid and mcp[1] == mcp_uid
 
 profile = "/home/buywise-browser/profile"
 authority = "/home/buywise-browser/.Xauthority"
 home_mode = stat.S_IMODE(os.stat("/home/buywise-browser").st_mode)
 profile_stat = os.stat(profile)
+authority_stat = os.stat(authority)
+api_home = "/home/buywise-api"
+handoff_key = f"{api_home}/.browser-handoff.key"
+api_home_stat = os.stat(api_home)
+handoff_key_stat = os.stat(handoff_key)
+assert api_home_stat.st_uid == api_uid and stat.S_IMODE(api_home_stat.st_mode) == 0o700
+assert handoff_key_stat.st_uid == api_uid and stat.S_IMODE(handoff_key_stat.st_mode) == 0o400
+mcp_env = open(f"{mcp[3]}/environ", "rb").read().split(b"\\0")
+assert not any(item.startswith(b"BROWSER_HANDOFF_TOKEN_SECRET=") for item in mcp_env)
 authority_stat = os.stat(authority)
 assert home_mode == 0o700
 assert stat.S_IMODE(profile_stat.st_mode) == 0o700
@@ -123,6 +146,11 @@ assert stat.S_IMODE(authority_stat.st_mode) == 0o600
 assert authority_stat.st_uid == browser_uid
 print("Isolation OK: browser UID differs from API/MCP; no API secrets in browser env; profile and X11 cookie are private.")
 PY
+then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Loopback CDP or browser process isolation check failed" >&2
+  exit 1
+fi
 
 published_ports="$(docker port "$CONTAINER")"
 case "$published_ports" in
@@ -130,6 +158,10 @@ case "$published_ports" in
 esac
 
 oom_killed="$(docker inspect -f '{{.State.OOMKilled}}' "$CONTAINER")"
-test "$oom_killed" = "false"
+if [ "$oom_killed" != "false" ]; then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Browser/API container was OOM-killed" >&2
+  exit 1
+fi
 docker stats --no-stream --format 'BUYWISE browser/API memory: {{.MemUsage}}; CPU: {{.CPUPerc}}' "$CONTAINER"
 echo "Protected noVNC route, separate browser UID, private X11 profile, secret-free browser environment, loopback CDP and 512 MB runtime smoke passed."
