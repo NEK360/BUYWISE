@@ -94,7 +94,11 @@ async function pollSearchJob(jobId: string): Promise<SearchJobDto> {
   throw new Error('Поиск занимает больше обычного времени. Попробуйте проверить его позже.');
 }
 
-async function createSearchJob(mode: SearchMode, payload: Record<string, string | string[] | boolean>): Promise<SearchJobDto> {
+async function createSearchJob(
+  mode: SearchMode,
+  payload: Record<string, string | string[] | boolean>,
+  legacyEndpoint: string,
+): Promise<SearchJobDto> {
   const response = await apiFetch('/api/search/jobs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -102,6 +106,19 @@ async function createSearchJob(mode: SearchMode, payload: Record<string, string 
   });
   const created = await readApiJson<{ jobId?: string; error?: string; message?: string }>(response, 'Сервис поиска сейчас недоступен.');
   if (response.status === 429) throw new Error('Слишком много запросов подряд. Подождите и повторите поиск.');
+  // Older Native Preview and the local fixture API predate the job endpoint.
+  // Keep them usable, but use the resumable job flow whenever the route exists.
+  if (response.status === 404) {
+    const legacy = await apiFetch(legacyEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await readApiJson<SearchResult & { error?: string; message?: string }>(legacy, 'Сервис поиска сейчас недоступен.');
+    if (legacy.status === 429) throw new Error('Слишком много запросов подряд. Подождите и повторите поиск.');
+    if (!legacy.ok) throw new Error(data.error ?? data.message ?? 'Не удалось выполнить поиск.');
+    return { id: '', status: 'succeeded', result: data, error: null };
+  }
   if (!response.ok || !created.jobId) throw new Error(created.error ?? created.message ?? 'Не удалось запустить поиск.');
   return pollSearchJob(created.jobId);
 }
@@ -278,7 +295,7 @@ function App() {
     setLoading(true); setError(''); setResult(null); setBasketResult(null);
     try {
       const request = buildSearchApiRequest({ mode: currentMode, value, imageBase64: image?.base64, imageMimeType: image?.mimeType, sources: selectedSources });
-      const job = await createSearchJob(currentMode, request.payload);
+      const job = await createSearchJob(currentMode, request.payload, request.endpoint);
       const normalized = normalizeJobResult(job.result!, currentMode, value, job.id);
       setResult(normalized);
       setFilters(emptyFilters());
