@@ -960,7 +960,7 @@ isolation = "packages/compare-connector/src/compare_connector/isolation.py"
 replace_once(
     isolation,
     "import math\nimport time",
-    "import math\\nimport os\\nimport time",
+    "import math\nimport os\nimport time",
 )
 replace_once(
     isolation,
