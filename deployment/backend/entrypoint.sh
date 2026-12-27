@@ -145,6 +145,10 @@ launch_browser_session() {
 
 mkdir -p "$BROWSER_RUNTIME_DIR"
 if [ "$BROWSER_ENABLED" = "true" ]; then
+  # The hosted Preview has one shared VNC display: each opened page gets a
+  # fresh incognito context and only one page may own the display at a time.
+  export CHROME_ISOLATE_CONTEXTS=true
+  export CHROME_SINGLE_BROWSER_SESSION=true
   : "${BROWSER_ACCESS_PASSWORD:?ERROR: BROWSER_ACCESS_PASSWORD is required when BROWSER_ENABLED=true}"
   if [ "$(id -u)" -ne 0 ]; then
     echo "ERROR: BROWSER_ENABLED requires the root supervisor; refusing an unisolated browser launch" >&2
