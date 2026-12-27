@@ -47,6 +47,10 @@ if [ "$(id -u)" -eq 0 ]; then
   BROWSER_UID="$(id -u buywise-browser)"
   BROWSER_GID="$(id -g buywise-browser)"
   export HOME=/home/buywise USER=buywise LOGNAME=buywise
+  export XDG_CACHE_HOME=/home/buywise/.cache
+  export XDG_DATA_HOME=/home/buywise/.local/share
+  mkdir -p "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
+  chown -R buywise:buywise /home/buywise/.cache /home/buywise/.local
 else
   APP_UID="$(id -u)"
   APP_GID="$(id -g)"
