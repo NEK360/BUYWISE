@@ -296,24 +296,19 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   launch_as_browser_user /usr/bin/id >&2
   launch_as_browser_user /usr/bin/stat -c '%A %a %U:%G %n' /tmp/.X11-unix "$XAUTHORITY" >&2
   echo "buywise-backend: starting private authenticated Xvfb display as buywise-browser"
-  # Keep a tiny supervisor under the browser UID so the actual Xvfb exit code
-  # is recorded even when the X server exits without writing stderr.
-  launch_browser_session /bin/sh -c '
-    /usr/bin/Xvfb "$@" &
-    xvfb_pid=$!
-    trap "kill -TERM $xvfb_pid 2>/dev/null || true" TERM INT
-    wait "$xvfb_pid"
-    xvfb_status=$?
-    echo "Xvfb exit status: $xvfb_status" >&2
-    exit "$xvfb_status"
-  ' xvfb-wrapper "$DISPLAY" -screen 0 1280x900x24 -nolisten tcp -noreset -auth "$XAUTHORITY" >> "$XVFB_LOG" 2>&1 &
+  # Execute Xvfb directly as the isolated browser UID. This keeps the PID
+  # we supervise equal to the X server PID and preserves its stderr/exit code
+  # without an intermediate shell process.
+  launch_browser_session /usr/bin/Xvfb "$DISPLAY" -screen 0 1280x900x24 -nolisten tcp -noreset -auth "$XAUTHORITY" >> "$XVFB_LOG" 2>&1 &
   XVFB_PID=$!
   tries=0
   while [ "$tries" -lt 30 ]; do
     if ! alive "$XVFB_PID"; then
-      echo "ERROR: Xvfb exited during startup" >&2
-      tail -n 60 "$XVFB_LOG" >&2 || true
-      tail -n 100 /home/buywise-browser/.local/share/xorg/Xorg.99.log >&2 || true
+      xvfb_status=unknown
+      if wait "$XVFB_PID"; then xvfb_status=0; else xvfb_status=$?; fi
+      echo "ERROR: Xvfb exited during startup (status=$xvfb_status)" >&2
+      echo "Xvfb log follows:" >&2
+      tail -n 80 "$XVFB_LOG" >&2 || true
       stop_children 1
     fi
     if [ -S "/tmp/.X11-unix/X${DISPLAY#:}" ]; then break; fi
