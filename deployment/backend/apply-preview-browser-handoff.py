@@ -951,5 +951,76 @@ async def test_preview_serializes_all_open_pages_on_the_shared_vnc_display(monke
     encoding="utf-8",
 )
 
+
+# 6) The browser worker has a strict 512 MiB memory limit. The upstream
+# compare_prices fan-out otherwise creates one task for every selected source
+# (49 in the current Preview). Bound in-flight source work so response bodies,
+# HTTP sessions and CDP fallbacks cannot all peak at once beside Chromium.
+isolation = "packages/compare-connector/src/compare_connector/isolation.py"
+replace_once(
+    isolation,
+    "import math\\nimport time",
+    "import math\\nimport os\\nimport time",
+)
+replace_once(
+    isolation,
+    """    async def _invoke(source_name: str) -> tuple[SourceOutcome, list[MarketOffer]]:
+        return await runner(source_name)""",
+    """    raw_limit = os.environ.get("BUYWISE_MAX_CONCURRENT_SOURCES", "8")
+    try:
+        concurrency_limit = int(raw_limit)
+    except (TypeError, ValueError):
+        concurrency_limit = 8
+    # Keep a hard ceiling even if an operator accidentally configures an
+    # excessive value. The default of eight is tuned for the 512 MiB Preview
+    # browser worker; normal deployments can opt into a larger bounded value.
+    concurrency_limit = max(1, min(concurrency_limit, 16))
+    source_semaphore = asyncio.Semaphore(concurrency_limit)
+
+    async def _invoke(source_name: str) -> tuple[SourceOutcome, list[MarketOffer]]:
+        async with source_semaphore:
+            return await runner(source_name)""",
+)
+
+# Focused regression proves the configured limit is honored while preserving
+# the complete ordered result set.
+concurrency_test = ROOT / "packages/compare-connector/tests/test_buywise_source_concurrency.py"
+concurrency_test.write_text(
+    '''from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from compare_connector import isolation
+from compare_connector.models_output import SourceOutcome
+
+
+@pytest.mark.asyncio
+async def test_buywise_source_fanout_respects_configured_concurrency(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "2")
+    active = 0
+    peak = 0
+
+    async def runner(name: str):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        try:
+            await asyncio.sleep(0.01)
+            return SourceOutcome(source=name, status="ok"), []
+        finally:
+            active -= 1
+
+    names = [f"source-{index}" for index in range(7)]
+    results = await isolation.gather_sources(names, runner)
+
+    assert peak == 2
+    assert [outcome.source for outcome, _offers in results] == names
+    assert all(outcome.status == "ok" for outcome, _offers in results)
+''',
+    encoding="utf-8",
+)
+
 print("BUYWISE scoped browser handoff and single-session isolation patch applied.")
 
