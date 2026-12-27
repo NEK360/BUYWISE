@@ -1,0 +1,82 @@
+# Lightweight Preview API image: no Chromium, Xvfb, VNC or Nginx.
+# MCP stays on loopback; the Fastify API binds directly to Render's public port.
+
+FROM node:22-bookworm-slim AS api-deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY apps/mobile/package.json apps/mobile/package.json
+RUN npm ci --omit=dev
+
+FROM node:22-bookworm-slim AS api-build
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+COPY apps/mobile/package.json apps/mobile/package.json
+RUN npm ci
+COPY apps/api/ apps/api/
+RUN npm run build --workspace=@buywise/api
+
+FROM ghcr.io/astral-sh/uv:0.13.13-python3.12-trixie-slim@sha256:0a3b18a4117230da642cf79ce47ce594e8e1f3e281b8f1fdd2222b8bc827c649 AS mcp-builder
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PROJECT_ENVIRONMENT=/opt/mcp/.venv \
+    UV_PYTHON_DOWNLOADS=0
+WORKDIR /opt/mcp
+ARG UPSTREAM_MCP_SHA=029ae5c9ee89e912b6865bd3b3e9a661e89f9b97
+COPY patches/upstream-currency-provenance.patch /tmp/upstream-currency-provenance.patch
+COPY patches/upstream-currency-provenance.base-sha /tmp/upstream-currency-provenance.base-sha
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && expected="$(tr -d '\r\n' < /tmp/upstream-currency-provenance.base-sha)" \
+ && test "$expected" = "$UPSTREAM_MCP_SHA" \
+ && git init . \
+ && git remote add origin https://github.com/NEK360/ru-marketplace-mcp.git \
+ && git fetch --depth 1 origin "$UPSTREAM_MCP_SHA" \
+ && git checkout --detach FETCH_HEAD \
+ && test "$(git rev-parse HEAD)" = "$UPSTREAM_MCP_SHA" \
+ && patch_sha="$(sha256sum /tmp/upstream-currency-provenance.patch | cut -d ' ' -f 1)" \
+ && test "$patch_sha" = "7a12137ba5a93f72562da56faf044929965fd5e9dcf6118fa4b74585fa4e1dc8" \
+ && git apply --check /tmp/upstream-currency-provenance.patch \
+ && git apply /tmp/upstream-currency-provenance.patch \
+ && git diff --check \
+ && uv sync --all-packages --locked --no-dev
+
+FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends dumb-init libstdc++6 ca-certificates util-linux passwd \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --system buywise \
+ && useradd --system --gid buywise --create-home --home-dir /home/buywise buywise \
+ && chown -R buywise:buywise /home/buywise \
+ && chmod 0700 /home/buywise
+
+COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+WORKDIR /app
+COPY --from=api-deps --chown=buywise:buywise /app/node_modules ./node_modules
+COPY --from=api-build --chown=buywise:buywise /app/apps/api/dist ./apps/api/dist
+COPY --from=api-build --chown=buywise:buywise /app/apps/api/package.json ./apps/api/package.json
+COPY --from=mcp-builder --chown=buywise:buywise /opt/mcp/.venv /opt/mcp/.venv
+COPY --from=mcp-builder --chown=buywise:buywise /opt/mcp/packages /opt/mcp/packages
+COPY --from=mcp-builder --chown=buywise:buywise /opt/mcp/skills /opt/mcp/skills
+COPY deployment/backend/preview-entrypoint.sh /usr/local/bin/buywise-preview-entrypoint
+RUN chmod 0755 /usr/local/bin/buywise-preview-entrypoint \
+ && chown -R buywise:buywise /app /opt/mcp \
+ && chmod -R o-rwx /app /opt/mcp
+
+ENV NODE_ENV=production \
+    PATH="/opt/mcp/.venv/bin:$PATH" \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    MCP_TRANSPORT=http \
+    MCP_HTTP_HOST=127.0.0.1 \
+    MCP_HTTP_PORT=8000 \
+    MCP_HTTP_PATH=/mcp \
+    API_HOST=0.0.0.0 \
+    BROWSER_ENABLED=false
+
+USER root
+ENTRYPOINT ["dumb-init", "--", "/usr/local/bin/buywise-preview-entrypoint"]
