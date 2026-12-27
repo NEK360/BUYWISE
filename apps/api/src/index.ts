@@ -94,6 +94,23 @@ const pipeline = new SearchPipeline(marketplace, vision);
 const jobStore = new JobStore();
 const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, max: 5, connectionTimeoutMillis: 3_000 }) : null;
 const redis = process.env.REDIS_URL ? createClient({ url: process.env.REDIS_URL, socket: { connectTimeout: 3_000, reconnectStrategy: false } }) : null;
+redis?.on('error', () => {
+  app.log.warn({ event: 'guest_quota_redis_error' }, 'Guest quota datastore connection failed');
+});
+let redisConnectPromise: Promise<void> | null = null;
+
+async function ensureRedisConnected(): Promise<void> {
+  if (!redis) throw new Error('REDIS_URL is not configured');
+  if (redis.isReady) return;
+  if (!redisConnectPromise) {
+    redisConnectPromise = redis.connect()
+      .then(() => undefined)
+      .finally(() => { redisConnectPromise = null; });
+  }
+  await redisConnectPromise;
+  if (!redis.isReady) throw new Error('Guest quota datastore is not ready');
+}
+
 const webDist = resolve(process.cwd(), 'apps/web/dist');
 const origins = (process.env.WEB_ORIGINS ?? '').split(',').map((origin) => origin.trim()).filter(Boolean);
 
@@ -114,37 +131,52 @@ await app.register(helmet, {
 await app.register(cors, { origin: origins.length ? origins : false, credentials: false, methods: ['GET', 'POST', 'OPTIONS', 'DELETE'] });
 await app.register(rateLimit, { global: false });
 
-// Shared per-IP guest quota for all real search surfaces. This deliberately
-// uses a small in-process rolling window on the current single-instance free
-// deployment; a Render restart resets it. Durable cross-instance quota needs Redis.
-const guestDailySearchLimit = new GuestDailySearchLimiter();
+// Shared per-IP guest quota. Render Key Value keeps the 24-hour counter
+// outside the free API process, so API spin-downs do not normally reset it.
+// Local in-memory mode remains available for development/tests without Redis.
+const guestDailySearchLimit = new GuestDailySearchLimiter(
+  redis ? {
+    eval: (script, options) => redis.eval(script, options) as Promise<unknown>,
+  } : undefined,
+  process.env.MCP_HTTP_TENANT_ID ?? 'buywise-local-guest-quota',
+);
 const guestSearchConcurrencyLimit = new GuestSearchConcurrencyLimiter(2);
 
-function enforceGuestDailySearchLimit(
+async function enforceGuestDailySearchLimit(
   request: import('fastify').FastifyRequest,
   reply: import('fastify').FastifyReply,
-): boolean {
+): Promise<boolean> {
   // Test harnesses may opt out while they exercise unrelated route contracts.
   // This flag is never set by Render or normal application startup.
   if (process.env.BUYWISE_TEST_DISABLE_GUEST_DAILY_QUOTA === 'true') return true;
-  const result = guestDailySearchLimit.consume(request.ip);
-  if (result.allowed) return true;
-  reply
-    .code(429)
-    .header('Retry-After', String(result.retryAfterSeconds))
-    .send({
-      error: 'Достигнут дневной лимит: 10 поисков за последние 24 часа. Попробуйте позже.',
-      code: 'guest_daily_search_limit',
-      limit: 10,
-      retryAfterSeconds: result.retryAfterSeconds,
+  try {
+    if (redis) await ensureRedisConnected();
+    const result = await guestDailySearchLimit.consume(request.ip);
+    if (result.allowed) return true;
+    reply
+      .code(429)
+      .header('Retry-After', String(result.retryAfterSeconds))
+      .send({
+        error: 'Достигнут дневной лимит: 10 поисков за последние 24 часа. Попробуйте позже.',
+        code: 'guest_daily_search_limit',
+        limit: 10,
+        retryAfterSeconds: result.retryAfterSeconds,
+      });
+    return false;
+  } catch {
+    request.log.warn({ event: 'guest_quota_unavailable' }, 'Guest search quota could not be checked');
+    reply.code(503).send({
+      error: 'Не удалось проверить дневной лимит поиска. Попробуйте ещё раз позже.',
+      code: 'guest_quota_unavailable',
     });
-  return false;
+    return false;
+  }
 }
 
-function acquireGuestSearchPermit(
+async function acquireGuestSearchPermit(
   request: import('fastify').FastifyRequest,
   reply: import('fastify').FastifyReply,
-): (() => void) | null {
+): Promise<(() => void) | null> {
   const release = guestSearchConcurrencyLimit.tryAcquire(request.ip);
   if (!release) {
     reply
@@ -157,7 +189,7 @@ function acquireGuestSearchPermit(
       });
     return null;
   }
-  if (!enforceGuestDailySearchLimit(request, reply)) {
+  if (!(await enforceGuestDailySearchLimit(request, reply))) {
     release();
     return null;
   }
@@ -190,7 +222,7 @@ app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-of
   if (!marketplace.configured) {
     return reply.code(503).send({ error: 'MCP-поиск не настроен.', code: 'mcp_not_configured' });
   }
-  const releaseSearch = acquireGuestSearchPermit(request, reply);
+  const releaseSearch = await acquireGuestSearchPermit(request, reply);
   if (!releaseSearch) return;
 
   try {
@@ -287,7 +319,7 @@ app.get('/api/status', { config: { rateLimit: { max: 60, timeWindow: '1 minute' 
   const cacheCheck: Promise<'ready' | 'unavailable' | 'not_configured'> = redis
     ? (async () => {
       try {
-        if (!redis.isOpen) await redis.connect();
+        await ensureRedisConnected();
         await redis.ping();
         return 'ready';
       } catch { return 'unavailable'; }
@@ -371,7 +403,7 @@ app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }
   } catch (error) {
     return sendError(reply, error);
   }
-  const releaseSearch = acquireGuestSearchPermit(request, reply);
+  const releaseSearch = await acquireGuestSearchPermit(request, reply);
   if (!releaseSearch) return;
   try {
     const result = await pipeline.executeText({
@@ -425,7 +457,7 @@ app.post<{ Body: { url?: unknown; sources?: unknown; inStockOnly?: unknown } }>(
   try {
     const url = parseLinkUrl(request.body?.url);
     const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
-    const releaseSearch = acquireGuestSearchPermit(request, reply);
+    const releaseSearch = await acquireGuestSearchPermit(request, reply);
     if (!releaseSearch) return;
     try {
       const result = await pipeline.executeLink({ mode: 'link', url, ...options });
@@ -457,7 +489,7 @@ app.post<{ Body: { code?: unknown; storeHint?: unknown; sources?: unknown; inSto
     }
     const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
     const storeHint = parseStoreHint(request.body?.storeHint);
-    const releaseSearch = acquireGuestSearchPermit(request, reply);
+    const releaseSearch = await acquireGuestSearchPermit(request, reply);
     if (!releaseSearch) return;
     try {
       const result = await pipeline.executeCode({ mode: 'sku', code, storeHint, ...options });
@@ -483,7 +515,7 @@ app.post<{ Body: { imageBase64?: unknown; imageMimeType?: unknown; sources?: unk
   try {
     const image = validateVisionImage(request.body?.imageBase64, request.body?.imageMimeType);
     const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
-    const releaseSearch = acquireGuestSearchPermit(request, reply);
+    const releaseSearch = await acquireGuestSearchPermit(request, reply);
     if (!releaseSearch) return;
     try {
       const result = await pipeline.executePhoto({ mode: 'photo', imageBase64: image.base64, imageMimeType: image.mimeType, ...options });
@@ -546,7 +578,7 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
   try {
     const searchRequest = parseJobRequest(body);
     pipeline.assertRunnable(searchRequest.mode);
-    releaseSearch = acquireGuestSearchPermit(request, reply);
+    releaseSearch = await acquireGuestSearchPermit(request, reply);
     if (!releaseSearch) return;
 
     const release = releaseSearch;
@@ -607,7 +639,7 @@ app.post<{ Body: { items?: unknown; sources?: unknown; inStockOnly?: unknown } }
   if (sources !== undefined && (!Array.isArray(sources) || sources.some((source) => typeof source !== 'string' || source.length > 80))) {
     return reply.code(400).send({ error: 'Некорректный список магазинов.', code: 'invalid_sources' });
   }
-  const releaseSearch = acquireGuestSearchPermit(request, reply);
+  const releaseSearch = await acquireGuestSearchPermit(request, reply);
   if (!releaseSearch) return;
   try {
     const payload = await marketplace.callTool('compare_basket', {
