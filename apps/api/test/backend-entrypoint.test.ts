@@ -16,7 +16,7 @@ test('Render backend entrypoint forces WB API-only env into MCP and stops both c
   const script = await readFile(entrypointPath, 'utf8');
   const browserLauncher = await readFile(browserLauncherPath, 'utf8');
   const nginxTemplate = await readFile(nginxTemplatePath, 'utf8');
-  assert.match(nginxTemplate, /^user www-data www-data;\\n/, 'Nginx workers must belong to the group that can read the protected browser auth files');
+  assert.ok(nginxTemplate.startsWith('user www-data www-data;\\n'), 'Nginx workers must belong to the group that can read the protected browser auth files');
   const required = ['export WB_TRANSPORT=api', 'export WB_API_MODE=web', 'export WB_DOM_FALLBACK=0'];
   const mcpStart = script.indexOf('echo "buywise-backend: starting MCP');
   const browserStart = script.indexOf('launch_browser_session /usr/bin/chromium');
