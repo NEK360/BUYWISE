@@ -552,9 +552,16 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   launch_browser_session /usr/bin/chromium \
     --no-sandbox \
     --disable-dev-shm-usage \
+    --disable-gpu \
+    --disable-extensions \
+    --disable-background-networking \
+    --disable-component-update \
+    --disable-default-apps \
+    --disable-sync \
     --no-first-run \
     --no-default-browser-check \
-    --disable-features=Translate \
+    --renderer-process-limit=2 \
+    --disable-features=Translate,BackForwardCache \
     --remote-debugging-address=127.0.0.1 \
     --remote-debugging-port="$CHROME_CDP_PORT" \
     --user-data-dir="$BROWSER_PROFILE" \
