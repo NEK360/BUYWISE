@@ -302,7 +302,8 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   WEBSOCKIFY_LOG=/home/buywise-browser/websockify.log
   export CHROME_CDP_PORT
 
-  # xvfb-run writes the private Xauthority cookie into this user-owned file.
+  # Build a private Xauthority cookie, then start Xvfb directly so the
+  # supervisor tracks the actual X server PID (not an xvfb-run wrapper).
   install -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0600 /dev/null "$XAUTHORITY"
   install -d -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0700 "$BROWSER_PROFILE"
   install -d -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0700 /home/buywise-browser/.local/share/xorg
@@ -313,26 +314,30 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   # Render can recreate /tmp for each instance start, so prepare the X11
   # socket directory at runtime while still root. Xvfb itself remains isolated.
   install -d -o root -g root -m 1777 /tmp/.X11-unix
+  rm -f "/tmp/.X${DISPLAY#:}-lock" "/tmp/.X11-unix/X${DISPLAY#:}"
   echo "buywise-backend: prepared /tmp/.X11-unix (mode 1777)"
   launch_as_browser_user /usr/bin/id >&2
   launch_as_browser_user /usr/bin/stat -c '%A %a %U:%G %n' /tmp/.X11-unix "$XAUTHORITY" >&2
+  COOKIE="$(mcookie)"
+  if ! printf 'add %s MIT-MAGIC-COOKIE-1 %s\\n' "$DISPLAY" "$COOKIE" | launch_as_browser_user /usr/bin/xauth -q -f "$XAUTHORITY"; then
+    echo "ERROR: could not create private Xauthority cookie" >&2
+    stop_children 1
+  fi
+  unset COOKIE
   echo "buywise-backend: starting private authenticated Xvfb display as buywise-browser"
-  # Use Debian's xvfb-run to create and manage the Xauthority cookie,
-  # wait for the X server to become ready, and supervise its real PID.
-  # The long-lived shell is only a local X client to keep the display open.
-  launch_browser_session /usr/bin/xvfb-run \
-    --auth-file="$XAUTHORITY" \
-    --error-file="$XVFB_LOG" \
-    --server-num="${DISPLAY#:}" \
-    --server-args="-screen 0 1280x900x24 -nolisten tcp -noreset" \
-    /bin/sh -c 'while :; do sleep 3600; done' &
+  launch_browser_session /usr/bin/Xvfb "$DISPLAY" \
+    -auth "$XAUTHORITY" \
+    -screen 0 1280x900x24 \
+    -nolisten tcp \
+    -noreset >> "$XVFB_LOG" 2>&1 &
   XVFB_PID=$!
+  echo "buywise-backend: Xvfb process PID is $XVFB_PID"
   tries=0
   while [ "$tries" -lt 30 ]; do
     if ! alive "$XVFB_PID"; then
       xvfb_status=unknown
       if wait "$XVFB_PID"; then xvfb_status=0; else xvfb_status=$?; fi
-      echo "ERROR: xvfb-run exited during startup (status=$xvfb_status)" >&2
+      echo "ERROR: Xvfb exited during startup (status=$xvfb_status)" >&2
       echo "Xvfb log follows:" >&2
       tail -n 80 "$XVFB_LOG" >&2 || true
       stop_children 1
@@ -344,7 +349,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   if [ "$tries" -ge 30 ]; then
     echo "ERROR: Xvfb did not create its display socket" >&2
     tail -n 60 "$XVFB_LOG" >&2 || true
-    tail -n 100 /home/buywise-browser/.local/share/xorg/Xorg.99.log >&2 || true
+    ps -eo pid,ppid,stat,uid,args >&2 || true
     stop_children 1
   fi
 
