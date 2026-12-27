@@ -171,7 +171,7 @@ wb_replacement = '''async def render(url: str, extract_js: str, want: str) -> di
     global _last_nav
     from mcp_core.runtime import current_client_scope
     from mcp_core.transport.browser_handoff import get_handoff_id, has_pending_handoff, read_with_handoff
-    from mcp_core.transport.chrome_cdp import NavBlocked, open_page
+    from mcp_core.transport.chrome_cdp import NavBlocked
     from playwright.async_api import Error as PlaywrightError
 
     scope = current_client_scope()
@@ -188,6 +188,7 @@ wb_replacement = '''async def render(url: str, extract_js: str, want: str) -> di
             return cached
 
         reopened = False
+        note: dict[str, Any] = {}
         while True:
             await _gap()
 
@@ -223,7 +224,7 @@ wb_replacement = '''async def render(url: str, extract_js: str, want: str) -> di
                         if match := detect_challenge_page_payload(extracted):
                             challenge_type = match.challenge_type
                             challenge_reason = match.reason
-                if probe.get("state") == "blocked" and not challenge_type:
+                if probe.get("state") in {"blocked", "challenge"} and not challenge_type:
                     challenge_type = "captcha"
                     challenge_reason = "visible WB browser verification"
                 return {
@@ -234,19 +235,23 @@ wb_replacement = '''async def render(url: str, extract_js: str, want: str) -> di
                 }
 
             try:
-                async with _dom_lock:
-                    payload, expires_at = await read_with_handoff(
-                        url=url,
-                        wait_ms=_settings.dom_settle_ms,
-                        scope=scope,
-                        operation=operation,
-                        allowed_hosts=ALLOWED_HOSTS,
-                        read=read,
-                        challenge=lambda item: item.get("challenge_type"),
-                    )
+                payload, expires_at = await read_with_handoff(
+                    url=url,
+                    wait_ms=_settings.dom_settle_ms,
+                    scope=scope,
+                    operation=operation,
+                    allowed_hosts=ALLOWED_HOSTS,
+                    read=read,
+                    challenge=lambda item: item.get("challenge_type"),
+                    note_out=note,
+                )
             except NavBlocked as exc:
                 log_event("wb_dom.nav_blocked", status=exc.status)
-                if err := classify_nav_blocked(exc, provider="wb", user_action=_WB_CHALLENGE_USER_ACTION):
+                if err := classify_nav_blocked(
+                    exc,
+                    provider="wb",
+                    user_action="Open the BUYWISE verification window, complete the visible WB check manually, then return to BUYWISE and continue this search.",
+                ):
                     raise_tool_error(err)
                 raise_tool_error(
                     TransportDownError(
@@ -275,15 +280,15 @@ wb_replacement = '''async def render(url: str, extract_js: str, want: str) -> di
                             "Open the BUYWISE verification window, complete the visible WB check yourself, "
                             "return to BUYWISE and press Continue."
                             if handle
-                            else _WB_CHALLENGE_USER_ACTION
+                            else "Open the BUYWISE verification window, complete the visible WB check manually, then return to BUYWISE and continue this search."
                         ),
                     )
                 )
 
             raw = payload.get("raw")
             probe = payload.get("probe") if isinstance(payload.get("probe"), dict) else {}
-            if payload.get("_resume"):
-                payload["_resume"] = payload["_resume"]
+            if note.get("resumed"):
+                payload["_resume"] = note
             if not reopened and want == "search" and _search_grid_is_empty(probe):
                 reopened = True
                 log_event("wb_dom.empty_reopen")
@@ -317,13 +322,25 @@ replace_function(
 ozon = "packages/ozon-connector/src/ozon_connector/server.py"
 replace_once(
     ozon,
-    "from mcp_core.runtime import browser_handoff_lifespan",
-    "from mcp_core.runtime import browser_handoff_lifespan, current_client_scope",
+    "from mcp_core.resources import register_reference_resources",
+    "from mcp_core.resources import register_reference_resources\nfrom mcp_core.runtime import browser_handoff_lifespan, current_client_scope\nfrom mcp_core.transport.browser_handoff import get_handoff_id, read_with_handoff",
 )
 replace_once(
     ozon,
     "from mcp_core.transport.chrome_cdp import NavBlocked, cdp_setup_hint, open_page",
-    "from mcp_core.transport.browser_handoff import get_handoff_id, read_with_handoff\nfrom mcp_core.transport.chrome_cdp import NavBlocked, cdp_setup_hint, open_page",
+    "from mcp_core.transport.chrome_cdp import NavBlocked, cdp_setup_hint",
+)
+replace_once(
+    ozon,
+    """mcp = FastMCP(
+    name="ozon-connector",
+    version=SERVER_VERSION,
+    instructions=(""",
+    """mcp = FastMCP(
+    name="ozon-connector",
+    version=SERVER_VERSION,
+    lifespan=browser_handoff_lifespan,
+    instructions=(""",
 )
 ozon_replacement = '''async def _cdp_fetch_json(api_url: str, ctx: Context | None) -> tuple[int, str]:
     """Tier-2: fetch from an owned Ozon tab and retain only a confirmed challenge.
@@ -395,19 +412,20 @@ ozon_replacement = '''async def _cdp_fetch_json(api_url: str, ctx: Context | Non
 
     try:
         note: dict[str, Any] = {}
-        payload, expires_at = await bounded_attempt(
-            read_with_handoff(
-                url=homepage,
-                wait_ms=4000,
-                scope=scope,
-                operation=operation,
-                allowed_hosts=ALLOWED_HOSTS,
-                read=_read,
-                challenge=lambda item: item.get("challenge_type"),
-                note_out=note,
-            ),
-            timeout_s=max(0.01, float(TIMEOUT)),
-        )
+        async with _cdp_lock:
+            payload, expires_at = await bounded_attempt(
+                read_with_handoff(
+                    url=homepage,
+                    wait_ms=4000,
+                    scope=scope,
+                    operation=operation,
+                    allowed_hosts=ALLOWED_HOSTS,
+                    read=_read,
+                    challenge=lambda item: item.get("challenge_type"),
+                    note_out=note,
+                ),
+                timeout_s=max(0.01, float(TIMEOUT)),
+            )
         status, body = int(payload.get("status", 0)), str(payload.get("text", ""))
         if payload.get("challenge_type"):
             handle = get_handoff_id(scope=scope, operation=operation, url=homepage) if expires_at else None
@@ -456,7 +474,11 @@ async def test_explicit_browser_handoff_scope_flows_to_asyncio_child_tasks_and_r
     assert current_client_scope() is None
     with browser_handoff_scope("buywise-job-scope-1234567890"):
         assert current_client_scope() == "buywise-job-scope-1234567890"
-        child = asyncio.create_task(asyncio.sleep(0, result=current_client_scope()))
+        async def child_scope() -> str | None:
+            await asyncio.sleep(0)
+            return current_client_scope()
+
+        child = asyncio.create_task(child_scope())
         assert await child == "buywise-job-scope-1234567890"
     assert current_client_scope() is None
 
