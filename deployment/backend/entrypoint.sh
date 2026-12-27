@@ -285,7 +285,6 @@ NGINX_BROWSER
     chmod 0640 "$BROWSER_RUNTIME_DIR/browser-locations.conf"
   fi
 else
-else
   unset BROWSER_ACCESS_PASSWORD || true
   export WB_DOM_FALLBACK=0
   cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_DISABLED'
