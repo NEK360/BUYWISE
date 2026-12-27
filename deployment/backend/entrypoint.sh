@@ -146,9 +146,11 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   printf '%s\n' "$BROWSER_ACCESS_PASSWORD" | htpasswd -ni -B buywise > "$BROWSER_RUNTIME_DIR/browser.htpasswd"
   chown root:www-data "$BROWSER_RUNTIME_DIR/browser.htpasswd"
   chmod 0640 "$BROWSER_RUNTIME_DIR/browser.htpasswd"
-  # The Node API signs short-lived per-job browser tickets. This secret is
-  # inherited by the API process only; launch_browser_session uses env -i.
-  export BROWSER_HANDOFF_TOKEN_SECRET="$BROWSER_ACCESS_PASSWORD"
+  # Keep the ticket-signing key in a root-owned runtime file. Only the API
+  # UID can read it; the isolated browser UID and Nginx worker cannot.
+  printf '%s' "$BROWSER_ACCESS_PASSWORD" > "$BROWSER_RUNTIME_DIR/browser-handoff.key"
+  chown root:buywise "$BROWSER_RUNTIME_DIR/browser-handoff.key"
+  chmod 0640 "$BROWSER_RUNTIME_DIR/browser-handoff.key"
   unset BROWSER_ACCESS_PASSWORD
 
   cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_BROWSER'
