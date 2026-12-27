@@ -197,6 +197,10 @@ mcp_http_ready() {
   python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' 127.0.0.1 "$MCP_HTTP_PORT" 2>/dev/null
 }
 
+api_http_ready() {
+  python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' 127.0.0.1 "$API_PORT" 2>/dev/null
+}
+
 browser_user_processes_alive() {
   [ "$BROWSER_ENABLED" = "true" ] || return 1
   python3 - "$BROWSER_UID" <<'PY_BROWSER_ALIVE'
@@ -428,8 +432,10 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
 fi
 
 echo "buywise-backend: starting API on 127.0.0.1:$API_PORT as buywise"
-start_as_app "$API_CMD" &
+# Keep the tracked child PID attached to the Node process, not a shell wrapper.
+start_exec_as_app /bin/sh -c "exec $API_CMD" &
 API_PID=$!
+echo "buywise-backend: API process PID is $API_PID"
 
 if [ "${BUYWISE_ENTRYPOINT_TEST_MODE:-false}" = "true" ]; then
   echo "buywise-backend: isolated entrypoint test mode; skipping API readiness and Nginx"
@@ -437,20 +443,23 @@ if [ "${BUYWISE_ENTRYPOINT_TEST_MODE:-false}" = "true" ]; then
   stop_children 1
 fi
 
+# Wait for the API socket rather than failing on a transient launcher PID.
 tries=0
 while [ "$tries" -lt 45 ]; do
-  if ! alive "$API_PID"; then
-    echo "ERROR: API process exited during startup" >&2
-    stop_children 1
-  fi
-  if python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' 127.0.0.1 "$API_PORT" 2>/dev/null; then break; fi
+  if api_http_ready; then break; fi
   tries=$((tries + 1))
   sleep 1
 done
 if [ "$tries" -ge 45 ]; then
   echo "ERROR: API did not start listening within 45s" >&2
+  if [ -r "/proc/$API_PID/status" ]; then
+    echo "API tracked PID state:" >&2
+    sed -n '1,8p' "/proc/$API_PID/status" >&2 || true
+  fi
+  ps -eo pid,ppid,stat,uid,args >&2 || true
   stop_children 1
 fi
+echo "buywise-backend: API HTTP listener is ready on 127.0.0.1:$API_PORT"
 
 envsubst '${PORT}' < "$NGINX_TEMPLATE" > "$NGINX_CONFIG"
 echo "buywise-backend: starting public Nginx listener on 0.0.0.0:$PORT"
@@ -463,7 +472,7 @@ if ! alive "$NGINX_PID"; then
 fi
 
 echo "buywise-backend: ready (API/MCP app UID; Chrome/Xvfb/VNC isolated browser UID; CDP/VNC loopback-only; Nginx public)"
-while alive "$NGINX_PID" && alive "$API_PID" && mcp_http_ready; do
+while alive "$NGINX_PID" && api_http_ready && mcp_http_ready; do
   if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! chrome_cdp_ready; }; then
     echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2
     stop_children 1
@@ -472,7 +481,7 @@ while alive "$NGINX_PID" && alive "$API_PID" && mcp_http_ready; do
 done
 
 if ! alive "$NGINX_PID"; then echo "ERROR: Nginx exited" >&2
-elif ! alive "$API_PID"; then echo "ERROR: API exited" >&2
+elif ! api_http_ready; then echo "ERROR: API HTTP listener stopped responding" >&2
 else echo "ERROR: MCP HTTP listener stopped responding" >&2
 fi
 stop_children 1
