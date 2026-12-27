@@ -540,36 +540,38 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
   if (body.mode === 'photo' && !(await canAccessFeature('photo_search', request.headers))) {
     return sendPhotoSubscriptionRequired(reply);
   }
+
+  let releaseSearch: (() => void) | null = null;
+  let handedOff = false;
   try {
     const searchRequest = parseJobRequest(body);
     pipeline.assertRunnable(searchRequest.mode);
-    const releaseSearch = acquireGuestSearchPermit(request, reply);
+    releaseSearch = acquireGuestSearchPermit(request, reply);
     if (!releaseSearch) return;
-    let handedOff = false;
-    try {
-      const job = jobStore.create(searchRequest.mode);
-      runSearchJob(jobStore, job.id, async (signal, setStage) => {
-        try {
-          return await pipeline.execute(searchRequest, signal, setStage);
-        } finally {
-          releaseSearch();
-        }
-      });
-      handedOff = true;
-      return reply.code(202).send({
+
+    const release = releaseSearch;
+    const job = jobStore.create(searchRequest.mode);
+    runSearchJob(jobStore, job.id, async (signal, setStage) => {
+      try {
+        return await pipeline.execute(searchRequest, signal, setStage);
+      } finally {
+        release();
+      }
+    });
+    handedOff = true;
+    return reply.code(202).send({
       jobId: job.id,
       mode: job.mode,
       status: job.status,
       createdAt: job.createdAt,
-        pollPath: `/api/search/jobs/${job.id}`,
-      });
-    } catch (error) {
-      if (!handedOff) releaseSearch();
-      request.log.warn(safeErrorFields(error), 'Search job creation failed');
-      return sendError(reply, error);
-    }
+      pollPath: `/api/search/jobs/${job.id}`,
+    });
+  } catch (error) {
+    if (releaseSearch && !handedOff) releaseSearch();
+    request.log.warn(safeErrorFields(error), 'Search job creation failed');
+    return sendError(reply, error);
+  }
 });
-
 app.get<{ Params: { id: string } }>('/api/search/jobs/:id', {
   config: { rateLimit: { max: 120, timeWindow: '1 minute' } },
 }, async (request, reply) => {
