@@ -299,7 +299,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   # Keep a tiny supervisor under the browser UID so the actual Xvfb exit code
   # is recorded even when the X server exits without writing stderr.
   launch_browser_session /bin/sh -c '
-    /usr/bin/Xvfb -keeptty -verbose 3 -logverbose 6 "$@" &
+    /usr/bin/Xvfb -verbose 3 -logverbose 6 "$@" &
     xvfb_pid=$!
     trap "kill -TERM $xvfb_pid 2>/dev/null || true" TERM INT
     wait "$xvfb_pid"
