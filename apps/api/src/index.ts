@@ -100,7 +100,7 @@ const BROWSER_ACCESS_TTL_MS = 5 * 60 * 1000;
 function loadBrowserHandoffSecret(): string {
   const configured = process.env.BROWSER_HANDOFF_TOKEN_SECRET;
   if (configured) return configured;
-  const secretPath = '/run/buywise/browser-handoff.key';
+  const secretPath = '/home/buywise/.browser-handoff.key';
   try {
     return existsSync(secretPath) ? readFileSync(secretPath, 'utf8').trim() : '';
   } catch {
@@ -674,7 +674,7 @@ app.get<{ Params: { id: string } }>('/api/search/jobs/:id/browser-access', {
   if (!job || !jobStore.canResume(id) || !Number.isFinite(handoffExpiryMs) || handoffExpiryMs <= Date.now()) {
     return reply.code(410).send({ error: 'Сеанс проверки магазина истёк. Запустите новый поиск.', code: 'browser_handoff_expired' });
   }
-  const secret = process.env.BROWSER_HANDOFF_TOKEN_SECRET;
+  const secret = loadBrowserHandoffSecret();
   if (!secret) {
     request.log.warn({ event: 'browser_handoff_secret_missing' }, 'Browser handoff access is not configured');
     return reply.code(503).send({ error: 'Окно проверки магазина временно недоступно.', code: 'browser_handoff_not_configured' });
@@ -692,7 +692,7 @@ app.get<{ Params: { id: string } }>('/api/search/jobs/:id/browser-access', {
 });
 
 app.get('/api/internal/browser-auth', async (request, reply) => {
-  const secret = process.env.BROWSER_HANDOFF_TOKEN_SECRET;
+  const secret = loadBrowserHandoffSecret();
   const token = cookieValue(request.headers.cookie, BROWSER_ACCESS_COOKIE);
   const allowed = Boolean(secret && verifyBrowserAccessTicket(token, secret));
   reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
