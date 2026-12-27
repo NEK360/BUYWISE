@@ -34,7 +34,6 @@ export BROWSER_ENABLED
 NGINX_CONFIG=/tmp/buywise-nginx.conf
 NGINX_TEMPLATE=/etc/buywise/nginx.conf.template
 BROWSER_RUNTIME_DIR="${BROWSER_RUNTIME_DIR:-/run/buywise}"
-BROWSER_PID=""
 XVFB_PID=""
 VNC_PID=""
 WEBSOCKIFY_PID=""
@@ -95,7 +94,7 @@ launch_browser_session() {
     echo "ERROR: BROWSER_ENABLED requires the root supervisor to isolate Chromium's UID" >&2
     return 1
   fi
-  exec setsid setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups -- \
+  exec setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups -- \
     env -i \
       HOME=/home/buywise-browser \
       USER=buywise-browser \
@@ -179,8 +178,55 @@ alive() {
   [ -n "$1" ] && kill -0 "$1" 2>/dev/null
 }
 
-browser_group_alive() {
-  [ -n "$BROWSER_PID" ] && /bin/kill -0 -- "-$BROWSER_PID" 2>/dev/null
+browser_user_processes_alive() {
+  [ "$BROWSER_ENABLED" = "true" ] || return 1
+  python3 - "$BROWSER_UID" <<'PY_BROWSER_ALIVE'
+import os
+import sys
+
+uid = int(sys.argv[1])
+for entry in os.listdir("/proc"):
+    if not entry.isdigit():
+        continue
+    try:
+        status = open(f"/proc/{entry}/status", encoding="utf-8").read()
+        uid_line = next(line for line in status.splitlines() if line.startswith("Uid:"))
+        process_uid = int(uid_line.split()[1])
+        state_line = next(line for line in status.splitlines() if line.startswith("State:"))
+        if process_uid == uid and state_line.split()[1] != "Z":
+            sys.exit(0)
+    except (OSError, StopIteration, ValueError):
+        continue
+sys.exit(1)
+PY_BROWSER_ALIVE
+}
+
+signal_browser_user_processes() {
+  [ "$BROWSER_ENABLED" = "true" ] || return 0
+  python3 - "$BROWSER_UID" "$1" <<'PY_BROWSER_SIGNAL'
+import os
+import signal
+import sys
+
+uid = int(sys.argv[1])
+signal_number = getattr(signal, sys.argv[2])
+for entry in os.listdir("/proc"):
+    if not entry.isdigit():
+        continue
+    try:
+        status = open(f"/proc/{entry}/status", encoding="utf-8").read()
+        uid_line = next(line for line in status.splitlines() if line.startswith("Uid:"))
+        process_uid = int(uid_line.split()[1])
+        state_line = next(line for line in status.splitlines() if line.startswith("State:"))
+        if process_uid == uid and state_line.split()[1] != "Z":
+            os.kill(int(entry), signal_number)
+    except (OSError, ProcessLookupError, PermissionError, StopIteration, ValueError):
+        continue
+PY_BROWSER_SIGNAL
+}
+
+chrome_cdp_ready() {
+  python3 -c 'import sys, urllib.request; urllib.request.urlopen("http://127.0.0.1:" + sys.argv[1] + "/json/version", timeout=2)' "$CHROME_CDP_PORT" >/dev/null 2>&1
 }
 
 stop_children() {
@@ -189,16 +235,16 @@ stop_children() {
 
   # Chromium owns a dedicated session/process group. Stop every renderer too,
   # not just the top-level browser PID.
-  if browser_group_alive; then /bin/kill -TERM -- "-$BROWSER_PID" 2>/dev/null || true; fi
+  signal_browser_user_processes SIGTERM || true
   for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID"; do
     if alive "$pid"; then kill -TERM "$pid" 2>/dev/null || true; fi
   done
 
   grace=0
-  while alive "$NGINX_PID" || alive "$API_PID" || alive "$MCP_PID" || alive "$WEBSOCKIFY_PID" || alive "$VNC_PID" || alive "$XVFB_PID" || browser_group_alive; do
+  while alive "$NGINX_PID" || alive "$API_PID" || alive "$MCP_PID" || alive "$WEBSOCKIFY_PID" || alive "$VNC_PID" || alive "$XVFB_PID" || browser_user_processes_alive; do
     grace=$((grace + 1))
     if [ "$grace" -ge 10 ]; then
-      if browser_group_alive; then /bin/kill -KILL -- "-$BROWSER_PID" 2>/dev/null || true; fi
+      signal_browser_user_processes SIGKILL || true
       for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID"; do
         if alive "$pid"; then kill -KILL "$pid" 2>/dev/null || true; fi
       done
@@ -207,7 +253,7 @@ stop_children() {
     sleep 1
   done
 
-  for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID" "$BROWSER_PID"; do
+  for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID"; do
     if [ -n "$pid" ]; then wait "$pid" 2>/dev/null || true; fi
   done
   exit "$code"
@@ -301,16 +347,10 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
     --user-data-dir="$BROWSER_PROFILE" \
     --window-size=1280,900 \
     about:blank >> "$BROWSER_LOG" 2>&1 &
-  BROWSER_PID=$!
 
   tries=0
   while [ "$tries" -lt 45 ]; do
-    if ! alive "$BROWSER_PID"; then
-      echo "ERROR: isolated Chromium process exited during startup" >&2
-      tail -n 100 "$BROWSER_LOG" >&2 || true
-      stop_children 1
-    fi
-    if python3 -c 'import sys, urllib.request; urllib.request.urlopen("http://127.0.0.1:" + sys.argv[1] + "/json/version", timeout=2)' "$CHROME_CDP_PORT" >/dev/null 2>&1; then break; fi
+    if chrome_cdp_ready; then break; fi
     tries=$((tries + 1))
     sleep 1
   done
@@ -366,7 +406,7 @@ fi
 
 echo "buywise-backend: ready (API/MCP app UID; Chrome/Xvfb/VNC isolated browser UID; CDP/VNC loopback-only; Nginx public)"
 while alive "$NGINX_PID" && alive "$API_PID" && alive "$MCP_PID"; do
-  if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! alive "$BROWSER_PID"; }; then
+  if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! chrome_cdp_ready; }; then
     echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2
     stop_children 1
   fi
