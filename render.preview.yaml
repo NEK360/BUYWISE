@@ -2,14 +2,6 @@
 # This file is deployed as a separate Render Blueprint; it never reconfigures
 # the existing buywise-api or buywise-web services.
 services:
-  - type: keyvalue
-    name: buywise-preview-quota
-    plan: free
-    region: frankfurt
-    maxmemoryPolicy: noeviction
-    persistenceMode: off
-    ipAllowList: []
-
   - type: web
     name: buywise-preview-api
     runtime: docker
@@ -30,13 +22,6 @@ services:
         value: "true"
       - key: LOG_LEVEL
         value: info
-      - key: REDIS_URL
-        fromService:
-          type: keyvalue
-          name: buywise-preview-quota
-          property: connectionString
-      - key: GUEST_QUOTA_HMAC_SECRET
-        generateValue: true
       - key: BROWSER_ENABLED
         value: "true"
       - key: BROWSER_ACCESS_PASSWORD
