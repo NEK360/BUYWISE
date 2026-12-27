@@ -55,7 +55,6 @@ services:
   - type: web
     name: buywise-preview-web
     runtime: static
-    region: frankfurt
     buildCommand: npm ci && npm run build --workspace @buywise/web
     staticPublishPath: apps/web/dist
     autoDeployTrigger: off
