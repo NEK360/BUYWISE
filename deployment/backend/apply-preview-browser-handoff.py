@@ -198,6 +198,7 @@ wb_replacement = '''async def render(url: str, extract_js: str, want: str) -> di
             return cached
 
         reopened = False
+        navigation_attempt = 0
         note: dict[str, Any] = {}
         while True:
             await _gap()
@@ -210,19 +211,8 @@ wb_replacement = '''async def render(url: str, extract_js: str, want: str) -> di
                         "challenge_type": match.challenge_type,
                         "challenge_reason": match.reason,
                     }
-                attempt = 0
-                while True:
-                    try:
-                        probe = await _wait_ready(page, want, url)
-                        raw = await asyncio.wait_for(page.evaluate(extract_js), timeout=30.0)
-                        break
-                    except PlaywrightError as exc:
-                        # Re-read only the same owned page when WB reloads during
-                        # its automatic browser check; never retry a CAPTCHA.
-                        if attempt or "Execution context was destroyed, most likely because of a navigation" not in str(exc):
-                            raise
-                        attempt += 1
-                        log_event("wb_dom.navigation_retry", attempt=attempt)
+                probe = await _wait_ready(page, want, url)
+                raw = await asyncio.wait_for(page.evaluate(extract_js), timeout=30.0)
                 challenge_type = None
                 challenge_reason = None
                 if isinstance(raw, str):
@@ -255,6 +245,18 @@ wb_replacement = '''async def render(url: str, extract_js: str, want: str) -> di
                     challenge=lambda item: item.get("challenge_type"),
                     note_out=note,
                 )
+            except PlaywrightError as exc:
+                # A navigation destroys the old execution context. Reopen the
+                # same URL once so the new page is revalidated by open_page;
+                # never retry challenges, HTTP blocks, timeouts, or other errors.
+                if (
+                    navigation_attempt
+                    or "Execution context was destroyed, most likely because of a navigation" not in str(exc)
+                ):
+                    raise
+                navigation_attempt += 1
+                log_event("wb_dom.navigation_retry", attempt=navigation_attempt)
+                continue
             except NavBlocked as exc:
                 log_event("wb_dom.nav_blocked", status=exc.status)
                 if err := classify_nav_blocked(
