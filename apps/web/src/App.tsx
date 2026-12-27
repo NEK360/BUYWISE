@@ -62,7 +62,9 @@ function App() {
   const [result, setResult] = useState<SearchResult | null>(null);
   const [availableSources, setAvailableSources] = useState<string[]>([]);
   const [sourceInventoryError, setSourceInventoryError] = useState('');
-  const [photoSearchAvailable, setPhotoSearchAvailable] = useState(false);
+  // Photo search is free by policy. A temporary feature-status API failure
+  // must not turn it into a false subscription paywall.
+  const [photoSearchAvailable, setPhotoSearchAvailable] = useState(true);
   const [photoPaywallOpen, setPhotoPaywallOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -131,7 +133,7 @@ function App() {
     void apiFetch('/api/features').then(async (response) => {
       const data = await readApiJson<FeatureAccessSnapshot>(response, 'Статус функций не получен.');
       setPhotoSearchAvailable(data.features?.photo_search?.available === true);
-    }).catch(() => setPhotoSearchAvailable(false));
+    }).catch(() => setPhotoSearchAvailable(true));
     void apiFetch('/api/marketplaces').then(async (response) => {
       const data = await readApiJson<{ searchable?: unknown; error?: string }>(response, 'Не удалось обновить список площадок.');
       if (!response.ok || !Array.isArray(data.searchable) || data.searchable.some((source) => typeof source !== 'string')) {

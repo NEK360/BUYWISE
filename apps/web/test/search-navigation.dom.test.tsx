@@ -67,7 +67,7 @@ test('photo picker cancellation keeps text search editable and results can retur
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith('/api/features')) return jsonResponse({ features: { photo_search: { available: true } } });
+    if (url.endsWith('/api/features')) throw new Error('feature status temporarily unavailable');
     if (url.endsWith('/api/marketplaces')) return jsonResponse({ searchable: [] });
     if (url.endsWith('/api/search')) {
       return jsonResponse({
