@@ -241,6 +241,7 @@ test('upstream-truncated cards are not presented as a complete UI result', async
 
 // Keep last: it uses up the API's 12-per-minute search limit.
 test('hitting the rate limit is explained in Russian', async () => {
-  for (let i = 0; i < 13 && !/Слишком много|Too Many/.test(alertText()); i += 1) await search('наушники');
+  // The text-search route allows 20 requests per minute; the 21st must be rejected.
+  for (let i = 0; i < 21 && !/Слишком много|Too Many/.test(alertText()); i += 1) await search('наушники');
   assert.match(alertText(), /Слишком много запросов/);
 });
