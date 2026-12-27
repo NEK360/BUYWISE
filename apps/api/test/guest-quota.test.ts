@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GuestDailySearchLimiter } from '../src/search/guest-quota.ts';
+import { GuestSearchConcurrencyLimiter } from '../src/search/guest-search-concurrency.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -43,4 +44,46 @@ test('keeps guest quotas isolated by client IP', () => {
   }
   assert.equal(limiter.consume('203.0.113.12', start + 20).allowed, false);
   assert.equal(limiter.consume('203.0.113.13', start + 20).allowed, true);
+});
+
+
+test('allows at most two active searches per IP and releases capacity exactly once', () => {
+  const limiter = new GuestSearchConcurrencyLimiter(2);
+  const releaseFirst = limiter.tryAcquire('203.0.113.20');
+  const releaseSecond = limiter.tryAcquire('203.0.113.20');
+
+  assert.equal(typeof releaseFirst, 'function');
+  assert.equal(typeof releaseSecond, 'function');
+  assert.equal(limiter.activeCount('203.0.113.20'), 2);
+  assert.equal(limiter.tryAcquire('203.0.113.20'), null);
+
+  releaseFirst?.();
+  releaseFirst?.();
+  assert.equal(limiter.activeCount('203.0.113.20'), 1);
+
+  const releaseThird = limiter.tryAcquire('203.0.113.20');
+  assert.equal(typeof releaseThird, 'function');
+  assert.equal(limiter.activeCount('203.0.113.20'), 2);
+
+  releaseSecond?.();
+  releaseThird?.();
+  assert.equal(limiter.activeCount('203.0.113.20'), 0);
+});
+
+test('keeps active search capacity isolated by IP and rejects invalid configured limits', () => {
+  assert.throws(() => new GuestSearchConcurrencyLimiter(0), RangeError);
+  const limiter = new GuestSearchConcurrencyLimiter(2);
+  const releaseA = limiter.tryAcquire('203.0.113.21');
+  const releaseB = limiter.tryAcquire('203.0.113.21');
+  const releaseOtherIp = limiter.tryAcquire('203.0.113.22');
+
+  assert.equal(typeof releaseA, 'function');
+  assert.equal(typeof releaseB, 'function');
+  assert.equal(typeof releaseOtherIp, 'function');
+  assert.equal(limiter.tryAcquire('203.0.113.21'), null);
+  assert.equal(limiter.activeCount('203.0.113.22'), 1);
+
+  releaseA?.();
+  releaseB?.();
+  releaseOtherIp?.();
 });

@@ -14,6 +14,7 @@ import { diagnosticSource } from './search/diagnostics.js';
 import { installSafeErrorHandler, SafeFastifyLogController, safeErrorSerializer, safeErrorType, safeRequestSerializer } from './safe-error-handler.js';
 import { JobStore, runSearchJob } from './search/jobs.js';
 import { GuestDailySearchLimiter } from './search/guest-quota.js';
+import { GuestSearchConcurrencyLimiter } from './search/guest-search-concurrency.js';
 import { canAccessFeature, featureAccessSnapshot } from './search/entitlements.js';
 import { resolveMarketplaceUrl, unsupportedUrlError } from './search/link.js';
 import { normalizeCompareSources, normalizeOfferVerification, parseVerifyOfferInput } from './search/sourceTools.js';
@@ -117,6 +118,7 @@ await app.register(rateLimit, { global: false });
 // uses a small in-process rolling window on the current single-instance free
 // deployment; a Render restart resets it. Durable cross-instance quota needs Redis.
 const guestDailySearchLimit = new GuestDailySearchLimiter();
+const guestSearchConcurrencyLimit = new GuestSearchConcurrencyLimiter(2);
 
 function enforceGuestDailySearchLimit(
   request: import('fastify').FastifyRequest,
@@ -137,6 +139,29 @@ function enforceGuestDailySearchLimit(
       retryAfterSeconds: result.retryAfterSeconds,
     });
   return false;
+}
+
+function acquireGuestSearchPermit(
+  request: import('fastify').FastifyRequest,
+  reply: import('fastify').FastifyReply,
+): (() => void) | null {
+  const release = guestSearchConcurrencyLimit.tryAcquire(request.ip);
+  if (!release) {
+    reply
+      .code(429)
+      .header('Retry-After', '2')
+      .send({
+        error: 'У вас уже выполняются два поиска. Дождитесь завершения одного из них.',
+        code: 'guest_concurrent_search_limit',
+        limit: 2,
+      });
+    return null;
+  }
+  if (!enforceGuestDailySearchLimit(request, reply)) {
+    release();
+    return null;
+  }
+  return release;
 }
 
 registerImageProxy(app);
@@ -165,8 +190,10 @@ app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-of
   if (!marketplace.configured) {
     return reply.code(503).send({ error: 'MCP-поиск не настроен.', code: 'mcp_not_configured' });
   }
-  if (!enforceGuestDailySearchLimit(request, reply)) return;
+  const releaseSearch = acquireGuestSearchPermit(request, reply);
+  if (!releaseSearch) return;
 
+  try {
   // Match the MCP client's two-call concurrency ceiling. Batching avoids
   // filling its 15-second waiter queue when a cart contains many items.
   const results: Array<{
@@ -214,6 +241,9 @@ app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-of
   }
 
   return reply.send({ source, checkedAt: new Date().toISOString(), items: results });
+  } finally {
+    releaseSearch();
+  }
 });
 
 if (existsSync(webDist)) {
@@ -341,7 +371,8 @@ app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }
   } catch (error) {
     return sendError(reply, error);
   }
-  if (!enforceGuestDailySearchLimit(request, reply)) return;
+  const releaseSearch = acquireGuestSearchPermit(request, reply);
+  if (!releaseSearch) return;
   try {
     const result = await pipeline.executeText({
       mode: 'text',
@@ -374,6 +405,8 @@ app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }
   } catch (error) {
     request.log.warn(safeErrorFields(error), 'Marketplace search failed');
     return sendError(reply, error);
+  } finally {
+    releaseSearch();
   }
 });
 
@@ -392,9 +425,14 @@ app.post<{ Body: { url?: unknown; sources?: unknown; inStockOnly?: unknown } }>(
   try {
     const url = parseLinkUrl(request.body?.url);
     const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
-    if (!enforceGuestDailySearchLimit(request, reply)) return;
-    const result = await pipeline.executeLink({ mode: 'link', url, ...options });
-    return reply.send(result);
+    const releaseSearch = acquireGuestSearchPermit(request, reply);
+    if (!releaseSearch) return;
+    try {
+      const result = await pipeline.executeLink({ mode: 'link', url, ...options });
+      return reply.send(result);
+    } finally {
+      releaseSearch();
+    }
   } catch (error) {
     request.log.warn(safeErrorFields(error), 'Link search failed');
     return sendError(reply, error);
@@ -419,9 +457,14 @@ app.post<{ Body: { code?: unknown; storeHint?: unknown; sources?: unknown; inSto
     }
     const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
     const storeHint = parseStoreHint(request.body?.storeHint);
-    if (!enforceGuestDailySearchLimit(request, reply)) return;
-    const result = await pipeline.executeCode({ mode: 'sku', code, storeHint, ...options });
-    return reply.send(result);
+    const releaseSearch = acquireGuestSearchPermit(request, reply);
+    if (!releaseSearch) return;
+    try {
+      const result = await pipeline.executeCode({ mode: 'sku', code, storeHint, ...options });
+      return reply.send(result);
+    } finally {
+      releaseSearch();
+    }
   } catch (error) {
     request.log.warn(safeErrorFields(error), 'Code search failed');
     return sendError(reply, error);
@@ -440,9 +483,14 @@ app.post<{ Body: { imageBase64?: unknown; imageMimeType?: unknown; sources?: unk
   try {
     const image = validateVisionImage(request.body?.imageBase64, request.body?.imageMimeType);
     const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
-    if (!enforceGuestDailySearchLimit(request, reply)) return;
-    const result = await pipeline.executePhoto({ mode: 'photo', imageBase64: image.base64, imageMimeType: image.mimeType, ...options });
-    return reply.send(result);
+    const releaseSearch = acquireGuestSearchPermit(request, reply);
+    if (!releaseSearch) return;
+    try {
+      const result = await pipeline.executePhoto({ mode: 'photo', imageBase64: image.base64, imageMimeType: image.mimeType, ...options });
+      return reply.send(result);
+    } finally {
+      releaseSearch();
+    }
   } catch (error) {
     request.log.warn(safeErrorFields(error), 'Photo search failed');
     return sendError(reply, error);
@@ -495,20 +543,31 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
   try {
     const searchRequest = parseJobRequest(body);
     pipeline.assertRunnable(searchRequest.mode);
-    if (!enforceGuestDailySearchLimit(request, reply)) return;
-    const job = jobStore.create(searchRequest.mode);
-    runSearchJob(jobStore, job.id, (signal, setStage) => pipeline.execute(searchRequest, signal, setStage));
-    return reply.code(202).send({
+    const releaseSearch = acquireGuestSearchPermit(request, reply);
+    if (!releaseSearch) return;
+    let handedOff = false;
+    try {
+      const job = jobStore.create(searchRequest.mode);
+      runSearchJob(jobStore, job.id, async (signal, setStage) => {
+        try {
+          return await pipeline.execute(searchRequest, signal, setStage);
+        } finally {
+          releaseSearch();
+        }
+      });
+      handedOff = true;
+      return reply.code(202).send({
       jobId: job.id,
       mode: job.mode,
       status: job.status,
       createdAt: job.createdAt,
-      pollPath: `/api/search/jobs/${job.id}`,
-    });
-  } catch (error) {
-    request.log.warn(safeErrorFields(error), 'Search job creation failed');
-    return sendError(reply, error);
-  }
+        pollPath: `/api/search/jobs/${job.id}`,
+      });
+    } catch (error) {
+      if (!handedOff) releaseSearch();
+      request.log.warn(safeErrorFields(error), 'Search job creation failed');
+      return sendError(reply, error);
+    }
 });
 
 app.get<{ Params: { id: string } }>('/api/search/jobs/:id', {
@@ -546,7 +605,8 @@ app.post<{ Body: { items?: unknown; sources?: unknown; inStockOnly?: unknown } }
   if (sources !== undefined && (!Array.isArray(sources) || sources.some((source) => typeof source !== 'string' || source.length > 80))) {
     return reply.code(400).send({ error: 'Некорректный список магазинов.', code: 'invalid_sources' });
   }
-  if (!enforceGuestDailySearchLimit(request, reply)) return;
+  const releaseSearch = acquireGuestSearchPermit(request, reply);
+  if (!releaseSearch) return;
   try {
     const payload = await marketplace.callTool('compare_basket', {
       items: normalizedItems,
@@ -568,6 +628,8 @@ app.post<{ Body: { items?: unknown; sources?: unknown; inStockOnly?: unknown } }
       error: marketplace.configured ? 'Не удалось сравнить корзину. Часть магазинов может быть недоступна; попробуйте ещё раз.' : 'MCP-поиск не настроен. Сравнение корзины доступно после подключения ru-marketplace-mcp.',
       code: marketplace.configured ? 'marketplace_unavailable' : 'mcp_not_configured',
     });
+  } finally {
+    releaseSearch();
   }
 });
 
