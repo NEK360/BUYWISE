@@ -229,7 +229,11 @@ MCP_BIN="${COMPARE_MCP_BIN:-compare-mcp}"
 API_CMD="${BUYWISE_API_CMD:-node apps/api/dist/index.js}"
 
 alive() {
-  [ -n "$1" ] && kill -0 "$1" 2>/dev/null
+  __alive_pid="$1"
+  case "$__alive_pid" in ''|*[!0-9]*) return 1 ;; esac
+  [ -r "/proc/$__alive_pid/status" ] || return 1
+  __alive_state="$(awk '$1 == "State:" { print $2; exit }' "/proc/$__alive_pid/status" 2>/dev/null)" || return 1
+  [ -n "$__alive_state" ] && [ "$__alive_state" != "Z" ] && [ "$__alive_state" != "X" ]
 }
 
 mcp_http_ready() {
