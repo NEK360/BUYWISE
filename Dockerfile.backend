@@ -82,6 +82,7 @@ COPY --from=mcp-builder --chown=buywise:buywise /opt/mcp/skills /opt/mcp/skills
 COPY deployment/backend/entrypoint.sh /usr/local/bin/buywise-backend-entrypoint
 COPY deployment/backend/buywise-chromium /usr/local/bin/buywise-chromium
 COPY deployment/backend/nginx.conf.template /etc/buywise/nginx.conf.template
+COPY deployment/backend/nginx-browser-worker.conf.template /etc/buywise/nginx-browser-worker.conf.template
 RUN chmod 0755 /usr/local/bin/buywise-backend-entrypoint /usr/local/bin/buywise-chromium \
  && mkdir -p /etc/buywise \
  && chown -R root:root /etc/buywise /usr/local/bin/buywise-backend-entrypoint /usr/local/bin/buywise-chromium \

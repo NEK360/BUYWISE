@@ -29,7 +29,12 @@ case "$BROWSER_ENABLED" in
   true|1|yes) BROWSER_ENABLED=true ;;
   *) BROWSER_ENABLED=false ;;
 esac
-export BROWSER_ENABLED
+BROWSER_WORKER_ONLY="${BROWSER_WORKER_ONLY:-false}"
+case "$BROWSER_WORKER_ONLY" in
+  true|1|yes) BROWSER_WORKER_ONLY=true ;;
+  *) BROWSER_WORKER_ONLY=false ;;
+esac
+export BROWSER_ENABLED BROWSER_WORKER_ONLY
 
 NGINX_CONFIG=/tmp/buywise-nginx.conf
 NGINX_TEMPLATE=/etc/buywise/nginx.conf.template
@@ -149,7 +154,11 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   # fresh incognito context and only one page may own the display at a time.
   export CHROME_ISOLATE_CONTEXTS=true
   export CHROME_SINGLE_BROWSER_SESSION=true
-  : "${BROWSER_ACCESS_PASSWORD:?ERROR: BROWSER_ACCESS_PASSWORD is required when BROWSER_ENABLED=true}"
+  if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
+    : "${BROWSER_AUTH_URL:?ERROR: BROWSER_AUTH_URL is required in browser-worker mode}"
+  else
+    : "${BROWSER_ACCESS_PASSWORD:?ERROR: BROWSER_ACCESS_PASSWORD is required when BROWSER_ENABLED=true}"
+  fi
   if [ "$(id -u)" -ne 0 ]; then
     echo "ERROR: BROWSER_ENABLED requires the root supervisor; refusing an unisolated browser launch" >&2
     exit 1
@@ -168,18 +177,22 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   chown root:www-data "$BROWSER_RUNTIME_DIR"
   chmod 0750 "$BROWSER_RUNTIME_DIR"
 
-  # Nginx workers can read the hash, but the API/browser users cannot.
-  printf '%s\n' "$BROWSER_ACCESS_PASSWORD" | htpasswd -ni -B buywise > "$BROWSER_RUNTIME_DIR/browser.htpasswd"
-  chown root:www-data "$BROWSER_RUNTIME_DIR/browser.htpasswd"
-  chmod 0640 "$BROWSER_RUNTIME_DIR/browser.htpasswd"
-  # Keep the ticket-signing key in a root-owned runtime file. Only the API
-  # UID can read it; the isolated browser UID and Nginx worker cannot.
-  python3 -c 'import secrets; print(secrets.token_urlsafe(48))' > /home/buywise-api/.browser-handoff.key
-  chown buywise-api:buywise /home/buywise-api/.browser-handoff.key
-  chmod 0400 /home/buywise-api/.browser-handoff.key
-  unset BROWSER_ACCESS_PASSWORD
+  if [ "$BROWSER_WORKER_ONLY" != "true" ]; then
+    # Nginx workers can read the hash, but the API/browser users cannot.
+    printf '%s\\n' "$BROWSER_ACCESS_PASSWORD" | htpasswd -ni -B buywise > "$BROWSER_RUNTIME_DIR/browser.htpasswd"
+    chown root:www-data "$BROWSER_RUNTIME_DIR/browser.htpasswd"
+    chmod 0640 "$BROWSER_RUNTIME_DIR/browser.htpasswd"
+    # Keep the ticket-signing key in a root-owned runtime file. Only the API
+    # UID can read it; the isolated browser UID and Nginx worker cannot.
+    python3 -c 'import secrets; print(secrets.token_urlsafe(48))' > /home/buywise-api/.browser-handoff.key
+    chown buywise-api:buywise /home/buywise-api/.browser-handoff.key
+    chmod 0400 /home/buywise-api/.browser-handoff.key
+    unset BROWSER_ACCESS_PASSWORD
+  else
+    unset BROWSER_ACCESS_PASSWORD || true
+  fi
 
-  # The noVNC tab is an authenticated viewer, not a durable session. Poll the
+  # The noVNC tab is an authenticated viewer, not a durable session.  # The noVNC tab is an authenticated viewer, not a durable session. Poll the
   # same job ticket so a completed/expired handoff unloads its WebSocket before
   # the single shared display can be assigned to another search.
   cat > /usr/share/novnc/buywise-session-guard.js <<'BUYWISE_GUARD'
@@ -223,7 +236,8 @@ BUYWISE_ENDED
     stop_children 1
   fi
 
-  cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_BROWSER'
+  if [ "$BROWSER_WORKER_ONLY" != "true" ]; then
+    cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_BROWSER'
     location = /browser { return 301 /browser/; }
     location = /_browser_auth {
       internal;
@@ -267,9 +281,11 @@ BUYWISE_ENDED
       index vnc.html;
     }
 NGINX_BROWSER
-  chown root:www-data "$BROWSER_RUNTIME_DIR/browser-locations.conf"
-  chmod 0640 "$BROWSER_RUNTIME_DIR/browser-locations.conf"
+    chown root:www-data "$BROWSER_RUNTIME_DIR/browser-locations.conf"
+    chmod 0640 "$BROWSER_RUNTIME_DIR/browser-locations.conf"
+  fi
 else
+  unset BROWSER_ACCESS_PASSWORD || trueelse
   unset BROWSER_ACCESS_PASSWORD || true
   export WB_DOM_FALLBACK=0
   cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_DISABLED'
@@ -567,35 +583,39 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   fi
 fi
 
-echo "buywise-backend: starting API on 127.0.0.1:$API_PORT as buywise"
-# Keep the tracked child PID attached to the Node process, not a shell wrapper.
-start_exec_as_api /bin/sh -c "exec $API_CMD" &
-API_PID=$!
-echo "buywise-backend: API process PID is $API_PID"
+if [ "$BROWSER_WORKER_ONLY" != "true" ]; then
+  echo "buywise-backend: starting API on 127.0.0.1:$API_PORT as buywise"
+  # Keep the tracked child PID attached to the Node process, not a shell wrapper.
+  start_exec_as_api /bin/sh -c "exec $API_CMD" &
+  API_PID=$!
+  echo "buywise-backend: API process PID is $API_PID"
 
-if [ "${BUYWISE_ENTRYPOINT_TEST_MODE:-false}" = "true" ]; then
-  echo "buywise-backend: isolated entrypoint test mode; skipping API readiness and Nginx"
-  while alive "$API_PID" && alive "$MCP_PID"; do sleep 1; done
-  stop_children 1
-fi
-
-# Wait for the API socket rather than failing on a transient launcher PID.
-tries=0
-while [ "$tries" -lt 45 ]; do
-  if api_http_ready; then break; fi
-  tries=$((tries + 1))
-  sleep 1
-done
-if [ "$tries" -ge 45 ]; then
-  echo "ERROR: API did not start listening within 45s" >&2
-  if [ -r "/proc/$API_PID/status" ]; then
-    echo "API tracked PID state:" >&2
-    sed -n '1,8p' "/proc/$API_PID/status" >&2 || true
+  if [ "${BUYWISE_ENTRYPOINT_TEST_MODE:-false}" = "true" ]; then
+    echo "buywise-backend: isolated entrypoint test mode; skipping API readiness and Nginx"
+    while alive "$API_PID" && alive "$MCP_PID"; do sleep 1; done
+    stop_children 1
   fi
-  ps -eo pid,ppid,stat,uid,args >&2 || true
-  stop_children 1
+
+  # Wait for the API socket rather than failing on a transient launcher PID.
+  tries=0
+  while [ "$tries" -lt 45 ]; do
+    if api_http_ready; then break; fi
+    tries=$((tries + 1))
+    sleep 1
+  done
+  if [ "$tries" -ge 45 ]; then
+    echo "ERROR: API did not start listening within 45s" >&2
+    if [ -r "/proc/$API_PID/status" ]; then
+      echo "API tracked PID state:" >&2
+      sed -n '1,8p' "/proc/$API_PID/status" >&2 || true
+    fi
+    ps -eo pid,ppid,stat,uid,args >&2 || true
+    stop_children 1
+  fi
+  echo "buywise-backend: API HTTP listener is ready on 127.0.0.1:$API_PORT"
+else
+  echo "buywise-backend: browser-worker mode; Node API is intentionally not started"
 fi
-echo "buywise-backend: API HTTP listener is ready on 127.0.0.1:$API_PORT"
 
 # Render may present a fresh writable /tmp at runtime even when these paths
 # existed in the image. Nginx's temp paths must be recreated by the supervisor.
@@ -603,7 +623,12 @@ mkdir -p /tmp/nginx/body /tmp/nginx/proxy /tmp/nginx/fastcgi /tmp/nginx/uwsgi /t
 chown -R www-data:www-data /tmp/nginx
 chmod 0700 /tmp/nginx /tmp/nginx/body /tmp/nginx/proxy /tmp/nginx/fastcgi /tmp/nginx/uwsgi /tmp/nginx/scgi
 
-envsubst '${PORT}' < "$NGINX_TEMPLATE" > "$NGINX_CONFIG"
+if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
+  : "${BROWSER_AUTH_URL:?ERROR: BROWSER_AUTH_URL is required in browser-worker mode}"
+  envsubst '${PORT} ${BROWSER_AUTH_URL}' < /etc/buywise/nginx-browser-worker.conf.template > "$NGINX_CONFIG"
+else
+  envsubst '${PORT}' < "$NGINX_TEMPLATE" > "$NGINX_CONFIG"
+fi
 echo "buywise-backend: starting public Nginx listener on 0.0.0.0:$PORT"
 nginx -c "$NGINX_CONFIG" -g 'daemon off;' &
 NGINX_PID=$!
@@ -613,7 +638,20 @@ if ! alive "$NGINX_PID"; then
   stop_children 1
 fi
 
-echo "buywise-backend: ready (API/MCP app UID; Chrome/Xvfb/VNC isolated browser UID; CDP/VNC loopback-only; Nginx public)"
+echo "buywise-backend: ready (MCP app UID; Chrome/Xvfb/VNC isolated browser UID; CDP/VNC loopback-only; Nginx public)"
+if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
+  while alive "$NGINX_PID" && mcp_http_ready; do
+    if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! chrome_cdp_ready; }; then
+      echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2
+      stop_children 1
+    fi
+    sleep 2
+  done
+  if ! alive "$NGINX_PID"; then echo "ERROR: Nginx exited" >&2
+  else echo "ERROR: MCP HTTP listener stopped responding" >&2
+  fi
+  stop_children 1
+fi
 while alive "$NGINX_PID" && api_http_ready && mcp_http_ready; do
   if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! chrome_cdp_ready; }; then
     echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2

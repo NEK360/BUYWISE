@@ -684,17 +684,30 @@ app.get<{ Params: { id: string } }>('/api/search/jobs/:id/browser-access', {
   const expiresAtMs = Math.min(now + BROWSER_ACCESS_TTL_MS, handoffExpiryMs);
   const maxAge = Math.max(1, Math.floor((expiresAtMs - now) / 1000));
   const ticket = createBrowserAccessTicket(id, expiresAtMs, secret);
+  const browserPublicUrl = process.env.BROWSER_PUBLIC_URL?.trim().replace(/\/+$/, '');
+  reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache').header('Referrer-Policy', 'no-referrer');
+  if (browserPublicUrl) {
+    let target: URL;
+    try {
+      target = new URL(browserPublicUrl);
+    } catch {
+      return reply.code(503).send({ error: 'Окно проверки магазина временно недоступно.', code: 'browser_handoff_not_configured' });
+    }
+    if (target.protocol !== 'https:') {
+      return reply.code(503).send({ error: 'Окно проверки магазина временно недоступно.', code: 'browser_handoff_not_configured' });
+    }
+    return reply.redirect(`${browserPublicUrl}/browser/access?ticket=${encodeURIComponent(ticket)}`, 302);
+  }
   const expiresAt = new Date(expiresAtMs).toUTCString();
-  reply
-    .header('Cache-Control', 'no-store')
-    .header('Pragma', 'no-cache')
-    .header('Set-Cookie', `${BROWSER_ACCESS_COOKIE}=${ticket}; Path=/; Max-Age=${maxAge}; Expires=${expiresAt}; HttpOnly; Secure; SameSite=Strict`);
+  reply.header('Set-Cookie', `${BROWSER_ACCESS_COOKIE}=${ticket}; Path=/; Max-Age=${maxAge}; Expires=${expiresAt}; HttpOnly; Secure; SameSite=Strict`);
   return reply.redirect('/browser/vnc.html?autoconnect=1&path=browser/websockify');
 });
 
 app.get('/api/internal/browser-auth', async (request, reply) => {
   const secret = loadBrowserHandoffSecret();
-  const token = cookieValue(request.headers.cookie, BROWSER_ACCESS_COOKIE);
+  const authorization = request.headers.authorization;
+  const bearer = authorization?.match(/^Bearer\\s+(.+)$/i)?.[1] ?? null;
+  const token = bearer || cookieValue(request.headers.cookie, BROWSER_ACCESS_COOKIE);
   const allowed = Boolean(secret && verifyBrowserAccessTicket(token, secret));
   reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
   if (!allowed) return reply.code(401).send();
