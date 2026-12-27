@@ -148,9 +148,9 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   chmod 0640 "$BROWSER_RUNTIME_DIR/browser.htpasswd"
   # Keep the ticket-signing key in a root-owned runtime file. Only the API
   # UID can read it; the isolated browser UID and Nginx worker cannot.
-  printf '%s' "$BROWSER_ACCESS_PASSWORD" > "$BROWSER_RUNTIME_DIR/browser-handoff.key"
-  chown root:buywise "$BROWSER_RUNTIME_DIR/browser-handoff.key"
-  chmod 0640 "$BROWSER_RUNTIME_DIR/browser-handoff.key"
+  printf '%s' "$BROWSER_ACCESS_PASSWORD" > /home/buywise/.browser-handoff.key
+  chown buywise:buywise /home/buywise/.browser-handoff.key
+  chmod 0400 /home/buywise/.browser-handoff.key
   unset BROWSER_ACCESS_PASSWORD
 
   cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_BROWSER'
