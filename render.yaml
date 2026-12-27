@@ -2,11 +2,17 @@
 #
 # Owner action: in the Render dashboard choose "New → Blueprint", connect
 # this repository; Render reads this file and creates the service below.
-# Do NOT add a payment method: the plan stays Free, so limit overflows pause
-# the service until the next month instead of generating charges.
-# Secrets are entered in the dashboard at creation time (sync: false) and
-# are never stored in Git.
+# API and guest-quota Key Value remain on Free plans. Free Key Value has no
+# disk persistence and can lose its data when Render restarts it.
+# Secrets are supplied only in Render Environment settings, never committed.
 services:
+  - type: keyvalue
+    name: buywise-guest-quota
+    plan: free
+    region: frankfurt
+    maxmemoryPolicy: noeviction
+    persistenceMode: off
+    ipAllowList: []
   - type: web
     name: buywise-api
     runtime: docker
@@ -33,7 +39,24 @@ services:
         value: "true"
       - key: LOG_LEVEL
         value: info
-      # Keep the free backend on anonymous HTTP-only sources; CDP/hybrid
-      # sources need a browser service and are deliberately excluded.
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: buywise-guest-quota
+          property: connectionString
+      - key: BROWSER_ENABLED
+        value: "true"
+      - key: BROWSER_ACCESS_PASSWORD
+        sync: false
+      - key: CHROME_CDP_HOST
+        value: 127.0.0.1
+      - key: CHROME_CDP_PORT
+        value: "9222"
+      - key: CHROME_HEADLESS
+        value: "0"
+      - key: WB_DOM_FALLBACK
+        value: "1"
+      # Every upstream source with text-search support; Cian real estate and
+      # non-searchable catalog-only sources are excluded.
       - key: MARKETPLACE_SOURCES
-        value: wildberries,yandex_market,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,vkusvill,globus,magnit,auchan,metro,lavka,uteka,zdravcity,eapteka,chitaigorod,domlenta,baucenter,maxidom,plati,ggsel,wmcentre,funpay,playerok
+        value: wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,plati,ggsel,wmcentre,funpay,playerok

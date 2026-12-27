@@ -1,0 +1,4 @@
+#!/bin/sh
+# Use Debian Chromium in the dedicated BUYWISE profile. Keep headed mode and
+# the browser sandbox; only move Chromium's shared-memory use to /tmp.
+exec /usr/bin/chromium --disable-dev-shm-usage --no-first-run --no-default-browser-check "$@"
