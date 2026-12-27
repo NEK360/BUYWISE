@@ -100,7 +100,7 @@ const BROWSER_ACCESS_TTL_MS = 5 * 60 * 1000;
 function loadBrowserHandoffSecret(): string {
   const configured = process.env.BROWSER_HANDOFF_TOKEN_SECRET;
   if (configured) return configured;
-  const secretPath = '/home/buywise/.browser-handoff.key';
+  const secretPath = '/home/buywise-api/.browser-handoff.key';
   try {
     return existsSync(secretPath) ? readFileSync(secretPath, 'utf8').trim() : '';
   } catch {
