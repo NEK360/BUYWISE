@@ -27,7 +27,7 @@ import { McpBusyError } from '../mcp.js';
 /** Minimal surface of the MCP marketplace client the pipeline depends on. */
 export interface MarketplaceCaller {
   readonly configured: boolean;
-  callTool(name: string, args: Record<string, unknown>, timeoutMs?: number, signal?: AbortSignal, handoffScopeId?: string): Promise<unknown>;
+  callTool(name: string, args: Record<string, unknown>, timeoutMs?: number, signal?: AbortSignal): Promise<unknown>;
 }
 
 const TEXT_TIMEOUT_MS = 100_000;
@@ -235,10 +235,10 @@ export class SearchPipeline {
   ): Promise<unknown> {
     if (!this.caller.configured) throw notConfiguredError();
     try {
-      const scopedArgs = handoffScopeId && ['compare_prices', 'compare_from_url', 'compare_basket'].includes(tool)
+      const scopedArgs = handoffScopeId && tool === 'compare_prices'
         ? { ...args, handoff_scope_id: handoffScopeId }
         : args;
-      return await this.caller.callTool(tool, scopedArgs, timeoutMs, signal, handoffScopeId);
+      return await this.caller.callTool(tool, scopedArgs, timeoutMs, signal);
     } catch (error) {
       if (error instanceof SearchPipelineError) throw error;
       if (signal?.aborted) throw error;
