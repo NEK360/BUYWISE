@@ -22,6 +22,9 @@ test('Render backend entrypoint forces WB API-only env into MCP and stops both c
   assert.ok(script.includes('setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups'));
   assert.match(script, /env -i/);
   assert.match(script, /--no-sandbox/);
+  assert.match(script, /launch_browser_session \/usr\/bin\/Xvfb/);
+  assert.match(script, /xauth -q -f "\$XAUTHORITY"/);
+  assert.doesNotMatch(script, /xvfb-run/, 'the supervisor must track Xvfb directly');
   assert.doesNotMatch(script, /Xvfb[^\\n]*-ac/, 'Xvfb must require its private Xauthority cookie');
   assert.match(script, /MCP could not attach to the supervised Chromium instance/);
   assert.match(script, /export WB_DOM_FALLBACK=1/);
