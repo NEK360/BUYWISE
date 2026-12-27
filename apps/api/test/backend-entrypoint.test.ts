@@ -14,6 +14,15 @@ test('Render backend entrypoint forces WB API-only env into MCP and stops both c
   const script = await readFile(entrypointPath, 'utf8');
   const required = ['export WB_TRANSPORT=api', 'export WB_API_MODE=web', 'export WB_DOM_FALLBACK=0'];
   const mcpStart = script.indexOf('echo "buywise-backend: starting MCP');
+  const browserStart = script.indexOf('launch_browser_session /usr/bin/chromium');
+  const apiStart = script.indexOf('launch_as_app "$API_CMD"');
+  assert.ok(browserStart > 0 && apiStart > browserStart, 'the isolated browser must start before the API');
+  assert.match(script, /setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups/);
+  assert.match(script, /env -i/);
+  assert.match(script, /--no-sandbox/);
+  assert.doesNotMatch(script, /Xvfb[^\\n]*-ac/, 'Xvfb must require its private Xauthority cookie');
+  assert.match(script, /MCP could not attach to the supervised Chromium instance/);
+  assert.match(script, /refusing a browser launch/);
   assert.ok(mcpStart > 0);
   for (const setting of required) {
     const position = script.indexOf(setting);
