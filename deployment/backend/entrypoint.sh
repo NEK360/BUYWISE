@@ -272,6 +272,9 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   XAUTHORITY=/home/buywise-browser/.Xauthority
   BROWSER_PROFILE=/home/buywise-browser/profile
   BROWSER_LOG=/home/buywise-browser/chromium.log
+  XVFB_LOG=/home/buywise-browser/xvfb.log
+  VNC_LOG=/home/buywise-browser/x11vnc.log
+  WEBSOCKIFY_LOG=/home/buywise-browser/websockify.log
   export CHROME_CDP_PORT
 
   install -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0600 /dev/null "$XAUTHORITY"
@@ -279,15 +282,18 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   launch_as_browser_user /usr/bin/xauth -f "$XAUTHORITY" add "$DISPLAY" . "$cookie"
   unset cookie
   install -d -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0700 "$BROWSER_PROFILE"
-  install -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0600 /dev/null "$BROWSER_LOG"
+  for log_file in "$BROWSER_LOG" "$XVFB_LOG" "$VNC_LOG" "$WEBSOCKIFY_LOG"; do
+    install -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0600 /dev/null "$log_file"
+  done
 
   echo "buywise-backend: starting private authenticated Xvfb display as buywise-browser"
-  launch_browser_session /usr/bin/Xvfb "$DISPLAY" -screen 0 1280x900x24 -nolisten tcp -noreset -auth "$XAUTHORITY" >/dev/null 2>&1 &
+  launch_browser_session /usr/bin/Xvfb "$DISPLAY" -screen 0 1280x900x24 -nolisten tcp -noreset -auth "$XAUTHORITY" >> "$XVFB_LOG" 2>&1 &
   XVFB_PID=$!
   tries=0
   while [ "$tries" -lt 30 ]; do
     if ! alive "$XVFB_PID"; then
       echo "ERROR: Xvfb exited during startup" >&2
+      tail -n 60 "$XVFB_LOG" >&2 || true
       stop_children 1
     fi
     if [ -S "/tmp/.X11-unix/X${DISPLAY#:}" ]; then break; fi
@@ -296,17 +302,20 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   done
   if [ "$tries" -ge 30 ]; then
     echo "ERROR: Xvfb did not create its display socket" >&2
+    tail -n 60 "$XVFB_LOG" >&2 || true
     stop_children 1
   fi
 
   echo "buywise-backend: starting loopback-only VNC bridge as buywise-browser"
-  launch_browser_session /usr/bin/x11vnc -display "$DISPLAY" -auth "$XAUTHORITY" -forever -shared -localhost -nopw -rfbport 5900 -quiet -noxdamage >/dev/null 2>&1 &
+  launch_browser_session /usr/bin/x11vnc -display "$DISPLAY" -auth "$XAUTHORITY" -forever -shared -localhost -nopw -rfbport 5900 -quiet -noxdamage >> "$VNC_LOG" 2>&1 &
   VNC_PID=$!
-  launch_browser_session /usr/bin/websockify --heartbeat=30 127.0.0.1:6080 127.0.0.1:5900 >/dev/null 2>&1 &
+  launch_browser_session /usr/bin/websockify --heartbeat=30 127.0.0.1:6080 127.0.0.1:5900 >> "$WEBSOCKIFY_LOG" 2>&1 &
   WEBSOCKIFY_PID=$!
   sleep 1
   if ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID"; then
     echo "ERROR: private VNC/browser bridge failed to start" >&2
+    tail -n 60 "$VNC_LOG" >&2 || true
+    tail -n 60 "$WEBSOCKIFY_LOG" >&2 || true
     stop_children 1
   fi
 fi
