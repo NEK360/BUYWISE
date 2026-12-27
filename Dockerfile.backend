@@ -30,6 +30,7 @@ WORKDIR /opt/mcp
 ARG UPSTREAM_MCP_SHA=029ae5c9ee89e912b6865bd3b3e9a661e89f9b97
 COPY patches/upstream-currency-provenance.patch /tmp/upstream-currency-provenance.patch
 COPY patches/upstream-currency-provenance.base-sha /tmp/upstream-currency-provenance.base-sha
+COPY deployment/backend/apply-preview-browser-handoff.py /tmp/apply-preview-browser-handoff.py
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
@@ -44,6 +45,7 @@ RUN apt-get update \
  && test "$patch_sha" = "7a12137ba5a93f72562da56faf044929965fd5e9dcf6118fa4b74585fa4e1dc8" \
  && git apply --check /tmp/upstream-currency-provenance.patch \
  && git apply /tmp/upstream-currency-provenance.patch \
+ && python /tmp/apply-preview-browser-handoff.py /opt/mcp \
  && git diff --check \
  && uv sync --all-packages --locked --no-dev
 FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
