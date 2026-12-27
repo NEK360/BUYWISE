@@ -142,6 +142,18 @@ export class JobStore {
     return this.jobs.has(id) ? id : null;
   }
 
+  /** Earliest live handoff expiry for this job; used to cap browser access tickets. */
+  getHandoffExpiry(id: string, now = Date.now()): string | null {
+    const record = this.jobs.get(id);
+    if (!record || record.view.status !== 'succeeded' || !record.view.result) return null;
+    const expiries = record.view.result.sourceOutcomes
+      .filter((outcome) => outcome.requiresUserAction === true && Boolean(outcome.handoffId))
+      .map((outcome) => Date.parse(outcome.handoffExpiresAt ?? ''))
+      .filter((expiresAt) => Number.isFinite(expiresAt) && expiresAt > now)
+      .sort((a, b) => a - b);
+    return expiries.length ? new Date(expiries[0]!).toISOString() : null;
+  }
+
   /** Resume only while a specific upstream browser handoff is still alive. */
   canResume(id: string, now = Date.now()): boolean {
     const record = this.jobs.get(id);
