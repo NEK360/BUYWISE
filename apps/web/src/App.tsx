@@ -1392,7 +1392,7 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
                     </div>
                   </div>
                   <div className="cart-buy-action">
-                    {safeUrl(item.offer.url) ? <a className="cart-buy-link" href={safeUrl(item.offer.url)!} target="_blank" rel="noopener noreferrer">Открыть товар <ExternalLink size={14} /></a> : <span className="cart-buy-link unavailable">Ссылка недоступна</span>}
+                    {safeUrl(item.offer.url) ? <a className="cart-buy-link" href={safeUrl(item.offer.url)!} target="_blank" rel="noopener noreferrer">Открыть в магазине <ExternalLink size={14} /></a> : <span className="cart-buy-link unavailable">Ссылка недоступна</span>}
                   </div>
                   <button className="icon-quiet remove-line" onClick={() => onRemove(key)} aria-label={`Удалить ${item.offer.title}`}><Trash2 size={17} /></button>
                 </article>;
