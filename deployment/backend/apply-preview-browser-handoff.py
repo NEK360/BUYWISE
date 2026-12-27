@@ -762,4 +762,194 @@ snapshot_path.write_text(
     encoding="utf-8",
 )
 
-print("BUYWISE scoped browser handoff patch applied.")
+
+# 5) The headed Preview exposes one physical VNC display. Do not mix browser
+# sessions on it: every open_page gets an isolated, ephemeral BrowserContext,
+# and the display lock is held for the complete page lifetime (including a
+# retained human challenge). A resumed handoff remains inside the same
+# open_page/context, while another job cannot replace the visible page.
+cdp = "packages/mcp-core/src/mcp_core/transport/chrome_cdp.py"
+replace_once(
+    cdp,
+    """@asynccontextmanager
+async def get_context() -> AsyncIterator[BrowserContext]:
+    \"\"\"Yield the profile's default context, cookies and all.\"\"\"
+    async with get_browser() as browser:
+        contexts = browser.contexts
+        if not contexts:
+            raise RuntimeError(f\"No browser contexts on CDP {CDP_URL}. Is Chrome running with --remote-debugging-port?\")
+        yield contexts[0]""",
+    """@asynccontextmanager
+async def get_context() -> AsyncIterator[BrowserContext]:
+    \"\"\"Yield a fresh non-persistent context for one owned page/session.\"\"\"
+    async with get_browser() as browser:
+        isolate = os.environ.get(\"CHROME_ISOLATE_CONTEXTS\", \"\").strip().lower() in {\"1\", \"true\", \"yes\"}
+        if isolate:
+            context = await browser.new_context()
+            try:
+                yield context
+            finally:
+                await context.close()
+            return
+        contexts = browser.contexts
+        if not contexts:
+            raise RuntimeError(f\"No browser contexts on CDP {CDP_URL}. Is Chrome running with --remote-debugging-port?\")
+        yield contexts[0]""",
+)
+
+replace_once(
+    cdp,
+    "# Main-document statuses that mean the navigation failed.",
+    """# BUYWISE Preview has one shared headed display. Hold this lock until the
+# owned page closes, including while a user completes a retained challenge.
+# This deliberately serializes browser fallback on the Free single-instance plan.
+_BUYWISE_BROWSER_PAGE_LOCK = asyncio.Lock()
+
+
+# Main-document statuses that mean the navigation failed.""",
+)
+
+replace_once(
+    cdp,
+    """        except _CdpConnectTimeout as attach_exc:
+            try:
+                page = await stack.enter_async_context(_raw_cdp_page(url, wait_ms, **page_options))""",
+    """        except _CdpConnectTimeout as attach_exc:
+            if os.environ.get(\"CHROME_ISOLATE_CONTEXTS\", \"\").strip().lower() in {\"1\", \"true\", \"yes\"}:
+                raise TransportDownError(
+                    \"Playwright could not attach to the isolated browser context; refusing the shared-profile raw-CDP fallback.\"
+                ) from attach_exc
+            try:
+                page = await stack.enter_async_context(_raw_cdp_page(url, wait_ms, **page_options))""",
+)
+
+replace_once(
+    cdp,
+    "async def open_page(\n    url: str,",
+    "async def _open_page_unlocked(\n    url: str,",
+)
+
+replace_once(
+    cdp,
+    "# END_BLOCK_OWNED_NAVIGATION",
+    """@asynccontextmanager
+async def open_page(
+    url: str,
+    wait_ms: int = 5000,
+    *,
+    allowed_hosts: Collection[str] | None,
+    navigation_timeout_ms: float | None = None,
+    ozon_windows_compat: bool = False,
+    wait_for_dom_parsed: bool = False,
+) -> AsyncIterator[PageLike]:
+    \"\"\"Open one page in the exclusive Preview display and isolated context.\"\"\"
+    args = {
+        \"wait_ms\": wait_ms,
+        \"allowed_hosts\": allowed_hosts,
+        \"navigation_timeout_ms\": navigation_timeout_ms,
+        \"ozon_windows_compat\": ozon_windows_compat,
+        \"wait_for_dom_parsed\": wait_for_dom_parsed,
+    }
+    single_session = os.environ.get(\"CHROME_SINGLE_BROWSER_SESSION\", \"\").strip().lower() in {\"1\", \"true\", \"yes\"}
+    if single_session:
+        async with _BUYWISE_BROWSER_PAGE_LOCK:
+            async with _open_page_unlocked(url, **args) as page:
+                yield page
+    else:
+        async with _open_page_unlocked(url, **args) as page:
+            yield page
+
+
+# END_BLOCK_OWNED_NAVIGATION""",
+)
+
+# Focused offline regressions: contexts are fresh and the one visible VNC
+# surface cannot be concurrently occupied by two unrelated browser requests.
+isolation_test = ROOT / "packages/mcp-core/tests/test_buywise_preview_browser_isolation.py"
+isolation_test.write_text(
+    '''from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from typing import Any
+
+import pytest
+
+from mcp_core.transport import chrome_cdp
+
+
+@pytest.mark.asyncio
+async def test_preview_get_context_creates_and_closes_a_fresh_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeContext:
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    class FakeBrowser:
+        def __init__(self) -> None:
+            self.contexts = [object()]
+            self.created: list[FakeContext] = []
+
+        async def new_context(self) -> FakeContext:
+            context = FakeContext()
+            self.created.append(context)
+            return context
+
+    browser = FakeBrowser()
+
+    @asynccontextmanager
+    async def fake_get_browser():
+        yield browser
+
+    monkeypatch.setattr(chrome_cdp, "get_browser", fake_get_browser)
+    monkeypatch.setenv("CHROME_ISOLATE_CONTEXTS", "true")
+
+    async with chrome_cdp.get_context() as first:
+        assert first is browser.created[0]
+        assert not first.closed
+    assert first.closed
+
+    async with chrome_cdp.get_context() as second:
+        assert second is browser.created[1]
+        assert second is not first
+        assert not second.closed
+    assert second.closed
+
+
+@pytest.mark.asyncio
+async def test_preview_serializes_all_open_pages_on_the_shared_vnc_display(monkeypatch: pytest.MonkeyPatch) -> None:
+    active = 0
+    peak = 0
+
+    @asynccontextmanager
+    async def fake_open_page(url: str, **_kwargs: Any):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        try:
+            yield object()
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(chrome_cdp, "_open_page_unlocked", fake_open_page)
+    monkeypatch.setenv("CHROME_SINGLE_BROWSER_SESSION", "true")
+
+    async def visit(path: str) -> None:
+        async with chrome_cdp.open_page(
+            f"https://shop.example/{path}",
+            wait_ms=0,
+            allowed_hosts={"shop.example"},
+        ):
+            await asyncio.sleep(0.02)
+
+    await asyncio.gather(visit("first"), visit("second"))
+    assert peak == 1
+    assert active == 0
+''',
+    encoding="utf-8",
+)
+
+print("BUYWISE scoped browser handoff and single-session isolation patch applied.")
+
