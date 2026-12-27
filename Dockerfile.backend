@@ -27,9 +27,25 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PROJECT_ENVIRONMENT=/opt/mcp/.venv \
     UV_PYTHON_DOWNLOADS=0
 WORKDIR /opt/mcp
-COPY vendor/ru-marketplace-mcp ./
-RUN uv sync --all-packages --frozen --no-dev
-
+ARG UPSTREAM_MCP_SHA=029ae5c9ee89e912b6865bd3b3e9a661e89f9b97
+COPY patches/upstream-currency-provenance.patch /tmp/upstream-currency-provenance.patch
+COPY patches/upstream-currency-provenance.base-sha /tmp/upstream-currency-provenance.base-sha
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && expected="$(tr -d '\\r\\n' < /tmp/upstream-currency-provenance.base-sha)" \
+ && test "$expected" = "$UPSTREAM_MCP_SHA" \
+ && git init . \
+ && git remote add origin https://github.com/NEK360/ru-marketplace-mcp.git \
+ && git fetch --depth 1 origin "$UPSTREAM_MCP_SHA" \
+ && git checkout --detach FETCH_HEAD \
+ && test "$(git rev-parse HEAD)" = "$UPSTREAM_MCP_SHA" \
+ && patch_sha="$(sha256sum /tmp/upstream-currency-provenance.patch | cut -d ' ' -f 1)" \
+ && test "$patch_sha" = "7a12137ba5a93f72562da56faf044929965fd5e9dcf6118fa4b74585fa4e1dc8" \
+ && git apply --check /tmp/upstream-currency-provenance.patch \
+ && git apply /tmp/upstream-currency-provenance.patch \
+ && git diff --check \
+ && uv sync --all-packages --locked --no-dev
 FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
