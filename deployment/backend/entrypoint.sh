@@ -57,7 +57,7 @@ fi
 launch_as_app() {
   command="$1"
   if [ "$(id -u)" -eq 0 ]; then
-    setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups -- /bin/sh -c "$command"
+    setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups --no-new-privs -- /bin/sh -c "$command"
   else
     /bin/sh -c "$command"
   fi
@@ -66,7 +66,7 @@ launch_as_app() {
 start_as_app() {
   command="$1"
   if [ "$(id -u)" -eq 0 ]; then
-    exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups -- /bin/sh -c "$command"
+    exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups --no-new-privs -- /bin/sh -c "$command"
   else
     exec /bin/sh -c "$command"
   fi
@@ -77,7 +77,7 @@ launch_as_browser_user() {
     echo "ERROR: BROWSER_ENABLED requires the root supervisor to isolate Chromium's UID" >&2
     return 1
   fi
-  setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups -- \
+  setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups --no-new-privs -- \
     env -i \
       HOME=/home/buywise-browser \
       USER=buywise-browser \
@@ -94,7 +94,7 @@ launch_browser_session() {
     echo "ERROR: BROWSER_ENABLED requires the root supervisor to isolate Chromium's UID" >&2
     return 1
   fi
-  exec setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups -- \
+  exec setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups --no-new-privs -- \
     env -i \
       HOME=/home/buywise-browser \
       USER=buywise-browser \
