@@ -330,8 +330,12 @@ function App() {
 
   function openBrowserVerification(jobId: string) {
     const url = apiUrl(`/api/search/jobs/${encodeURIComponent(jobId)}/browser-access`);
-    const opened = window.open(url, '_blank', 'noopener,noreferrer');
-    if (!opened) setToast('Разрешите всплывающее окно для подтверждения магазина.');
+    const opened = window.open(url, '_blank');
+    if (!opened) {
+      setToast('Разрешите всплывающее окно для подтверждения магазина.');
+      return;
+    }
+    opened.opener = null;
   }
 
   async function searchSimilarProducts(offer: Offer) {
