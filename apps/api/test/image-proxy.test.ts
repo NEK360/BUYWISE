@@ -48,15 +48,14 @@ test('API returns verified image bytes with browser cache and cross-origin resou
   }
 });
 
-test('a blocked CDN request retries once with only the CDN origin as Referer', async () => {
+test('Yandex image CDN receives the Market Referer on the first request', async () => {
   const referers: Array<string | null> = [];
   const fetcher: typeof fetch = async (_input, init) => {
     referers.push(new Headers(init?.headers).get('referer'));
-    if (referers.length === 1) return new Response(null, { status: 403 });
     return new Response(PNG, { status: 200, headers: { 'content-type': 'image/png' } });
   };
   const image = await fetchAllowedImage('https://avatars.mds.yandex.net/get-mpic/123/orig', fetcher);
-  assert.deepEqual(referers, [null, 'https://market.yandex.ru/']);
+  assert.deepEqual(referers, ['https://market.yandex.ru/']);
   assert.deepEqual(image.bytes, PNG);
 });
 
