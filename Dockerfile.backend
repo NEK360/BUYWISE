@@ -51,7 +51,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       dumb-init libstdc++6 ca-certificates util-linux xauth \
       chromium chromium-sandbox xvfb x11vnc novnc websockify nginx apache2-utils gettext-base fonts-liberation \
- && test -u /usr/lib/chromium/chrome-sandbox \
+ && chmod 0755 /usr/lib/chromium/chrome-sandbox \
+ && test ! -u /usr/lib/chromium/chrome-sandbox \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system buywise \
  && useradd --system --gid buywise --create-home --home-dir /home/buywise buywise \
