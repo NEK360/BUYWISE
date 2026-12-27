@@ -30,6 +30,8 @@ test('Render backend entrypoint forces WB API-only env into MCP and stops both c
   assert.match(script, /setpriv --reuid="\$BROWSER_UID".*--no-new-privs/s);
   assert.match(script, /\/usr\/bin\/Xvfb "\$DISPLAY"/);
   assert.match(script, /Xvfb readiness poll/);
+  assert.match(script, /alive\(\)[\s\S]*\/proc\/\$__alive_pid\/status/, 'PID liveness must be checked through procfs rather than signal permission');
+  assert.doesNotMatch(script, /kill -0/, 'root supervisor must not require CAP_KILL to observe the separate browser UID');
   assert.match(script, /xauth -q -f "\$XAUTHORITY"/);
   assert.doesNotMatch(script, /\/usr\/bin\/xvfb-run/, 'the supervisor must track Xvfb directly');
   assert.doesNotMatch(script, /Xvfb[^\\n]*-ac/, 'Xvfb must require its private Xauthority cookie');
