@@ -55,11 +55,10 @@ else
 fi
 
 launch_as_app() {
-  command="$1"
   if [ "$(id -u)" -eq 0 ]; then
-    setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups --no-new-privs -- /bin/sh -c "$command"
+    setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups --no-new-privs -- "$@"
   else
-    /bin/sh -c "$command"
+    "$@"
   fi
 }
 
@@ -362,7 +361,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
 
   # This only verifies/attaches to the already-running browser. The connector
   # wrapper refuses to spawn Chromium itself, including after an unexpected exit.
-  if ! launch_as_app "marketplace-mcp browser start" > "$BROWSER_RUNTIME_DIR/browser-start.log" 2>&1; then
+  if ! launch_as_app marketplace-mcp browser start > "$BROWSER_RUNTIME_DIR/browser-start.log" 2>&1; then
     echo "ERROR: MCP could not attach to the supervised Chromium instance" >&2
     tail -n 40 "$BROWSER_RUNTIME_DIR/browser-start.log" >&2 || true
     stop_children 1
