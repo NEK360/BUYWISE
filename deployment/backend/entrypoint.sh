@@ -1,5 +1,7 @@
 #!/bin/sh
-# BUYWISE free backend: loopback-only MCP/API/browser, public Nginx only.
+# BUYWISE backend supervisor.
+# API/MCP run as buywise; the no-sandbox Chromium experiment runs as a
+# separate buywise-browser UID with a clean environment and private X11 cookie.
 set -eu
 
 : "${MCP_HTTP_AUTH_TOKEN:?ERROR: MCP_HTTP_AUTH_TOKEN is required}"
@@ -28,26 +30,101 @@ case "$BROWSER_ENABLED" in
   *) BROWSER_ENABLED=false ;;
 esac
 export BROWSER_ENABLED
+
 NGINX_CONFIG=/tmp/buywise-nginx.conf
 NGINX_TEMPLATE=/etc/buywise/nginx.conf.template
 BROWSER_RUNTIME_DIR="${BROWSER_RUNTIME_DIR:-/run/buywise}"
+BROWSER_PID=""
+XVFB_PID=""
+VNC_PID=""
+WEBSOCKIFY_PID=""
+NGINX_PID=""
+MCP_PID=""
+API_PID=""
+
+if [ "$(id -u)" -eq 0 ]; then
+  APP_UID="$(id -u buywise)"
+  APP_GID="$(id -g buywise)"
+  BROWSER_UID="$(id -u buywise-browser)"
+  BROWSER_GID="$(id -g buywise-browser)"
+  export HOME=/home/buywise USER=buywise LOGNAME=buywise
+else
+  APP_UID="$(id -u)"
+  APP_GID="$(id -g)"
+  BROWSER_UID=""
+  BROWSER_GID=""
+fi
+
+launch_as_app() {
+  command="$1"
+  if [ "$(id -u)" -eq 0 ]; then
+    setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups -- /bin/sh -c "$command"
+  else
+    /bin/sh -c "$command"
+  fi
+}
+
+launch_as_browser_user() {
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "ERROR: BROWSER_ENABLED requires the root supervisor to isolate Chromium's UID" >&2
+    return 1
+  fi
+  setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups -- \
+    env -i \
+      HOME=/home/buywise-browser \
+      USER=buywise-browser \
+      LOGNAME=buywise-browser \
+      PATH=/usr/bin:/bin \
+      LANG=C.UTF-8 \
+      DISPLAY="$DISPLAY" \
+      XAUTHORITY=/home/buywise-browser/.Xauthority \
+      "$@"
+}
+
+launch_browser_session() {
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "ERROR: BROWSER_ENABLED requires the root supervisor to isolate Chromium's UID" >&2
+    return 1
+  fi
+  setsid setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups -- \
+    env -i \
+      HOME=/home/buywise-browser \
+      USER=buywise-browser \
+      LOGNAME=buywise-browser \
+      PATH=/usr/bin:/bin \
+      LANG=C.UTF-8 \
+      DISPLAY="$DISPLAY" \
+      XAUTHORITY=/home/buywise-browser/.Xauthority \
+      "$@"
+}
 
 mkdir -p "$BROWSER_RUNTIME_DIR"
 if [ "$BROWSER_ENABLED" = "true" ]; then
   : "${BROWSER_ACCESS_PASSWORD:?ERROR: BROWSER_ACCESS_PASSWORD is required when BROWSER_ENABLED=true}"
+  if [ "$(id -u)" -ne 0 ]; then
+    echo "ERROR: BROWSER_ENABLED requires the root supervisor; refusing an unisolated browser launch" >&2
+    exit 1
+  fi
+
   export CHROME_HEADLESS=0
   export CHROME_STEALTH=0
   export CHROME_CDP_HOST=127.0.0.1
   export CHROME_CDP_PORT="${CHROME_CDP_PORT:-9222}"
-  export CHROME_SCRAPING_PROFILE="${CHROME_SCRAPING_PROFILE:-/tmp/buywise-chrome-profile}"
+  export CHROME_SCRAPING_PROFILE=/home/buywise-browser/profile
   export CHROME_BINARY="${CHROME_BINARY:-/usr/local/bin/buywise-chromium}"
+  export DISPLAY="${DISPLAY:-:99}"
 
-  umask 077
-  mkdir -p "$CHROME_SCRAPING_PROFILE"
-  # htpasswd reads the secret on stdin; it is never passed in process argv.
-  printf '%s\n' "$BROWSER_ACCESS_PASSWORD" | htpasswd -ni -B buywise > /run/buywise/browser.htpasswd
-  chmod 0600 /run/buywise/browser.htpasswd
+  umask 027
+  mkdir -p "$BROWSER_RUNTIME_DIR"
+  chown root:www-data "$BROWSER_RUNTIME_DIR"
+  chmod 0750 "$BROWSER_RUNTIME_DIR"
+
+  # Nginx workers can read the hash, but the API/browser users cannot.
+  printf '%s\n' "$BROWSER_ACCESS_PASSWORD" | htpasswd -ni -B buywise > "$BROWSER_RUNTIME_DIR/browser.htpasswd"
+  chown root:www-data "$BROWSER_RUNTIME_DIR/browser.htpasswd"
+  chmod 0640 "$BROWSER_RUNTIME_DIR/browser.htpasswd"
   unset BROWSER_ACCESS_PASSWORD
+
   cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_BROWSER'
     location = /browser { return 301 /browser/; }
     location = /browser/websockify {
@@ -68,47 +145,51 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
       try_files $request_filename $request_filename/ =404;
     }
 NGINX_BROWSER
+  chown root:www-data "$BROWSER_RUNTIME_DIR/browser-locations.conf"
+  chmod 0640 "$BROWSER_RUNTIME_DIR/browser-locations.conf"
 else
+  unset BROWSER_ACCESS_PASSWORD || true
   export WB_DOM_FALLBACK=0
   cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_DISABLED'
     location ^~ /browser/ { return 404; }
     location = /browser { return 404; }
 NGINX_DISABLED
 fi
+
 if [ "$BROWSER_ENABLED" = "true" ]; then
   export WB_DOM_FALLBACK=1
-  echo "Wildberries forced to public API; Chrome/CDP fallback enabled" >&2
+  echo "Wildberries forced to public API; supervised isolated Chrome/CDP fallback enabled" >&2
 else
   echo "Wildberries forced to public API; Chrome/CDP fallback disabled" >&2
 fi
 
 MCP_BIN="${COMPARE_MCP_BIN:-compare-mcp}"
 API_CMD="${BUYWISE_API_CMD:-node apps/api/dist/index.js}"
-MCP_PID=""
-API_PID=""
-NGINX_PID=""
-XVFB_PID=""
-VNC_PID=""
-WEBSOCKIFY_PID=""
-
-if [ -z "${WEB_ORIGINS:-}" ]; then
-  echo "WARN: WEB_ORIGINS is unset - cross-origin browser calls will be blocked by CORS" >&2
-fi
 
 alive() {
   [ -n "$1" ] && kill -0 "$1" 2>/dev/null
 }
 
+browser_group_alive() {
+  [ -n "$BROWSER_PID" ] && /bin/kill -0 -- "-$BROWSER_PID" 2>/dev/null
+}
+
 stop_children() {
   code="$1"
   trap - TERM INT
+
+  # Chromium owns a dedicated session/process group. Stop every renderer too,
+  # not just the top-level browser PID.
+  if browser_group_alive; then /bin/kill -TERM -- "-$BROWSER_PID" 2>/dev/null || true; fi
   for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID"; do
     if alive "$pid"; then kill -TERM "$pid" 2>/dev/null || true; fi
   done
+
   grace=0
-  while alive "$NGINX_PID" || alive "$API_PID" || alive "$MCP_PID" || alive "$WEBSOCKIFY_PID" || alive "$VNC_PID" || alive "$XVFB_PID"; do
+  while alive "$NGINX_PID" || alive "$API_PID" || alive "$MCP_PID" || alive "$WEBSOCKIFY_PID" || alive "$VNC_PID" || alive "$XVFB_PID" || browser_group_alive; do
     grace=$((grace + 1))
     if [ "$grace" -ge 10 ]; then
+      if browser_group_alive; then /bin/kill -KILL -- "-$BROWSER_PID" 2>/dev/null || true; fi
       for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID"; do
         if alive "$pid"; then kill -KILL "$pid" 2>/dev/null || true; fi
       done
@@ -116,7 +197,8 @@ stop_children() {
     fi
     sleep 1
   done
-  for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID"; do
+
+  for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID" "$BROWSER_PID"; do
     if [ -n "$pid" ]; then wait "$pid" 2>/dev/null || true; fi
   done
   exit "$code"
@@ -128,9 +210,25 @@ on_signal() {
 }
 trap on_signal TERM INT
 
+if [ -z "${WEB_ORIGINS:-}" ]; then
+  echo "WARN: WEB_ORIGINS is unset - cross-origin browser calls will be blocked by CORS" >&2
+fi
+
 if [ "$BROWSER_ENABLED" = "true" ]; then
-  echo "buywise-backend: starting private Xvfb display"
-  Xvfb "$DISPLAY" -screen 0 1280x900x24 -nolisten tcp -noreset -ac &
+  XAUTHORITY=/home/buywise-browser/.Xauthority
+  BROWSER_PROFILE=/home/buywise-browser/profile
+  BROWSER_LOG=/home/buywise-browser/chromium.log
+  export CHROME_CDP_PORT
+
+  install -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0600 /dev/null "$XAUTHORITY"
+  cookie="$(mcookie)"
+  launch_as_browser_user /usr/bin/xauth -f "$XAUTHORITY" add "$DISPLAY" . "$cookie"
+  unset cookie
+  install -d -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0700 "$BROWSER_PROFILE"
+  install -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0600 /dev/null "$BROWSER_LOG"
+
+  echo "buywise-backend: starting private authenticated Xvfb display as buywise-browser"
+  launch_browser_session /usr/bin/Xvfb "$DISPLAY" -screen 0 1280x900x24 -nolisten tcp -noreset -auth "$XAUTHORITY" >/dev/null 2>&1 &
   XVFB_PID=$!
   tries=0
   while [ "$tries" -lt 30 ]; do
@@ -147,10 +245,10 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
     stop_children 1
   fi
 
-  echo "buywise-backend: starting loopback-only VNC bridge"
-  x11vnc -display "$DISPLAY" -forever -shared -localhost -nopw -rfbport 5900 -quiet -noxdamage &
+  echo "buywise-backend: starting loopback-only VNC bridge as buywise-browser"
+  launch_browser_session /usr/bin/x11vnc -display "$DISPLAY" -auth "$XAUTHORITY" -forever -shared -localhost -nopw -rfbport 5900 -quiet -noxdamage >/dev/null 2>&1 &
   VNC_PID=$!
-  websockify --heartbeat=30 127.0.0.1:6080 127.0.0.1:5900 &
+  launch_browser_session /usr/bin/websockify --heartbeat=30 127.0.0.1:6080 127.0.0.1:5900 >/dev/null 2>&1 &
   WEBSOCKIFY_PID=$!
   sleep 1
   if ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID"; then
@@ -159,9 +257,9 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   fi
 fi
 
-echo "buywise-backend: starting MCP on 127.0.0.1:$MCP_HTTP_PORT"
-# shellcheck disable=SC2086: intentional word splitting for test override
-$MCP_BIN &
+echo "buywise-backend: starting MCP on 127.0.0.1:$MCP_HTTP_PORT as buywise"
+# Both application processes receive the app environment, but never run as root.
+launch_as_app "$MCP_BIN" &
 MCP_PID=$!
 
 tries=0
@@ -180,36 +278,50 @@ if [ "$tries" -ge 45 ]; then
 fi
 
 if [ "$BROWSER_ENABLED" = "true" ]; then
-  echo "buywise-backend: starting headed Chrome; user login/challenges stay manual"
-  umask 077
-  : > /tmp/buywise-chromium.log
-  chmod 0600 /tmp/buywise-chromium.log
-  if ! marketplace-mcp browser start > /tmp/buywise-browser-start.log 2>&1; then
-    echo "ERROR: browser start failed" >&2
-    tail -n 25 /tmp/buywise-browser-start.log >&2 || true
-    if [ -s /tmp/buywise-chromium.log ]; then
-      echo "Chromium startup diagnostics (ephemeral, private):" >&2
-      tail -n 100 /tmp/buywise-chromium.log >&2 || true
-    else
-      echo "Chromium did not write diagnostics; check executable and profile permissions." >&2
-    fi
-    stop_children 1
-  fi
+  echo "buywise-backend: starting isolated headed Chromium with sandbox disabled by explicit experiment"
+  # This is intentionally NOT the API/MCP environment: only browser display,
+  # profile and basic runtime variables cross into the separate Linux UID.
+  launch_browser_session /usr/bin/chromium \
+    --no-sandbox \
+    --disable-dev-shm-usage \
+    --no-first-run \
+    --no-default-browser-check \
+    --disable-features=Translate \
+    --remote-debugging-address=127.0.0.1 \
+    --remote-debugging-port="$CHROME_CDP_PORT" \
+    --user-data-dir="$BROWSER_PROFILE" \
+    --window-size=1280,900 \
+    about:blank >> "$BROWSER_LOG" 2>&1 &
+  BROWSER_PID=$!
+
   tries=0
-  while [ "$tries" -lt 30 ]; do
-    if python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:9222/json/version", timeout=2)' >/dev/null 2>&1; then break; fi
+  while [ "$tries" -lt 45 ]; do
+    if ! alive "$BROWSER_PID"; then
+      echo "ERROR: isolated Chromium process exited during startup" >&2
+      tail -n 100 "$BROWSER_LOG" >&2 || true
+      stop_children 1
+    fi
+    if python3 -c 'import sys, urllib.request; urllib.request.urlopen("http://127.0.0.1:" + sys.argv[1] + "/json/version", timeout=2)' "$CHROME_CDP_PORT" >/dev/null 2>&1; then break; fi
     tries=$((tries + 1))
     sleep 1
   done
-  if [ "$tries" -ge 30 ]; then
-    echo "ERROR: Chrome CDP did not become ready on loopback" >&2
+  if [ "$tries" -ge 45 ]; then
+    echo "ERROR: isolated Chrome CDP did not become ready on loopback" >&2
+    tail -n 100 "$BROWSER_LOG" >&2 || true
+    stop_children 1
+  fi
+
+  # This only verifies/attaches to the already-running browser. The connector
+  # wrapper refuses to spawn Chromium itself, including after an unexpected exit.
+  if ! launch_as_app "marketplace-mcp browser start" > "$BROWSER_RUNTIME_DIR/browser-start.log" 2>&1; then
+    echo "ERROR: MCP could not attach to the supervised Chromium instance" >&2
+    tail -n 40 "$BROWSER_RUNTIME_DIR/browser-start.log" >&2 || true
     stop_children 1
   fi
 fi
 
-echo "buywise-backend: starting API on 127.0.0.1:$API_PORT"
-# shellcheck disable=SC2086: intentional word splitting for test override
-$API_CMD &
+echo "buywise-backend: starting API on 127.0.0.1:$API_PORT as buywise"
+launch_as_app "$API_CMD" &
 API_PID=$!
 
 if [ "${BUYWISE_ENTRYPOINT_TEST_MODE:-false}" = "true" ]; then
@@ -243,10 +355,10 @@ if ! alive "$NGINX_PID"; then
   stop_children 1
 fi
 
-echo "buywise-backend: ready (API/MCP/CDP/VNC loopback-only; Nginx is the only public listener)"
+echo "buywise-backend: ready (API/MCP app UID; Chrome/Xvfb/VNC isolated browser UID; CDP/VNC loopback-only; Nginx public)"
 while alive "$NGINX_PID" && alive "$API_PID" && alive "$MCP_PID"; do
-  if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID"; }; then
-    echo "ERROR: browser display or private bridge exited" >&2
+  if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! alive "$BROWSER_PID"; }; then
+    echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2
     stop_children 1
   fi
   sleep 2
