@@ -586,10 +586,10 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
     if (!releaseSearch) return;
 
     const release = releaseSearch;
-    const job = jobStore.create(searchRequest.mode);
+    const job = jobStore.create(searchRequest.mode, searchRequest);
     runSearchJob(jobStore, job.id, async (signal, setStage) => {
       try {
-        return await pipeline.execute(searchRequest, signal, setStage);
+        return await pipeline.execute(searchRequest, signal, setStage, job.id);
       } finally {
         release();
       }
@@ -614,6 +614,35 @@ app.get<{ Params: { id: string } }>('/api/search/jobs/:id', {
   const job = jobStore.get(request.params.id);
   if (!job) return reply.code(404).send({ error: 'Задача поиска не найдена или устарела.', code: 'job_not_found' });
   return reply.send(job);
+});
+
+app.post<{ Params: { id: string } }>('/api/search/jobs/:id/continue', {
+  config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
+}, async (request, reply) => {
+  const id = request.params.id;
+  const job = jobStore.get(id);
+  if (!job) return reply.code(404).send({ error: 'Задача поиска не найдена или устарела.', code: 'job_not_found' });
+  if (job.status !== 'succeeded') {
+    return reply.code(409).send({ error: 'Сначала дождитесь завершения текущего этапа поиска.', code: 'job_not_ready_to_resume' });
+  }
+  if (!jobStore.canResume(id)) {
+    return reply.code(409).send({
+      error: 'У этой задачи нет активной проверки человека. Запустите новый поиск, чтобы получить свежий сеанс.',
+      code: 'browser_handoff_not_available',
+    });
+  }
+  const originalRequest = jobStore.getRequest(id);
+  if (!originalRequest) {
+    return reply.code(410).send({ error: 'Исходный запрос поиска больше не сохранён. Запустите новый поиск.', code: 'job_request_expired' });
+  }
+  runSearchJob(jobStore, id, async (signal, setStage) =>
+    pipeline.execute(originalRequest, signal, setStage, job.id), true);
+  return reply.code(202).send({
+    jobId: id,
+    mode: job.mode,
+    status: 'running',
+    pollPath: `/api/search/jobs/${id}`,
+  });
 });
 
 app.delete<{ Params: { id: string } }>('/api/search/jobs/:id', {
