@@ -9,9 +9,11 @@ import { once } from 'node:events';
 import net from 'node:net';
 
 const entrypointPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../deployment/backend/entrypoint.sh');
+const browserLauncherPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../deployment/backend/buywise-chromium');
 
 test('Render backend entrypoint forces WB API-only env into MCP and stops both children cleanly', async () => {
   const script = await readFile(entrypointPath, 'utf8');
+  const browserLauncher = await readFile(browserLauncherPath, 'utf8');
   const required = ['export WB_TRANSPORT=api', 'export WB_API_MODE=web', 'export WB_DOM_FALLBACK=0'];
   const mcpStart = script.indexOf('echo "buywise-backend: starting MCP');
   const browserStart = script.indexOf('launch_browser_session /usr/bin/chromium');
@@ -22,7 +24,8 @@ test('Render backend entrypoint forces WB API-only env into MCP and stops both c
   assert.match(script, /--no-sandbox/);
   assert.doesNotMatch(script, /Xvfb[^\\n]*-ac/, 'Xvfb must require its private Xauthority cookie');
   assert.match(script, /MCP could not attach to the supervised Chromium instance/);
-  assert.match(script, /refusing a browser launch/);
+  assert.match(browserLauncher, /Refusing connector-side Chromium launch/);
+  assert.match(browserLauncher, /exit 126/);
   assert.ok(mcpStart > 0);
   for (const setting of required) {
     const position = script.indexOf(setting);
