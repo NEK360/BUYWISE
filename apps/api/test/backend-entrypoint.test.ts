@@ -19,7 +19,7 @@ test('Render backend entrypoint forces WB API-only env into MCP and stops both c
   const browserStart = script.indexOf('launch_browser_session /usr/bin/chromium');
   const apiStart = script.indexOf('start_as_app "$API_CMD"');
   assert.ok(browserStart > 0 && apiStart > browserStart, 'the isolated browser must start before the API');
-  assert.match(script, /setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups/);
+  assert.ok(script.includes('setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups'));
   assert.match(script, /env -i/);
   assert.match(script, /--no-sandbox/);
   assert.doesNotMatch(script, /Xvfb[^\\n]*-ac/, 'Xvfb must require its private Xauthority cookie');
