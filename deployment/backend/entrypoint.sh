@@ -45,8 +45,9 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   umask 077
   mkdir -p "$CHROME_SCRAPING_PROFILE"
   # htpasswd reads the secret on stdin; it is never passed in process argv.
-  printf '%s\n' "$BROWSER_ACCESS_PASSWORD" | htpasswd -ni -m buywise > /run/buywise/browser.htpasswd
+  printf '%s\n' "$BROWSER_ACCESS_PASSWORD" | htpasswd -ni -B buywise > /run/buywise/browser.htpasswd
   chmod 0600 /run/buywise/browser.htpasswd
+  unset BROWSER_ACCESS_PASSWORD
   cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_BROWSER'
     location = /browser { return 301 /browser/; }
     location = /browser/websockify {
