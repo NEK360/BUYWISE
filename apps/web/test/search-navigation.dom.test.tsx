@@ -69,6 +69,7 @@ test('photo picker cancellation keeps text search editable and results can retur
     const url = String(input);
     if (url.endsWith('/api/features')) throw new Error('feature status temporarily unavailable');
     if (url.endsWith('/api/marketplaces')) return jsonResponse({ searchable: [] });
+    if (url.endsWith('/api/search/jobs')) return new Response(JSON.stringify({ error: 'Job API not available in this fixture' }), { status: 404, headers: { 'content-type': 'application/json' } });
     if (url.endsWith('/api/search')) {
       return jsonResponse({
         mode: 'text',
