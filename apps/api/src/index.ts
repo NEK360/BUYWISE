@@ -133,7 +133,8 @@ function verifyBrowserAccessTicket(token: string | null, secret: string, now = D
   const parts = token.split('.');
   if (parts.length !== 3) return false;
   const [jobId, expiryText, signatureText] = parts;
-  if (!/^[0-9a-f-]{36}$/i.test(jobId ?? '') || !/^[0-9]{13}$/.test(expiryText ?? '') || !signatureText) return false;
+  if (typeof jobId !== 'string' || typeof expiryText !== 'string' || typeof signatureText !== 'string') return false;
+  if (!/^[0-9a-f-]{36}$/i.test(jobId) || !/^[0-9]{13}$/.test(expiryText) || !signatureText) return false;
   const expiresAt = Number(expiryText);
   if (!Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt - now > BROWSER_ACCESS_TTL_MS) return false;
   const payload = `${jobId}.${expiryText}`;
