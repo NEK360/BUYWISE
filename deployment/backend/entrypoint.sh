@@ -536,6 +536,12 @@ if [ "$tries" -ge 45 ]; then
 fi
 echo "buywise-backend: API HTTP listener is ready on 127.0.0.1:$API_PORT"
 
+# Render may present a fresh writable /tmp at runtime even when these paths
+# existed in the image. Nginx's temp paths must be recreated by the supervisor.
+mkdir -p /tmp/nginx/body /tmp/nginx/proxy /tmp/nginx/fastcgi /tmp/nginx/uwsgi /tmp/nginx/scgi
+chown -R www-data:www-data /tmp/nginx
+chmod 0700 /tmp/nginx /tmp/nginx/body /tmp/nginx/proxy /tmp/nginx/fastcgi /tmp/nginx/uwsgi /tmp/nginx/scgi
+
 envsubst '${PORT}' < "$NGINX_TEMPLATE" > "$NGINX_CONFIG"
 echo "buywise-backend: starting public Nginx listener on 0.0.0.0:$PORT"
 nginx -c "$NGINX_CONFIG" -g 'daemon off;' &
