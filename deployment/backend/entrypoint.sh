@@ -342,8 +342,24 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
       tail -n 80 "$XVFB_LOG" >&2 || true
       stop_children 1
     fi
-    if [ -S "/tmp/.X11-unix/X${DISPLAY#:}" ]; then break; fi
+    if [ -S "/tmp/.X11-unix/X${DISPLAY#:}" ]; then
+      echo "buywise-backend: Xvfb display socket is ready at /tmp/.X11-unix/X${DISPLAY#:}"
+      break
+    fi
     tries=$((tries + 1))
+    if [ "$((tries % 5))" -eq 0 ]; then
+      echo "buywise-backend: waiting for Xvfb socket (attempt=$tries/30 pid=$XVFB_PID)"
+      if [ -r "/proc/$XVFB_PID/stat" ]; then
+        printf 'Xvfb process state: '
+        awk '{print "state=" $3, "ppid=" $4}' "/proc/$XVFB_PID/stat" >&2 || true
+      else
+        echo "Xvfb process no longer has a /proc entry" >&2
+      fi
+      ls -ld /tmp/.X11-unix >&2 || true
+      ls -l "/tmp/.X11-unix/X${DISPLAY#:}" "/tmp/.X${DISPLAY#:}-lock" >&2 || true
+      tail -n 20 "$XVFB_LOG" >&2 || true
+      ps -eo pid,ppid,stat,uid,args >&2 || true
+    fi
     sleep 1
   done
   if [ "$tries" -ge 30 ]; then
