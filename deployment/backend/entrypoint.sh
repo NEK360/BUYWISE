@@ -30,8 +30,9 @@ esac
 export BROWSER_ENABLED
 NGINX_CONFIG=/tmp/buywise-nginx.conf
 NGINX_TEMPLATE=/etc/buywise/nginx.conf.template
+BROWSER_RUNTIME_DIR="${BROWSER_RUNTIME_DIR:-/run/buywise}"
 
-mkdir -p /run/buywise
+mkdir -p "$BROWSER_RUNTIME_DIR"
 if [ "$BROWSER_ENABLED" = "true" ]; then
   : "${BROWSER_ACCESS_PASSWORD:?ERROR: BROWSER_ACCESS_PASSWORD is required when BROWSER_ENABLED=true}"
   export CHROME_HEADLESS=0
@@ -46,7 +47,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   # htpasswd reads the secret on stdin; it is never passed in process argv.
   printf '%s\n' "$BROWSER_ACCESS_PASSWORD" | htpasswd -ni -m buywise > /run/buywise/browser.htpasswd
   chmod 0600 /run/buywise/browser.htpasswd
-  cat > /run/buywise/browser-locations.conf <<'NGINX_BROWSER'
+  cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_BROWSER'
     location = /browser { return 301 /browser/; }
     location = /browser/websockify {
       auth_basic "BUYWISE private browser";
@@ -68,14 +69,17 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
 NGINX_BROWSER
 else
   export WB_DOM_FALLBACK=0
-  cat > /run/buywise/browser-locations.conf <<'NGINX_DISABLED'
+  cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_DISABLED'
     location ^~ /browser/ { return 404; }
     location = /browser { return 404; }
 NGINX_DISABLED
 fi
-if [ "$BROWSER_ENABLED" = "true" ]; then export WB_DOM_FALLBACK=1; fi
-
-envsubst '${PORT}' < "$NGINX_TEMPLATE" > "$NGINX_CONFIG"
+if [ "$BROWSER_ENABLED" = "true" ]; then
+  export WB_DOM_FALLBACK=1
+  echo "Wildberries forced to public API; Chrome/CDP fallback enabled" >&2
+else
+  echo "Wildberries forced to public API; Chrome/CDP fallback disabled" >&2
+fi
 
 MCP_BIN="${COMPARE_MCP_BIN:-compare-mcp}"
 API_CMD="${BUYWISE_API_CMD:-node apps/api/dist/index.js}"
@@ -118,7 +122,7 @@ stop_children() {
 }
 
 on_signal() {
-  echo "buywise-backend: termination signal received; stopping children" >&2
+  echo "buywise-backend: termination signal received, stopping children" >&2
   stop_children 0
 }
 trap on_signal TERM INT
@@ -198,6 +202,12 @@ echo "buywise-backend: starting API on 127.0.0.1:$API_PORT"
 $API_CMD &
 API_PID=$!
 
+if [ "${BUYWISE_ENTRYPOINT_TEST_MODE:-false}" = "true" ]; then
+  echo "buywise-backend: isolated entrypoint test mode; skipping API readiness and Nginx"
+  while alive "$API_PID" && alive "$MCP_PID"; do sleep 1; done
+  stop_children 1
+fi
+
 tries=0
 while [ "$tries" -lt 45 ]; do
   if ! alive "$API_PID"; then
@@ -213,6 +223,7 @@ if [ "$tries" -ge 45 ]; then
   stop_children 1
 fi
 
+envsubst '${PORT}' < "$NGINX_TEMPLATE" > "$NGINX_CONFIG"
 echo "buywise-backend: starting public Nginx listener on 0.0.0.0:$PORT"
 nginx -c "$NGINX_CONFIG" -g 'daemon off;' &
 NGINX_PID=$!
