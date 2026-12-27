@@ -49,15 +49,22 @@ RUN apt-get update \
 FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      dumb-init libstdc++6 ca-certificates \
+      dumb-init libstdc++6 ca-certificates util-linux xauth \
       chromium chromium-sandbox xvfb x11vnc novnc websockify nginx apache2-utils gettext-base fonts-liberation \
  && test -u /usr/lib/chromium/chrome-sandbox \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system buywise \
  && useradd --system --gid buywise --create-home --home-dir /home/buywise buywise \
+ && groupadd --system buywise-browser \
+ && useradd --system --gid buywise-browser --create-home --home-dir /home/buywise-browser buywise-browser \
  && mkdir -p /run/buywise /tmp/.X11-unix /tmp/nginx/body /tmp/nginx/proxy /tmp/nginx/fastcgi /tmp/nginx/uwsgi /tmp/nginx/scgi \
  && chmod 1777 /tmp/.X11-unix \
- && chown -R buywise:buywise /run/buywise /tmp/nginx /home/buywise
+ && chown root:www-data /run/buywise \
+ && chmod 0750 /run/buywise \
+ && chown -R www-data:www-data /tmp/nginx \
+ && chown -R buywise:buywise /home/buywise \
+ && chown -R buywise-browser:buywise-browser /home/buywise-browser \
+ && chmod 0700 /home/buywise /home/buywise-browser
 
 COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
@@ -72,7 +79,9 @@ COPY deployment/backend/buywise-chromium /usr/local/bin/buywise-chromium
 COPY deployment/backend/nginx.conf.template /etc/buywise/nginx.conf.template
 RUN chmod 0755 /usr/local/bin/buywise-backend-entrypoint /usr/local/bin/buywise-chromium \
  && mkdir -p /etc/buywise \
- && chown -R buywise:buywise /etc/buywise
+ && chown -R root:root /etc/buywise /usr/local/bin/buywise-backend-entrypoint /usr/local/bin/buywise-chromium \
+ && chown -R buywise:buywise /app /opt/mcp \
+ && chmod -R o-rwx /app /opt/mcp
 
 ENV NODE_ENV=production \
     PATH="/opt/mcp/.venv/bin:$PATH" \
@@ -90,7 +99,9 @@ ENV NODE_ENV=production \
     CHROME_CDP_PORT=9222 \
     CHROME_HEADLESS=0 \
     CHROME_STEALTH=0 \
-    CHROME_SCRAPING_PROFILE=/tmp/buywise-chrome-profile
+    CHROME_SCRAPING_PROFILE=/home/buywise-browser/profile
 
-USER buywise
+# The root supervisor drops privileges before starting every application process.
+# Only it may launch the isolated browser user and the root-owned Nginx master.
+USER root
 ENTRYPOINT ["dumb-init", "--", "/usr/local/bin/buywise-backend-entrypoint"]
