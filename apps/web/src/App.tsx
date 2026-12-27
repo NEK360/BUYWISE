@@ -65,6 +65,8 @@ function App() {
   const [photoSearchAvailable, setPhotoSearchAvailable] = useState(false);
   const [photoPaywallOpen, setPhotoPaywallOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  // Ref lock is synchronous; React state alone can allow two same-tick submits.
+  const searchInFlightRef = useRef(false);
   const [error, setError] = useState('');
   const [cart, setCart] = useState<CartItem[]>(() => loadCart().map((item) => item.quantity === 1 ? item : { ...item, quantity: 1 }));
   const [favorites, setFavorites] = useState<Offer[]>(loadFavorites);
@@ -191,7 +193,7 @@ function App() {
     if (!similarContext) setSimilarSearch(null);
     const currentMode = suppliedMode ?? mode;
     const value = (suppliedValue ?? query).trim();
-    if (loading) return;
+    if (loading || searchInFlightRef.current) return;
     if (currentMode === 'photo' && !photoSearchAvailable) { setPhotoPaywallOpen(true); return; }
     if (currentMode === 'photo' && !image) { setError('Выберите фотографию в формате JPEG, PNG или WebP.'); return; }
     if (currentMode !== 'photo' && value.length < (currentMode === 'text' ? 2 : 3)) {
@@ -210,6 +212,7 @@ function App() {
       if (similarContext) { setResult(similarContext.previousResult); setSimilarSearch(null); }
       return;
     }
+    searchInFlightRef.current = true;
     setLoading(true); setError(''); setResult(null); setBasketResult(null);
     try {
       const request = buildSearchApiRequest({ mode: currentMode, value, imageBase64: image?.base64, imageMimeType: image?.mimeType, sources: selectedSources });
@@ -218,7 +221,11 @@ function App() {
       });
       const data = await readApiJson<SearchResult & { error?: string; message?: string }>(response, 'Сервис поиска сейчас недоступен.');
       // The rate limiter answers in English, so 429 gets its own text.
-      if (response.status === 429) throw new Error('Слишком много запросов подряд. Подождите минуту и повторите поиск.');
+      if (response.status === 429) {
+        const retryAfter = Number(response.headers.get('retry-after'));
+        const waitSeconds = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.ceil(retryAfter) : 60;
+        throw new Error(`Слишком много запросов подряд. Повторите поиск через ${waitSeconds} сек.`);
+      }
       if (!response.ok) throw new Error(data.error ?? data.message ?? 'Не удалось выполнить поиск.');
       if (!Array.isArray(data.offers)) throw new Error('Сервис вернул ответ без списка предложений.');
       const normalized: SearchResult = {
@@ -244,7 +251,7 @@ function App() {
     } catch (cause) {
       setError(searchFailureMessage(cause));
       if (similarContext) { setResult(similarContext.previousResult); setSimilarSearch(null); }
-    } finally { setLoading(false); }
+    } finally { searchInFlightRef.current = false; setLoading(false); }
   }
 
   async function searchSimilarProducts(offer: Offer) {
