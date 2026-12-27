@@ -286,6 +286,10 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
     install -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0600 /dev/null "$log_file"
   done
 
+  # Render can recreate /tmp for each instance start, so prepare the X11
+  # socket directory at runtime while still root. Xvfb itself remains isolated.
+  install -d -o root -g root -m 1777 /tmp/.X11-unix
+  echo "buywise-backend: prepared /tmp/.X11-unix (mode 1777)"
   echo "buywise-backend: starting private authenticated Xvfb display as buywise-browser"
   launch_browser_session /usr/bin/Xvfb "$DISPLAY" -screen 0 1280x900x24 -nolisten tcp -noreset -auth "$XAUTHORITY" >> "$XVFB_LOG" 2>&1 &
   XVFB_PID=$!
