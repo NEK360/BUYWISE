@@ -482,7 +482,7 @@ export class SearchPipeline {
     const effectiveSources = request.storeHint ? [request.storeHint] : request.sources;
     const grouped = await compareInSourceGroups({
       configured: this.caller.configured,
-      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal),
+      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal, handoffScopeId),
     }, { query: code, per_source_limit: 5, in_stock_only: request.inStockOnly === true, sort_by: 'price' }, effectiveSources, signal);
     const payload = requireCompareResponse(grouped.payload);
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
@@ -561,7 +561,7 @@ export class SearchPipeline {
     const photoUnderstanding = understandQuery(photoIntent.query, photoIntent.query, photoIntent.searchQuery, null);
     const grouped = await compareInSourceGroups({
       configured: this.caller.configured,
-      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal),
+      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal, handoffScopeId),
     }, { query: capUpstreamQuery(photoQuery), per_source_limit: 5, in_stock_only: request.inStockOnly === true, sort_by: 'price' }, request.sources, signal);
     const payload = requireCompareResponse(grouped.payload);
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
