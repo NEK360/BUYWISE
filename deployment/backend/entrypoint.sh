@@ -146,11 +146,24 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   printf '%s\n' "$BROWSER_ACCESS_PASSWORD" | htpasswd -ni -B buywise > "$BROWSER_RUNTIME_DIR/browser.htpasswd"
   chown root:www-data "$BROWSER_RUNTIME_DIR/browser.htpasswd"
   chmod 0640 "$BROWSER_RUNTIME_DIR/browser.htpasswd"
+  # The Node API signs short-lived per-job browser tickets. This secret is
+  # inherited by the API process only; launch_browser_session uses env -i.
+  export BROWSER_HANDOFF_TOKEN_SECRET="$BROWSER_ACCESS_PASSWORD"
   unset BROWSER_ACCESS_PASSWORD
 
   cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_BROWSER'
     location = /browser { return 301 /browser/; }
+    location = /_browser_auth {
+      internal;
+      proxy_pass http://127.0.0.1:3001/api/internal/browser-auth;
+      proxy_pass_request_body off;
+      proxy_set_header Content-Length "";
+      proxy_set_header Cookie $http_cookie;
+      proxy_set_header Host $host;
+    }
     location = /browser/websockify {
+      satisfy any;
+      auth_request /_browser_auth;
       auth_basic "BUYWISE private browser";
       auth_basic_user_file /run/buywise/browser.htpasswd;
       proxy_pass http://127.0.0.1:6080/websockify;
@@ -161,6 +174,8 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
       proxy_buffering off;
     }
     location ^~ /browser/ {
+      satisfy any;
+      auth_request /_browser_auth;
       auth_basic "BUYWISE private browser";
       auth_basic_user_file /run/buywise/browser.htpasswd;
       alias /usr/share/novnc/;
