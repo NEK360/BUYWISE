@@ -351,10 +351,10 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   echo "buywise-backend: Xvfb process PID is $XVFB_PID"
   tries=0
   while [ "$tries" -lt 30 ]; do
-    if ! alive "$XVFB_PID"; then
-      xvfb_status=unknown
-      if wait "$XVFB_PID"; then xvfb_status=0; else xvfb_status=$?; fi
-      echo "ERROR: Xvfb exited during startup (status=$xvfb_status)" >&2
+    echo "buywise-backend: Xvfb readiness poll (attempt=$((tries + 1))/30 pid=$XVFB_PID)" >&2
+    if ! kill -0 "$XVFB_PID" 2>/dev/null; then
+      echo "ERROR: tracked Xvfb PID is no longer alive" >&2
+      ps -eo pid,ppid,stat,uid,args >&2 || true
       echo "Xvfb log follows:" >&2
       tail -n 80 "$XVFB_LOG" >&2 || true
       stop_children 1
@@ -365,7 +365,6 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
     fi
     tries=$((tries + 1))
     if [ "$((tries % 5))" -eq 0 ]; then
-      echo "buywise-backend: waiting for Xvfb socket (attempt=$tries/30 pid=$XVFB_PID)"
       if [ -r "/proc/$XVFB_PID/stat" ]; then
         printf 'Xvfb process state: '
         awk '{print "state=" $3, "ppid=" $4}' "/proc/$XVFB_PID/stat" >&2 || true
