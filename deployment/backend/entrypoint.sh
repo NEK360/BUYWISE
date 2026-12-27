@@ -44,8 +44,11 @@ API_PID=""
 if [ "$(id -u)" -eq 0 ]; then
   APP_UID="$(id -u buywise)"
   APP_GID="$(id -g buywise)"
+  API_UID="$(id -u buywise-api)"
+  API_GID="$(id -g buywise-api)"
   BROWSER_UID="$(id -u buywise-browser)"
   BROWSER_GID="$(id -g buywise-browser)"
+  install -d -o "$API_UID" -g "$API_GID" -m 0700 /home/buywise-api/.cache /home/buywise-api/.local/share
   export HOME=/home/buywise USER=buywise LOGNAME=buywise
   export XDG_CACHE_HOME=/home/buywise/.cache
   export XDG_DATA_HOME=/home/buywise/.local/share
@@ -54,6 +57,8 @@ if [ "$(id -u)" -eq 0 ]; then
 else
   APP_UID="$(id -u)"
   APP_GID="$(id -g)"
+  API_UID="$APP_UID"
+  API_GID="$APP_GID"
   BROWSER_UID=""
   BROWSER_GID=""
 fi
@@ -80,6 +85,23 @@ start_as_app() {
 start_exec_as_app() {
   if [ "$(id -u)" -eq 0 ]; then
     exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups --no-new-privs -- "$@"
+  else
+    exec "$@"
+  fi
+}
+
+# The API gets a dedicated Linux UID so it alone can read its ticket-signing
+# key. MCP stays on the application UID, and Chromium stays isolated again.
+start_exec_as_api() {
+  if [ "$(id -u)" -eq 0 ]; then
+    exec setpriv --reuid="$API_UID" --regid="$API_GID" --clear-groups --no-new-privs -- \
+      /usr/bin/env \
+        HOME=/home/buywise-api \
+        USER=buywise-api \
+        LOGNAME=buywise-api \
+        XDG_CACHE_HOME=/home/buywise-api/.cache \
+        XDG_DATA_HOME=/home/buywise-api/.local/share \
+        "$@"
   else
     exec "$@"
   fi
@@ -148,9 +170,9 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   chmod 0640 "$BROWSER_RUNTIME_DIR/browser.htpasswd"
   # Keep the ticket-signing key in a root-owned runtime file. Only the API
   # UID can read it; the isolated browser UID and Nginx worker cannot.
-  python3 -c 'import secrets; print(secrets.token_urlsafe(48))' > /home/buywise/.browser-handoff.key
-  chown buywise:buywise /home/buywise/.browser-handoff.key
-  chmod 0400 /home/buywise/.browser-handoff.key
+  python3 -c 'import secrets; print(secrets.token_urlsafe(48))' > /home/buywise-api/.browser-handoff.key
+  chown buywise-api:buywise /home/buywise-api/.browser-handoff.key
+  chmod 0400 /home/buywise-api/.browser-handoff.key
   unset BROWSER_ACCESS_PASSWORD
 
   cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_BROWSER'
@@ -471,7 +493,7 @@ fi
 
 echo "buywise-backend: starting API on 127.0.0.1:$API_PORT as buywise"
 # Keep the tracked child PID attached to the Node process, not a shell wrapper.
-start_exec_as_app /bin/sh -c "exec $API_CMD" &
+start_exec_as_api /bin/sh -c "exec $API_CMD" &
 API_PID=$!
 echo "buywise-backend: API process PID is $API_PID"
 
