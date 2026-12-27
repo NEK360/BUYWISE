@@ -75,6 +75,16 @@ start_as_app() {
   fi
 }
 
+# Launch a long-running executable without an intermediate shell. This keeps
+# the tracked PID attached to the MCP process rather than a shell wrapper.
+start_exec_as_app() {
+  if [ "$(id -u)" -eq 0 ]; then
+    exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups --no-new-privs -- "$@"
+  else
+    exec "$@"
+  fi
+}
+
 launch_as_browser_user() {
   if [ "$(id -u)" -ne 0 ]; then
     echo "ERROR: BROWSER_ENABLED requires the root supervisor to isolate Chromium's UID" >&2
@@ -344,9 +354,17 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
 fi
 
 echo "buywise-backend: starting MCP on 127.0.0.1:$MCP_HTTP_PORT as buywise"
-# Both application processes receive the app environment, but never run as root.
-start_as_app "$MCP_BIN" &
+# Launch the Python console entrypoint directly: the supervisor tracks the
+# actual long-running process and cannot mistake a short-lived shell wrapper
+# for a stopped MCP server.
+if ! command -v "$MCP_BIN" >/dev/null 2>&1; then
+  echo "ERROR: MCP executable not found: $MCP_BIN" >&2
+  stop_children 1
+fi
+echo "buywise-backend: MCP executable resolved to $(command -v "$MCP_BIN")"
+start_exec_as_app "$MCP_BIN" &
 MCP_PID=$!
+echo "buywise-backend: MCP process PID is $MCP_PID"
 
 tries=0
 while [ "$tries" -lt 45 ]; do
