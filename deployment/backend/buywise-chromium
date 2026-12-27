@@ -1,8 +1,6 @@
 #!/bin/sh
-# Use Debian Chromium in the dedicated BUYWISE profile. Keep headed mode and
-# the browser sandbox; only move Chromium's shared-memory use to /tmp.
-# The upstream launcher suppresses child stdout/stderr, so preserve Chromium's
-# own diagnostics in a private, ephemeral file for startup failures.
-# Render's container policy rejects unprivileged user namespaces (EPERM).
-# Select Debian's installed setuid sandbox instead; keep seccomp-BPF enabled.
-exec /usr/bin/chromium --disable-dev-shm-usage --no-first-run --no-default-browser-check --disable-namespace-sandbox --enable-logging=stderr --v=0 "$@" >> /tmp/buywise-chromium.log 2>&1
+# Chromium is owned and launched by the root supervisor as buywise-browser.
+# MCP runs as the separate buywise API user and must never fall back to
+# launching a browser in its own security context or with its environment.
+echo "Refusing connector-side Chromium launch: browser supervisor owns the isolated browser process." >&2
+exit 126
