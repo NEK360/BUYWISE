@@ -13,7 +13,7 @@ const entrypointPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../.
 test('Render backend entrypoint forces WB API-only env into MCP and stops both children cleanly', async () => {
   const script = await readFile(entrypointPath, 'utf8');
   const required = ['export WB_TRANSPORT=api', 'export WB_API_MODE=web', 'export WB_DOM_FALLBACK=0'];
-  assert.match(script, /export MARKETPLACE_SOURCES="\\$\\{MARKETPLACE_SOURCES-\\}"/);
+  assert.ok(script.includes('export MARKETPLACE_SOURCES="${MARKETPLACE_SOURCES-}"'), 'empty marketplace selection must stay empty and mean all upstream sources');
   const mcpStart = script.indexOf('echo "buywise-backend: starting MCP');
   assert.ok(mcpStart > 0);
   for (const setting of required) {
@@ -82,7 +82,7 @@ setInterval(() => {}, 1000);
     child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
 
     const mcpExpected = `WB_MCP_CHILD_ENV=${JSON.stringify({ WB_TRANSPORT: 'api', WB_API_MODE: 'web', WB_DOM_FALLBACK: '0', MARKETPLACE_SOURCES: '' })}`;
-    const apiExpected = `WB_API_CHILD_ENV=${JSON.stringify({ WB_TRANSPORT: 'api', WB_API_MODE: 'web', WB_DOM_FALLBACK: '0' })}`;
+    const apiExpected = `WB_API_CHILD_ENV=${JSON.stringify({ WB_TRANSPORT: 'api', WB_API_MODE: 'web', WB_DOM_FALLBACK: '0', MARKETPLACE_SOURCES: '' })}`;
     const outputDeadline = Date.now() + 10_000;
     while ((!stdout.includes(mcpExpected) || !stdout.includes(apiExpected)) && Date.now() < outputDeadline && child.exitCode === null) {
       await new Promise((done) => setTimeout(done, 20));
