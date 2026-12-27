@@ -28,14 +28,19 @@ async function freePort(): Promise<number> {
   });
 }
 
-async function startTestServer(): Promise<{ base: string; stop: () => Promise<void> }> {
+async function startTestServer(options: { enforceGuestDailyQuota?: boolean } = {}): Promise<{ base: string; stop: () => Promise<void> }> {
   const port = await freePort();
   const child: ChildProcess = spawn(
     process.execPath,
     ['--import', 'tsx', 'src/index.ts'],
     {
       cwd: apiDir,
-      env: { ...process.env, API_PORT: String(port), LOG_LEVEL: 'silent' },
+      env: {
+        ...process.env,
+        API_PORT: String(port),
+        LOG_LEVEL: 'silent',
+        BUYWISE_TEST_DISABLE_GUEST_DAILY_QUOTA: options.enforceGuestDailyQuota ? 'false' : 'true',
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
@@ -165,7 +170,7 @@ test('photo and link search remain free, without a hidden expiry date', async ()
 
 
 test('guest daily search limit is shared across text and link search routes', async () => {
-  const { base, stop } = await startTestServer();
+  const { base, stop } = await startTestServer({ enforceGuestDailyQuota: true });
   try {
     for (let index = 0; index < 10; index += 1) {
       const isLink = index % 2 === 1;

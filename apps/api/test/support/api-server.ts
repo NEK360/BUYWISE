@@ -26,7 +26,9 @@ export async function startApi(env: Record<string, string>, options: { captureLo
     env: {
       ...process.env,
       MCP_URL: '', MCP_HTTP_AUTH_TOKEN: '', MCP_HTTP_TENANT_ID: '', DATABASE_URL: '', REDIS_URL: '',
-      ...env, API_PORT: String(port), LOG_LEVEL: captureLogs ? 'info' : 'silent',
+      ...env,
+      BUYWISE_TEST_DISABLE_GUEST_DAILY_QUOTA: env.BUYWISE_TEST_DISABLE_GUEST_DAILY_QUOTA ?? 'true',
+      API_PORT: String(port), LOG_LEVEL: captureLogs ? 'info' : 'silent',
     },
     stdio,
   });

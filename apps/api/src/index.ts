@@ -122,6 +122,9 @@ function enforceGuestDailySearchLimit(
   request: import('fastify').FastifyRequest,
   reply: import('fastify').FastifyReply,
 ): boolean {
+  // Test harnesses may opt out while they exercise unrelated route contracts.
+  // This flag is never set by Render or normal application startup.
+  if (process.env.BUYWISE_TEST_DISABLE_GUEST_DAILY_QUOTA === 'true') return true;
   const result = guestDailySearchLimit.consume(request.ip);
   if (result.allowed) return true;
   reply

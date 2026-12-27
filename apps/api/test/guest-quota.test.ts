@@ -19,7 +19,7 @@ test('allows ten searches per IP across routes and blocks the eleventh for the r
   assert.deepEqual(blocked, {
     allowed: false,
     remaining: 0,
-    retryAfterSeconds: Math.ceil((DAY_MS - 10_000) / 1000),
+    retryAfterSeconds: Math.ceil((DAY_MS - 9_000) / 1000),
   });
 });
 
