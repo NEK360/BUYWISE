@@ -33,7 +33,7 @@ COPY patches/upstream-currency-provenance.base-sha /tmp/upstream-currency-proven
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
- && expected="$(tr -d '\\r\\n' < /tmp/upstream-currency-provenance.base-sha)" \
+ && expected="$(tr -d '\r\n' < /tmp/upstream-currency-provenance.base-sha)" \
  && test "$expected" = "$UPSTREAM_MCP_SHA" \
  && git init . \
  && git remote add origin https://github.com/NEK360/ru-marketplace-mcp.git \
