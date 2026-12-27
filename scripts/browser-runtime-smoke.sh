@@ -56,6 +56,9 @@ test "$auth_status" = "200"
 
 docker exec "$CONTAINER" python3 - <<'PY'
 import json
+import os
+import pwd
+import stat
 import urllib.request
 
 with urllib.request.urlopen("http://127.0.0.1:9222/json/version", timeout=4) as response:
@@ -63,6 +66,60 @@ with urllib.request.urlopen("http://127.0.0.1:9222/json/version", timeout=4) as 
 assert response.status == 200
 assert "Browser" in payload
 print("Loopback CDP is ready:", payload.get("Browser", "unknown"))
+
+browser_uid = pwd.getpwnam("buywise-browser").pw_uid
+app_uid = pwd.getpwnam("buywise").pw_uid
+assert browser_uid != app_uid, "browser and API users must be different"
+
+def processes():
+    for item in os.listdir("/proc"):
+        if not item.isdigit():
+            continue
+        try:
+            root = f"/proc/{item}"
+            argv = open(f"{root}/cmdline", "rb").read().split(b"\\0")
+            argv = [part for part in argv if part]
+            status = open(f"{root}/status", encoding="utf-8").read()
+            uid_line = next(line for line in status.splitlines() if line.startswith("Uid:"))
+            uid = int(uid_line.split()[1])
+            yield int(item), uid, argv, root
+        except (OSError, StopIteration, ValueError):
+            continue
+
+all_processes = list(processes())
+chrome = next(
+    entry for entry in all_processes
+    if entry[1] == browser_uid
+    and any(b"--remote-debugging-port=9222" in arg for arg in entry[2])
+)
+api = next(
+    entry for entry in all_processes
+    if entry[1] == app_uid
+    and any(b"apps/api/dist/index.js" in arg for arg in entry[2])
+)
+mcp = next(
+    entry for entry in all_processes
+    if entry[1] == app_uid
+    and any(b"compare-mcp" in arg for arg in entry[2])
+)
+assert any(b"--no-sandbox" == arg for arg in chrome[2]), "approved experimental mode must be explicit"
+browser_env = open(f"{chrome[3]}/environ", "rb").read().split(b"\\0")
+assert not any(item.startswith(b"MCP_HTTP_AUTH_TOKEN=") for item in browser_env)
+assert not any(item.startswith(b"MCP_HTTP_TENANT_ID=") for item in browser_env)
+assert not any(item.startswith(b"BROWSER_ACCESS_PASSWORD=") for item in browser_env)
+assert api[1] == app_uid and mcp[1] == app_uid
+
+profile = "/home/buywise-browser/profile"
+authority = "/home/buywise-browser/.Xauthority"
+home_mode = stat.S_IMODE(os.stat("/home/buywise-browser").st_mode)
+profile_stat = os.stat(profile)
+authority_stat = os.stat(authority)
+assert home_mode == 0o700
+assert stat.S_IMODE(profile_stat.st_mode) == 0o700
+assert profile_stat.st_uid == browser_uid
+assert stat.S_IMODE(authority_stat.st_mode) == 0o600
+assert authority_stat.st_uid == browser_uid
+print("Isolation OK: browser UID differs from API/MCP; no API secrets in browser env; profile and X11 cookie are private.")
 PY
 
 published_ports="$(docker port "$CONTAINER")"
@@ -73,4 +130,4 @@ esac
 oom_killed="$(docker inspect -f '{{.State.OOMKilled}}' "$CONTAINER")"
 test "$oom_killed" = "false"
 docker stats --no-stream --format 'BUYWISE browser/API memory: {{.MemUsage}}; CPU: {{.CPUPerc}}' "$CONTAINER"
-echo "Protected noVNC route, private loopback CDP, API health and 512 MB runtime smoke passed."
+echo "Protected noVNC route, separate browser UID, private X11 profile, secret-free browser environment, loopback CDP and 512 MB runtime smoke passed."
