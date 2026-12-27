@@ -89,6 +89,13 @@ RUN chmod 0755 /usr/local/bin/buywise-backend-entrypoint /usr/local/bin/buywise-
  && chown -R buywise:buywise /app /opt/mcp \
  && chmod -R o-rwx /app /opt/mcp
 
+# Fail the image build on supervisor shell syntax errors or an invalid
+# standalone browser-worker Nginx configuration before any Preview deploy.
+RUN sh -n /usr/local/bin/buywise-backend-entrypoint \
+ && env PORT=10000 BROWSER_AUTH_URL=https://browser-auth.example.invalid/api/internal/browser-auth \
+      envsubst '${PORT} ${BROWSER_AUTH_URL}' < /etc/buywise/nginx-browser-worker.conf.template > /tmp/nginx-browser-worker-test.conf \
+ && nginx -t -c /tmp/nginx-browser-worker-test.conf
+
 ENV NODE_ENV=production \
     PATH="/opt/mcp/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
