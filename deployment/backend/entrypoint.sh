@@ -193,6 +193,10 @@ alive() {
   [ -n "$1" ] && kill -0 "$1" 2>/dev/null
 }
 
+mcp_http_ready() {
+  python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' 127.0.0.1 "$MCP_HTTP_PORT" 2>/dev/null
+}
+
 browser_user_processes_alive() {
   [ "$BROWSER_ENABLED" = "true" ] || return 1
   python3 - "$BROWSER_UID" <<'PY_BROWSER_ALIVE'
@@ -366,20 +370,25 @@ start_exec_as_app "$MCP_BIN" &
 MCP_PID=$!
 echo "buywise-backend: MCP process PID is $MCP_PID"
 
+# MCP imports the complete connector set before its HTTP listener opens.
+# Use the actual socket as the readiness signal; a short-lived launcher PID can
+# disappear before FastMCP has completed initialization.
 tries=0
 while [ "$tries" -lt 45 ]; do
-  if ! alive "$MCP_PID"; then
-    echo "ERROR: MCP process exited during startup" >&2
-    stop_children 1
-  fi
-  if python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' 127.0.0.1 "$MCP_HTTP_PORT" 2>/dev/null; then break; fi
+  if mcp_http_ready; then break; fi
   tries=$((tries + 1))
   sleep 2
 done
 if [ "$tries" -ge 45 ]; then
   echo "ERROR: MCP did not start listening within ~90s" >&2
+  if [ -r "/proc/$MCP_PID/status" ]; then
+    echo "MCP tracked PID state:" >&2
+    sed -n '1,8p' "/proc/$MCP_PID/status" >&2 || true
+  fi
+  ps -eo pid,ppid,stat,uid,args >&2 || true
   stop_children 1
 fi
+echo "buywise-backend: MCP HTTP listener is ready on 127.0.0.1:$MCP_HTTP_PORT"
 
 if [ "$BROWSER_ENABLED" = "true" ]; then
   echo "buywise-backend: starting isolated headed Chromium with sandbox disabled by explicit experiment"
@@ -454,7 +463,7 @@ if ! alive "$NGINX_PID"; then
 fi
 
 echo "buywise-backend: ready (API/MCP app UID; Chrome/Xvfb/VNC isolated browser UID; CDP/VNC loopback-only; Nginx public)"
-while alive "$NGINX_PID" && alive "$API_PID" && alive "$MCP_PID"; do
+while alive "$NGINX_PID" && alive "$API_PID" && mcp_http_ready; do
   if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! chrome_cdp_ready; }; then
     echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2
     stop_children 1
@@ -464,6 +473,6 @@ done
 
 if ! alive "$NGINX_PID"; then echo "ERROR: Nginx exited" >&2
 elif ! alive "$API_PID"; then echo "ERROR: API exited" >&2
-else echo "ERROR: MCP exited" >&2
+else echo "ERROR: MCP HTTP listener stopped responding" >&2
 fi
 stop_children 1
