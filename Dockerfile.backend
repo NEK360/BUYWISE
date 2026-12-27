@@ -58,6 +58,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system buywise \
  && useradd --system --gid buywise --create-home --home-dir /home/buywise buywise \
+ && useradd --system --gid buywise --create-home --home-dir /home/buywise-api buywise-api \
  && groupadd --system buywise-browser \
  && useradd --system --gid buywise-browser --create-home --home-dir /home/buywise-browser buywise-browser \
  && mkdir -p /run/buywise /tmp/.X11-unix /tmp/nginx/body /tmp/nginx/proxy /tmp/nginx/fastcgi /tmp/nginx/uwsgi /tmp/nginx/scgi \
@@ -66,8 +67,9 @@ RUN apt-get update \
  && chmod 0750 /run/buywise \
  && chown -R www-data:www-data /tmp/nginx \
  && chown -R buywise:buywise /home/buywise \
+ && chown -R buywise-api:buywise /home/buywise-api \
  && chown -R buywise-browser:buywise-browser /home/buywise-browser \
- && chmod 0700 /home/buywise /home/buywise-browser
+ && chmod 0700 /home/buywise /home/buywise-api /home/buywise-browser
 
 COPY --from=node:22-bookworm-slim /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
