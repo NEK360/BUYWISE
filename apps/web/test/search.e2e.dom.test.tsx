@@ -32,6 +32,11 @@ before(async () => {
     const url = String(input);
     if (!url.startsWith('/')) return realFetch(input, init);
     if (url === '/api/search') searches.push({ url, method: init?.method, body: JSON.parse(String(init?.body)) });
+    if (url === '/api/search/jobs') {
+      const jobBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      const { mode: _mode, ...legacyPayload } = jobBody;
+      searches.push({ url: '/api/search', method: init?.method, body: legacyPayload });
+    }
     // The app's AbortSignal stays behind: Node's fetch is the only transport here.
     return realFetch(`${api.base}${url}`, { method: init?.method, headers: init?.headers, body: init?.body });
   }) as typeof fetch;

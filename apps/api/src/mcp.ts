@@ -114,7 +114,7 @@ export class MarketplaceClient {
   private readonly authToken = process.env.MCP_HTTP_AUTH_TOKEN;
   private readonly tenantId = process.env.MCP_HTTP_TENANT_ID;
   private readonly gate = new ConcurrencyGate(
-    parsePositiveInt(process.env.MCP_MAX_CONCURRENT_CALLS, 4, 1, 16),
+    parsePositiveInt(process.env.MCP_MAX_CONCURRENT_CALLS, 2, 1, 2),
   );
   private readonly queueWaitMs = parsePositiveInt(process.env.MCP_QUEUE_TIMEOUT_MS, 15_000, 0, 120_000);
 

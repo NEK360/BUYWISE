@@ -28,14 +28,19 @@ async function freePort(): Promise<number> {
   });
 }
 
-async function startTestServer(): Promise<{ base: string; stop: () => Promise<void> }> {
+async function startTestServer(options: { enforceGuestDailyQuota?: boolean } = {}): Promise<{ base: string; stop: () => Promise<void> }> {
   const port = await freePort();
   const child: ChildProcess = spawn(
     process.execPath,
     ['--import', 'tsx', 'src/index.ts'],
     {
       cwd: apiDir,
-      env: { ...process.env, API_PORT: String(port), LOG_LEVEL: 'silent' },
+      env: {
+        ...process.env,
+        API_PORT: String(port),
+        LOG_LEVEL: 'silent',
+        BUYWISE_TEST_DISABLE_GUEST_DAILY_QUOTA: options.enforceGuestDailyQuota ? 'false' : 'true',
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
@@ -117,7 +122,7 @@ test('DELETE job cancel with JSON content-type and no body reaches the handler',
   }
 });
 
-test('photo search is temporarily public for tests and link search remains free', async () => {
+test('photo and link search remain free, without a hidden expiry date', async () => {
   const { base, stop } = await startTestServer();
   try {
     const accessResponse = await fetch(`${base}/api/features`);
@@ -133,8 +138,6 @@ test('photo search is temporarily public for tests and link search remains free'
       requiresSubscription: false,
       purchaseAvailable: false,
       reason: 'free',
-      testing: true,
-      availableUntil: '2027-01-09T00:00:00.000Z',
     });
     assert.deepEqual(access.features.link_search, { available: true, requiresSubscription: false, purchaseAvailable: false, reason: 'free' });
 
@@ -160,6 +163,39 @@ test('photo search is temporarily public for tests and link search remains free'
     });
     assert.equal(link.status, 503);
     assert.equal((await link.json() as { code?: string }).code, 'mcp_not_configured');
+  } finally {
+    await stop();
+  }
+});
+
+
+test('guest daily search limit is shared across text and link search routes', async () => {
+  const { base, stop } = await startTestServer({ enforceGuestDailyQuota: true });
+  try {
+    for (let index = 0; index < 10; index += 1) {
+      const isLink = index % 2 === 1;
+      const response = await fetch(`${base}${isLink ? '/api/search/link' : '/api/search'}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(isLink
+          ? { url: 'https://www.wildberries.ru/catalog/123/detail.aspx' }
+          : { query: 'iphone' }),
+      });
+      assert.equal(response.status, 503, `valid request ${index + 1} should reach the unconfigured MCP service`);
+      assert.equal((await response.json() as { code?: string }).code, 'mcp_not_configured');
+    }
+
+    const blocked = await fetch(`${base}/api/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'iphone' }),
+    });
+    assert.equal(blocked.status, 429);
+    const body = await blocked.json() as { code?: string; limit?: number; retryAfterSeconds?: number };
+    assert.equal(body.code, 'guest_daily_search_limit');
+    assert.equal(body.limit, 10);
+    assert.ok(typeof body.retryAfterSeconds === 'number' && body.retryAfterSeconds > 0);
+    assert.ok(Number(blocked.headers.get('retry-after')) > 0);
   } finally {
     await stop();
   }

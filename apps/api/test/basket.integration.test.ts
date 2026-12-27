@@ -98,7 +98,7 @@ async function startApi(mcpUrl: string) {
   const port = await freePort();
   const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
     cwd: apiDir,
-    env: { ...process.env, API_PORT: String(port), LOG_LEVEL: 'silent', MCP_URL: mcpUrl, MCP_HTTP_AUTH_TOKEN: token, MCP_HTTP_TENANT_ID: tenant, DATABASE_URL: '', REDIS_URL: '' },
+    env: { ...process.env, API_PORT: String(port), LOG_LEVEL: 'silent', MCP_URL: mcpUrl, MCP_HTTP_AUTH_TOKEN: token, MCP_HTTP_TENANT_ID: tenant, DATABASE_URL: '', REDIS_URL: '', BUYWISE_TEST_DISABLE_GUEST_DAILY_QUOTA: 'true' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';

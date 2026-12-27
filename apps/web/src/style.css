@@ -536,7 +536,7 @@
   .cart-line .quantity-control button{width:25px;height:25px}
 }
 @media(max-width:760px){
-  .cart-line{grid-template-columns:minmax(0,1fr) auto;gap:9px;padding:9px;border-radius:16px}
+  .cart-line{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px;padding:9px;border-radius:16px}
   .cart-product-cell{grid-column:1/-1;grid-row:1;grid-template-columns:clamp(84px,27vw,104px) minmax(0,1fr);align-items:start;gap:10px}
   .cart-thumbnail{width:100%;height:auto;aspect-ratio:1 / 1}
   .cart-product-copy{padding-right:30px;gap:4px}
@@ -545,9 +545,9 @@
   .cart-line-source{font-size:9px;overflow-wrap:anywhere}
   .cart-line .quantity-control{grid-column:1;grid-row:2;justify-self:start;gap:6px;padding:3px}
   .cart-line .quantity-control button{width:32px;height:32px}
-  .cart-line .line-total{grid-column:2;grid-row:2;justify-self:end;align-self:center;white-space:normal;text-align:right;font-size:12px}
-  .cart-buy-action{grid-column:1/-1;grid-row:3;justify-self:center;width:100%;padding:0 4px}
-  .cart-buy-link{width:100%;max-width:230px;min-height:44px;border-radius:12px}
+  .cart-line .line-total{grid-column:1;grid-row:2;justify-self:start;align-self:center;white-space:normal;text-align:left;font-size:12px}
+  .cart-buy-action{grid-column:2;grid-row:2;justify-self:end;align-self:end;width:100%;padding:0 0 0 4px}
+  .cart-buy-link{width:100%;max-width:230px;min-height:44px;border-radius:12px;padding:0 8px;font-size:10px}
   .cart-line .remove-line{top:7px;right:7px;width:32px;height:32px}
 }
 @media(max-width:360px){
@@ -826,8 +826,14 @@
 .results-ad-slot{grid-column:1/-1;width:100%;min-width:0;margin:4px 0 8px}
 .results-ad-slot .bw-ad-carousel{width:100%;max-width:none;min-height:0;max-height:184px;overflow:hidden}
 .results-ad-slot .bw-ad-slide{min-height:154px;max-height:184px;padding:clamp(15px,2vw,24px)}
-@media(min-width:761px){.results-ad-slot-5,.results-ad-slot-9{display:none!important}.results-ad-slot-30,.results-ad-slot-54{display:block!important}}
-@media(max-width:760px){.results-ad-slot-30,.results-ad-slot-54{display:none!important}.results-ad-slot-5,.results-ad-slot-9{display:block!important}.results-ad-slot .bw-ad-carousel{max-height:145px;border-radius:15px}.results-ad-slot .bw-ad-slide{min-height:124px;max-height:145px;padding:14px}}
+/* First banner is always after the fifth real offer. The second follows
+   four complete product rows at each responsive grid width. */
+.results-ad-slot-5{display:block!important}
+.results-ad-slot-13,.results-ad-slot-17,.results-ad-slot-21,.results-ad-slot-29{display:none!important}
+@media(min-width:1200px){.results-ad-slot-29{display:block!important}}
+@media(min-width:900px) and (max-width:1199px){.results-ad-slot-21{display:block!important}}
+@media(min-width:761px) and (max-width:899px){.results-ad-slot-17{display:block!important}}
+@media(max-width:760px){.results-ad-slot-13{display:block!important}.results-ad-slot .bw-ad-carousel{max-height:145px;border-radius:15px}.results-ad-slot .bw-ad-slide{min-height:124px;max-height:145px;padding:14px}}
 
 /* The entire source image remains visible in web detail views. */
 .detail-image{height:auto;min-height:0;aspect-ratio:1/1;display:grid;place-items:center;overflow:hidden}

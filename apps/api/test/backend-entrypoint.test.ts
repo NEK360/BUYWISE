@@ -9,11 +9,41 @@ import { once } from 'node:events';
 import net from 'node:net';
 
 const entrypointPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../deployment/backend/entrypoint.sh');
+const browserLauncherPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../deployment/backend/buywise-chromium');
+const nginxTemplatePath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../deployment/backend/nginx.conf.template');
 
 test('Render backend entrypoint forces WB API-only env into MCP and stops both children cleanly', async () => {
   const script = await readFile(entrypointPath, 'utf8');
+  const browserLauncher = await readFile(browserLauncherPath, 'utf8');
+  const nginxTemplate = await readFile(nginxTemplatePath, 'utf8');
+  assert.ok(nginxTemplate.startsWith('user www-data www-data;\n'), 'Nginx workers must belong to the group that can read the protected browser auth files');
+  assert.match(script, /alias \/usr\/share\/novnc\//, 'noVNC files must be served from the installed package directory');
+  assert.doesNotMatch(script, /try_files \$request_filename/, 'Nginx alias routes must not prepend the physical request filename a second time');
   const required = ['export WB_TRANSPORT=api', 'export WB_API_MODE=web', 'export WB_DOM_FALLBACK=0'];
   const mcpStart = script.indexOf('echo "buywise-backend: starting MCP');
+  const browserStart = script.indexOf('launch_browser_session /usr/bin/chromium');
+  const apiStart = script.indexOf('start_exec_as_api /bin/sh -c "exec $API_CMD"');
+  assert.ok(browserStart > 0 && apiStart > browserStart, 'the isolated browser must start before the API');
+  assert.ok(script.includes('setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups'));
+  assert.match(script, /env -i/);
+  assert.match(script, /--no-sandbox/);
+  assert.match(script, /setpriv --reuid="\$BROWSER_UID".*--no-new-privs/s);
+  assert.match(script, /\/usr\/bin\/Xvfb "\$DISPLAY"/);
+  assert.match(script, /Xvfb readiness poll/);
+  assert.match(script, /alive\(\)[\s\S]*\/proc\/\$__alive_pid\/status/, 'PID liveness must be checked through procfs rather than signal permission');
+  assert.doesNotMatch(script, /kill -0/, 'root supervisor must not require CAP_KILL to observe the separate browser UID');
+  assert.match(script, /xauth -q -f "\$XAUTHORITY"/);
+  assert.doesNotMatch(script, /\/usr\/bin\/xvfb-run/, 'the supervisor must track Xvfb directly');
+  assert.doesNotMatch(script, /Xvfb[^\\n]*-ac/, 'Xvfb must require its private Xauthority cookie');
+  assert.match(script, /MCP could not attach to the supervised Chromium instance/);
+  assert.match(script, /export WB_DOM_FALLBACK=1/);
+  assert.match(script, /mcp_http_ready\(\)/);
+  assert.match(script, /api_http_ready\(\)/);
+  assert.match(script, /buywise-backend: API HTTP listener is ready/);
+  assert.match(script, /mkdir -p \/tmp\/nginx\/body[\s\S]*chown -R www-data:www-data \/tmp\/nginx/);
+  assert.match(script, /chmod 0700 \/tmp\/nginx/);
+  assert.match(browserLauncher, /Refusing connector-side Chromium launch/);
+  assert.match(browserLauncher, /exit 126/);
   assert.ok(mcpStart > 0);
   for (const setting of required) {
     const position = script.indexOf(setting);
@@ -68,6 +98,9 @@ setInterval(() => {}, 1000);
         WB_API_MODE: 'official',
         WB_DOM_FALLBACK: '1',
         WEB_ORIGINS: 'http://127.0.0.1',
+        BUYWISE_ENTRYPOINT_TEST_MODE: 'true',
+        BROWSER_ENABLED: 'false',
+        BROWSER_RUNTIME_DIR: resolve(directory, 'runtime'),
       },
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],

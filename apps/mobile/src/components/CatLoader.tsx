@@ -1,14 +1,18 @@
 import { Image } from 'expo-image';
 import { View, type ViewStyle } from 'react-native';
 import { useReduceMotion } from '../hooks/useAccessibility';
+import { useTheme } from '../theme/ThemeProvider';
 
-// The GIF and poster are served by BUYWISE web. Upload the supplied asset pack
-// to the exact public paths documented in assets/README_RU.md before release.
-const CAT_ANIMATION = { uri: 'https://buywise-web-774i.onrender.com/buywise-cat.gif' };
-const CAT_STILL = { uri: 'https://buywise-web-774i.onrender.com/icons/buywise-dark.png' };
+// Bundle the exact original BUYWISE GIF so loading animation does not depend
+// on a second Render service, DNS, or external network availability.
+const CAT_ANIMATION = require('../../assets/buywise-cat.gif');
+const CAT_STILL_DARK = require('../../assets/icon-dark.png');
+const CAT_STILL_LIGHT = require('../../assets/icon-light.png');
 
 export function CatLoader({ size = 220, style }: { size?: number; style?: ViewStyle }) {
   const reduceMotion = useReduceMotion();
+  const theme = useTheme();
+  const stillImage = theme.scheme === 'dark' ? CAT_STILL_DARK : CAT_STILL_LIGHT;
   return (
     <View
       accessibilityRole="progressbar"
@@ -16,7 +20,7 @@ export function CatLoader({ size = 220, style }: { size?: number; style?: ViewSt
       style={[{ width: size, height: size * (2 / 3), alignSelf: 'center' }, style]}
     >
       <Image
-        source={reduceMotion ? CAT_STILL : CAT_ANIMATION}
+        source={reduceMotion ? stillImage : CAT_ANIMATION}
         autoplay={!reduceMotion}
         contentFit="contain"
         cachePolicy="memory-disk"

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { SearchMode, SearchResponse } from './types.js';
+import type { SearchMode, SearchRequest, SearchResponse } from './types.js';
 
 /**
  * In-memory async search jobs.
@@ -41,6 +41,7 @@ export interface SearchJobView {
 
 interface JobRecord {
   view: SearchJobView;
+  request: SearchRequest | null;
   controller: AbortController | null;
   expiresAt: number;
 }
@@ -84,7 +85,7 @@ export class JobStore {
     }
   }
 
-  create(mode: SearchMode): SearchJobView {
+  create(mode: SearchMode, request: SearchRequest | null = null): SearchJobView {
     this.prune();
     const now = new Date().toISOString();
     const view: SearchJobView = {
@@ -98,7 +99,7 @@ export class JobStore {
       result: null,
       error: null,
     };
-    this.jobs.set(view.id, { view, controller: null, expiresAt: Date.now() + this.ttlMs });
+    this.jobs.set(view.id, { view, request, controller: null, expiresAt: Date.now() + this.ttlMs });
     return { ...view };
   }
 
@@ -108,16 +109,60 @@ export class JobStore {
     return record ? { ...record.view } : null;
   }
 
-  /** Mark queued -> running and return the abort signal for the executor. */
-  begin(id: string): AbortSignal | null {
+  /**
+   * Mark queued -> running, or resume a completed job that is waiting for a
+   * human browser challenge. The same job ID is reused as the opaque MCP
+   * handoff scope, so a retry can only resume the tab created by this search.
+   */
+  begin(id: string, resume = false): AbortSignal | null {
     const record = this.jobs.get(id);
-    if (!record || record.view.status !== 'queued') return null;
+    if (!record) return null;
+    if (resume) {
+      if (record.view.status !== 'succeeded' || !this.canResume(id)) return null;
+    } else if (record.view.status !== 'queued') {
+      return null;
+    }
     const controller = new AbortController();
     record.controller = controller;
     record.view.status = 'running';
     record.view.stage = record.view.mode === 'photo' ? 'identifying' : 'comparing';
+    record.view.error = null;
     record.view.updatedAt = new Date().toISOString();
     return controller.signal;
+  }
+
+  /** Original request is retained only for this short-lived in-memory job. */
+  getRequest(id: string): SearchRequest | null {
+    this.prune();
+    return this.jobs.get(id)?.request ?? null;
+  }
+
+  /** Job IDs are random opaque capabilities and also form the private MCP scope. */
+  getHandoffScopeId(id: string): string | null {
+    return this.jobs.has(id) ? id : null;
+  }
+
+  /** Earliest live handoff expiry for this job; used to cap browser access tickets. */
+  getHandoffExpiry(id: string, now = Date.now()): string | null {
+    const record = this.jobs.get(id);
+    if (!record || record.view.status !== 'succeeded' || !record.view.result) return null;
+    const expiries = record.view.result.sourceOutcomes
+      .filter((outcome) => outcome.requiresUserAction === true && Boolean(outcome.handoffId))
+      .map((outcome) => Date.parse(outcome.handoffExpiresAt ?? ''))
+      .filter((expiresAt) => Number.isFinite(expiresAt) && expiresAt > now)
+      .sort((a, b) => a - b);
+    return expiries.length ? new Date(expiries[0]!).toISOString() : null;
+  }
+
+  /** Resume only while a specific upstream browser handoff is still alive. */
+  canResume(id: string, now = Date.now()): boolean {
+    const record = this.jobs.get(id);
+    if (!record || record.view.status !== 'succeeded' || !record.request || !record.view.result) return false;
+    return record.view.result.sourceOutcomes.some((outcome) => {
+      if (outcome.requiresUserAction !== true || !outcome.handoffId || !outcome.handoffExpiresAt) return false;
+      const expiresAt = Date.parse(outcome.handoffExpiresAt);
+      return Number.isFinite(expiresAt) && expiresAt > now;
+    });
   }
 
   setStage(id: string, stage: JobStage): void {
@@ -171,8 +216,8 @@ export class JobStore {
 export type JobExecutor = (signal: AbortSignal, setStage: (stage: JobStage) => void) => Promise<SearchResponse>;
 
 /** Fire-and-forget execution with store bookkeeping. Never throws. */
-export function runSearchJob(store: JobStore, id: string, executor: JobExecutor): void {
-  const signal = store.begin(id);
+export function runSearchJob(store: JobStore, id: string, executor: JobExecutor, resume = false): void {
+  const signal = store.begin(id, resume);
   if (!signal) return;
   executor(signal, (stage) => store.setStage(id, stage)).then(
     (result) => {

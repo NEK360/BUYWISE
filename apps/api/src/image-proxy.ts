@@ -181,11 +181,21 @@ async function fetchWithReferrerFallback(url: URL, fetcher: ImageFetcher, signal
     Accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif,image/bmp,*/*;q=0.5',
     'User-Agent': 'Mozilla/5.0 (compatible; BUYWISE-ImageProxy/1.0)',
   };
-  const response = await fetcher(url.toString(), { method: 'GET', headers, redirect: 'manual', signal });
+  const hostname = url.hostname.toLowerCase();
+  const knownReferer = IMAGE_REFERERS.find(([suffix]) => hostname === suffix || hostname.endsWith(`.${suffix}`))?.[1];
+  const isYandexImageCdn = hostname === 'avatars.mds.yandex.net' || hostname.endsWith('.avatars.mds.yandex.net')
+    || hostname === 'avatars.mdst.yandex.net' || hostname.endsWith('.avatars.mdst.yandex.net');
+  // Yandex's public image CDN can return an empty/denied response without a
+  // Referer, even when a browser request from the marketplace succeeds. Send
+  // the actual marketplace origin from the first request, not only after 403.
+  const firstHeaders = isYandexImageCdn && knownReferer ? { ...headers, Referer: knownReferer } : headers;
+  const response = await fetcher(url.toString(), { method: 'GET', headers: firstHeaders, redirect: 'manual', signal });
   if (response.status !== 401 && response.status !== 403) return response;
   await cancelBody(response);
-  const hostname = url.hostname.toLowerCase();
-  const referer = IMAGE_REFERERS.find(([suffix]) => hostname === suffix || hostname.endsWith(`.${suffix}`))?.[1] ?? `${url.origin}/`;
+  // A second request with the identical Yandex Referer cannot improve the
+  // result; preserve the one-retry fallback for other approved CDNs.
+  if (isYandexImageCdn && knownReferer) return response;
+  const referer = knownReferer ?? `${url.origin}/`;
   return fetcher(url.toString(), {
     method: 'GET',
     headers: { ...headers, Referer: referer },

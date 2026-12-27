@@ -5,7 +5,8 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import { Pool } from 'pg';
 import { createClient } from 'redis';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { MarketplaceClient, McpBusyError } from './mcp.js';
 import { registerImageProxy } from './image-proxy.js';
@@ -13,6 +14,8 @@ import { SearchPipeline } from './search/pipeline.js';
 import { diagnosticSource } from './search/diagnostics.js';
 import { installSafeErrorHandler, SafeFastifyLogController, safeErrorSerializer, safeErrorType, safeRequestSerializer } from './safe-error-handler.js';
 import { JobStore, runSearchJob } from './search/jobs.js';
+import { GuestDailySearchLimiter } from './search/guest-quota.js';
+import { GuestSearchConcurrencyLimiter } from './search/guest-search-concurrency.js';
 import { canAccessFeature, featureAccessSnapshot } from './search/entitlements.js';
 import { resolveMarketplaceUrl, unsupportedUrlError } from './search/link.js';
 import { normalizeCompareSources, normalizeOfferVerification, parseVerifyOfferInput } from './search/sourceTools.js';
@@ -90,8 +93,79 @@ const marketplace = new MarketplaceClient();
 const vision = createVisionProviderFromEnv();
 const pipeline = new SearchPipeline(marketplace, vision);
 const jobStore = new JobStore();
+
+const BROWSER_ACCESS_COOKIE = 'buywise_browser_access';
+const BROWSER_ACCESS_TTL_MS = 5 * 60 * 1000;
+
+function loadBrowserHandoffSecret(): string {
+  const configured = process.env.BROWSER_HANDOFF_TOKEN_SECRET;
+  if (configured) return configured;
+  const secretPath = '/home/buywise-api/.browser-handoff.key';
+  try {
+    return existsSync(secretPath) ? readFileSync(secretPath, 'utf8').trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+function browserTicketSignature(payload: string, secret: string): Buffer {
+  return createHmac('sha256', secret).update(payload).digest();
+}
+
+function createBrowserAccessTicket(jobId: string, expiresAtMs: number, secret: string): string {
+  const payload = `${jobId}.${expiresAtMs}`;
+  return `${payload}.${browserTicketSignature(payload, secret).toString('base64url')}`;
+}
+
+function cookieValue(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const segment of cookieHeader.split(';')) {
+    const trimmed = segment.trim();
+    const prefix = `${name}=`;
+    if (trimmed.startsWith(prefix)) return trimmed.slice(prefix.length);
+  }
+  return null;
+}
+
+/** Validate a short-lived HttpOnly ticket against its original live search handoff. */
+function verifyBrowserAccessTicket(token: string | null, secret: string, now = Date.now()): boolean {
+  if (!token) return false;
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  const [jobId, expiryText, signatureText] = parts;
+  if (typeof jobId !== 'string' || typeof expiryText !== 'string' || typeof signatureText !== 'string') return false;
+  if (!/^[0-9a-f-]{36}$/i.test(jobId) || !/^[0-9]{13}$/.test(expiryText) || !signatureText) return false;
+  const expiresAt = Number(expiryText);
+  if (!Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt - now > BROWSER_ACCESS_TTL_MS) return false;
+  const payload = `${jobId}.${expiryText}`;
+  const expected = browserTicketSignature(payload, secret);
+  let provided: Buffer;
+  try { provided = Buffer.from(signatureText, 'base64url'); } catch { return false; }
+  if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) return false;
+  if (!jobStore.canResume(jobId)) return false;
+  const handoffExpiry = jobStore.getHandoffExpiry(jobId);
+  const handoffExpiryMs = handoffExpiry ? Date.parse(handoffExpiry) : Number.NaN;
+  return Number.isFinite(handoffExpiryMs) && expiresAt <= handoffExpiryMs;
+}
 const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, max: 5, connectionTimeoutMillis: 3_000 }) : null;
 const redis = process.env.REDIS_URL ? createClient({ url: process.env.REDIS_URL, socket: { connectTimeout: 3_000, reconnectStrategy: false } }) : null;
+redis?.on('error', () => {
+  app.log.warn({ event: 'guest_quota_redis_error' }, 'Guest quota datastore connection failed');
+});
+let redisConnectPromise: Promise<void> | null = null;
+
+async function ensureRedisConnected(): Promise<void> {
+  if (!redis) throw new Error('REDIS_URL is not configured');
+  if (redis.isReady) return;
+  if (!redisConnectPromise) {
+    redisConnectPromise = redis.connect()
+      .then(() => undefined)
+      .finally(() => { redisConnectPromise = null; });
+  }
+  await redisConnectPromise;
+  if (!redis.isReady) throw new Error('Guest quota datastore is not ready');
+}
+
 const webDist = resolve(process.cwd(), 'apps/web/dist');
 const origins = (process.env.WEB_ORIGINS ?? '').split(',').map((origin) => origin.trim()).filter(Boolean);
 
@@ -111,6 +185,76 @@ await app.register(helmet, {
 });
 await app.register(cors, { origin: origins.length ? origins : false, credentials: false, methods: ['GET', 'POST', 'OPTIONS', 'DELETE'] });
 await app.register(rateLimit, { global: false });
+
+// Shared per-IP guest quota. Render Key Value keeps the 24-hour counter
+// outside the free API process, so API spin-downs do not normally reset it.
+// Local in-memory mode remains available for development/tests without Redis.
+const guestQuotaHmacSecret = redis ? process.env.GUEST_QUOTA_HMAC_SECRET : undefined;
+if (redis && !guestQuotaHmacSecret) {
+  throw new Error('GUEST_QUOTA_HMAC_SECRET is required when REDIS_URL is configured');
+}
+const guestDailySearchLimit = new GuestDailySearchLimiter(
+  redis ? {
+    eval: (script, options) => redis.eval(script, options) as Promise<unknown>,
+  } : undefined,
+  guestQuotaHmacSecret ?? 'buywise-local-guest-quota',
+);
+const guestSearchConcurrencyLimit = new GuestSearchConcurrencyLimiter(2);
+
+async function enforceGuestDailySearchLimit(
+  request: import('fastify').FastifyRequest,
+  reply: import('fastify').FastifyReply,
+): Promise<boolean> {
+  // Test harnesses may opt out while they exercise unrelated route contracts.
+  // This flag is never set by Render or normal application startup.
+  if (process.env.BUYWISE_TEST_DISABLE_GUEST_DAILY_QUOTA === 'true') return true;
+  try {
+    if (redis) await ensureRedisConnected();
+    const result = await guestDailySearchLimit.consume(request.ip);
+    if (result.allowed) return true;
+    reply
+      .code(429)
+      .header('Retry-After', String(result.retryAfterSeconds))
+      .send({
+        error: 'Достигнут дневной лимит: 10 поисков за последние 24 часа. Попробуйте позже.',
+        code: 'guest_daily_search_limit',
+        limit: 10,
+        retryAfterSeconds: result.retryAfterSeconds,
+      });
+    return false;
+  } catch {
+    request.log.warn({ event: 'guest_quota_unavailable' }, 'Guest search quota could not be checked');
+    reply.code(503).send({
+      error: 'Не удалось проверить дневной лимит поиска. Попробуйте ещё раз позже.',
+      code: 'guest_quota_unavailable',
+    });
+    return false;
+  }
+}
+
+async function acquireGuestSearchPermit(
+  request: import('fastify').FastifyRequest,
+  reply: import('fastify').FastifyReply,
+): Promise<(() => void) | null> {
+  const release = guestSearchConcurrencyLimit.tryAcquire(request.ip);
+  if (!release) {
+    reply
+      .code(429)
+      .header('Retry-After', '2')
+      .send({
+        error: 'У вас уже выполняются два поиска. Дождитесь завершения одного из них.',
+        code: 'guest_concurrent_search_limit',
+        limit: 2,
+      });
+    return null;
+  }
+  if (!(await enforceGuestDailySearchLimit(request, reply))) {
+    release();
+    return null;
+  }
+  return release;
+}
+
 registerImageProxy(app);
 /**
  * Return live offers for one selected marketplace, grouped by the cart query.
@@ -137,8 +281,11 @@ app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-of
   if (!marketplace.configured) {
     return reply.code(503).send({ error: 'MCP-поиск не настроен.', code: 'mcp_not_configured' });
   }
+  const releaseSearch = await acquireGuestSearchPermit(request, reply);
+  if (!releaseSearch) return;
 
-  // Match the MCP client's default concurrency ceiling. Batching avoids
+  try {
+  // Match the MCP client's two-call concurrency ceiling. Batching avoids
   // filling its 15-second waiter queue when a cart contains many items.
   const results: Array<{
     query: string;
@@ -146,8 +293,8 @@ app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-of
     sourceOutcome: Awaited<ReturnType<typeof pipeline.executeText>>['sourceOutcomes'][number] | null;
     error?: string;
   }> = [];
-  for (let offset = 0; offset < queries.length; offset += 4) {
-    const batch = await Promise.all(queries.slice(offset, offset + 4).map(async (query) => {
+  for (let offset = 0; offset < queries.length; offset += 2) {
+    const batch = await Promise.all(queries.slice(offset, offset + 2).map(async (query) => {
       try {
         const result = await pipeline.executeText({ mode: 'text', query, sources: [source], inStockOnly: true });
         const offers = result.offers.filter((offer) => offer.source.toLocaleLowerCase('ru-RU') === source.toLocaleLowerCase('ru-RU'));
@@ -176,6 +323,8 @@ app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-of
             userAction: null,
             requiresUserAction: null,
             challengeType: null,
+            handoffId: null,
+            handoffExpiresAt: null,
           },
           error: error instanceof SearchPipelineError ? error.message : 'Не удалось получить предложения этой площадки.',
         };
@@ -185,6 +334,9 @@ app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-of
   }
 
   return reply.send({ source, checkedAt: new Date().toISOString(), items: results });
+  } finally {
+    releaseSearch();
+  }
 });
 
 if (existsSync(webDist)) {
@@ -228,7 +380,7 @@ app.get('/api/status', { config: { rateLimit: { max: 60, timeWindow: '1 minute' 
   const cacheCheck: Promise<'ready' | 'unavailable' | 'not_configured'> = redis
     ? (async () => {
       try {
-        if (!redis.isOpen) await redis.connect();
+        await ensureRedisConnected();
         await redis.ping();
         return 'ready';
       } catch { return 'unavailable'; }
@@ -306,16 +458,19 @@ app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }
   if (typeof query !== 'string' || query.trim().length < 2 || query.length > 300) {
     return reply.code(400).send({ error: 'Введите запрос длиной от 2 до 300 символов.', code: 'invalid_query' });
   }
+  let options: ReturnType<typeof parseCommonOptions>;
   try {
-    parseCommonOptions(request.body as Record<string, unknown>);
+    options = parseCommonOptions(request.body as Record<string, unknown>);
   } catch (error) {
     return sendError(reply, error);
   }
+  const releaseSearch = await acquireGuestSearchPermit(request, reply);
+  if (!releaseSearch) return;
   try {
     const result = await pipeline.executeText({
       mode: 'text',
       query,
-      ...parseCommonOptions(request.body as Record<string, unknown>),
+      ...options,
     }, undefined, (diagnostics) => {
       request.log.info({
         event: 'search_offer_diagnostics',
@@ -343,6 +498,8 @@ app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }
   } catch (error) {
     request.log.warn(safeErrorFields(error), 'Marketplace search failed');
     return sendError(reply, error);
+  } finally {
+    releaseSearch();
   }
 });
 
@@ -361,8 +518,14 @@ app.post<{ Body: { url?: unknown; sources?: unknown; inStockOnly?: unknown } }>(
   try {
     const url = parseLinkUrl(request.body?.url);
     const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
-    const result = await pipeline.executeLink({ mode: 'link', url, ...options });
-    return reply.send(result);
+    const releaseSearch = await acquireGuestSearchPermit(request, reply);
+    if (!releaseSearch) return;
+    try {
+      const result = await pipeline.executeLink({ mode: 'link', url, ...options });
+      return reply.send(result);
+    } finally {
+      releaseSearch();
+    }
   } catch (error) {
     request.log.warn(safeErrorFields(error), 'Link search failed');
     return sendError(reply, error);
@@ -387,8 +550,14 @@ app.post<{ Body: { code?: unknown; storeHint?: unknown; sources?: unknown; inSto
     }
     const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
     const storeHint = parseStoreHint(request.body?.storeHint);
-    const result = await pipeline.executeCode({ mode: 'sku', code, storeHint, ...options });
-    return reply.send(result);
+    const releaseSearch = await acquireGuestSearchPermit(request, reply);
+    if (!releaseSearch) return;
+    try {
+      const result = await pipeline.executeCode({ mode: 'sku', code, storeHint, ...options });
+      return reply.send(result);
+    } finally {
+      releaseSearch();
+    }
   } catch (error) {
     request.log.warn(safeErrorFields(error), 'Code search failed');
     return sendError(reply, error);
@@ -407,8 +576,14 @@ app.post<{ Body: { imageBase64?: unknown; imageMimeType?: unknown; sources?: unk
   try {
     const image = validateVisionImage(request.body?.imageBase64, request.body?.imageMimeType);
     const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
-    const result = await pipeline.executePhoto({ mode: 'photo', imageBase64: image.base64, imageMimeType: image.mimeType, ...options });
-    return reply.send(result);
+    const releaseSearch = await acquireGuestSearchPermit(request, reply);
+    if (!releaseSearch) return;
+    try {
+      const result = await pipeline.executePhoto({ mode: 'photo', imageBase64: image.base64, imageMimeType: image.mimeType, ...options });
+      return reply.send(result);
+    } finally {
+      releaseSearch();
+    }
   } catch (error) {
     request.log.warn(safeErrorFields(error), 'Photo search failed');
     return sendError(reply, error);
@@ -458,11 +633,25 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
   if (body.mode === 'photo' && !(await canAccessFeature('photo_search', request.headers))) {
     return sendPhotoSubscriptionRequired(reply);
   }
+
+  let releaseSearch: (() => void) | null = null;
+  let handedOff = false;
   try {
     const searchRequest = parseJobRequest(body);
     pipeline.assertRunnable(searchRequest.mode);
-    const job = jobStore.create(searchRequest.mode);
-    runSearchJob(jobStore, job.id, (signal, setStage) => pipeline.execute(searchRequest, signal, setStage));
+    releaseSearch = await acquireGuestSearchPermit(request, reply);
+    if (!releaseSearch) return;
+
+    const release = releaseSearch;
+    const job = jobStore.create(searchRequest.mode, searchRequest);
+    runSearchJob(jobStore, job.id, async (signal, setStage) => {
+      try {
+        return await pipeline.execute(searchRequest, signal, setStage, job.id);
+      } finally {
+        release();
+      }
+    });
+    handedOff = true;
     return reply.code(202).send({
       jobId: job.id,
       mode: job.mode,
@@ -471,9 +660,70 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
       pollPath: `/api/search/jobs/${job.id}`,
     });
   } catch (error) {
+    if (releaseSearch && !handedOff) releaseSearch();
     request.log.warn(safeErrorFields(error), 'Search job creation failed');
     return sendError(reply, error);
   }
+});
+app.get<{ Params: { id: string } }>('/api/search/jobs/:id/browser-access', {
+  config: { rateLimit: { max: 6, timeWindow: '1 minute' } },
+}, async (request, reply) => {
+  const id = request.params.id;
+  const job = jobStore.get(id);
+  const handoffExpiry = jobStore.getHandoffExpiry(id);
+  const handoffExpiryMs = handoffExpiry ? Date.parse(handoffExpiry) : Number.NaN;
+  if (!job || !jobStore.canResume(id) || !Number.isFinite(handoffExpiryMs) || handoffExpiryMs <= Date.now()) {
+    return reply.code(410).send({ error: 'Сеанс проверки магазина истёк. Запустите новый поиск.', code: 'browser_handoff_expired' });
+  }
+  const secret = loadBrowserHandoffSecret();
+  if (!secret) {
+    request.log.warn({ event: 'browser_handoff_secret_missing' }, 'Browser handoff access is not configured');
+    return reply.code(503).send({ error: 'Окно проверки магазина временно недоступно.', code: 'browser_handoff_not_configured' });
+  }
+  const now = Date.now();
+  const expiresAtMs = Math.min(now + BROWSER_ACCESS_TTL_MS, handoffExpiryMs);
+  const maxAge = Math.max(1, Math.floor((expiresAtMs - now) / 1000));
+  const ticket = createBrowserAccessTicket(id, expiresAtMs, secret);
+  const browserPublicUrl = process.env.BROWSER_PUBLIC_URL?.trim().replace(/\/+$/, '');
+  reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache').header('Referrer-Policy', 'no-referrer');
+  if (browserPublicUrl) {
+    let target: URL;
+    try {
+      target = new URL(browserPublicUrl);
+    } catch {
+      return reply.code(503).send({ error: 'Окно проверки магазина временно недоступно.', code: 'browser_handoff_not_configured' });
+    }
+    if (target.protocol !== 'https:') {
+      return reply.code(503).send({ error: 'Окно проверки магазина временно недоступно.', code: 'browser_handoff_not_configured' });
+    }
+    return reply.redirect(`${browserPublicUrl}/browser/access?ticket=${encodeURIComponent(ticket)}`, 302);
+  }
+  const expiresAt = new Date(expiresAtMs).toUTCString();
+  reply.header('Set-Cookie', `${BROWSER_ACCESS_COOKIE}=${ticket}; Path=/; Max-Age=${maxAge}; Expires=${expiresAt}; HttpOnly; Secure; SameSite=Strict`);
+  return reply.redirect('/browser/vnc.html?autoconnect=1&path=browser/websockify');
+});
+
+app.get('/api/internal/browser-auth', async (request, reply) => {
+  const secret = loadBrowserHandoffSecret();
+  const authorization = request.headers.authorization;
+  const bearer = authorization?.match(/^Bearer\s+(.+)$/i)?.[1] ?? null;
+  const originalUriHeader = request.headers['x-original-uri'];
+  let forwardedTicket: string | null = null;
+  if (typeof originalUriHeader === 'string') {
+    try {
+      const originalUri = new URL(originalUriHeader, 'https://buywise-browser.invalid');
+      if (originalUri.pathname === '/browser/access') {
+        forwardedTicket = originalUri.searchParams.get('ticket');
+      }
+    } catch {
+      forwardedTicket = null;
+    }
+  }
+  const token = bearer || forwardedTicket || cookieValue(request.headers.cookie, BROWSER_ACCESS_COOKIE);
+  const allowed = Boolean(secret && verifyBrowserAccessTicket(token, secret));
+  reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
+  if (!allowed) return reply.code(401).send();
+  return reply.code(204).send();
 });
 
 app.get<{ Params: { id: string } }>('/api/search/jobs/:id', {
@@ -482,6 +732,35 @@ app.get<{ Params: { id: string } }>('/api/search/jobs/:id', {
   const job = jobStore.get(request.params.id);
   if (!job) return reply.code(404).send({ error: 'Задача поиска не найдена или устарела.', code: 'job_not_found' });
   return reply.send(job);
+});
+
+app.post<{ Params: { id: string } }>('/api/search/jobs/:id/continue', {
+  config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
+}, async (request, reply) => {
+  const id = request.params.id;
+  const job = jobStore.get(id);
+  if (!job) return reply.code(404).send({ error: 'Задача поиска не найдена или устарела.', code: 'job_not_found' });
+  if (job.status !== 'succeeded') {
+    return reply.code(409).send({ error: 'Сначала дождитесь завершения текущего этапа поиска.', code: 'job_not_ready_to_resume' });
+  }
+  if (!jobStore.canResume(id)) {
+    return reply.code(409).send({
+      error: 'У этой задачи нет активной проверки человека. Запустите новый поиск, чтобы получить свежий сеанс.',
+      code: 'browser_handoff_not_available',
+    });
+  }
+  const originalRequest = jobStore.getRequest(id);
+  if (!originalRequest) {
+    return reply.code(410).send({ error: 'Исходный запрос поиска больше не сохранён. Запустите новый поиск.', code: 'job_request_expired' });
+  }
+  runSearchJob(jobStore, id, async (signal, setStage) =>
+    pipeline.execute(originalRequest, signal, setStage, job.id), true);
+  return reply.code(202).send({
+    jobId: id,
+    mode: job.mode,
+    status: 'running',
+    pollPath: `/api/search/jobs/${id}`,
+  });
 });
 
 app.delete<{ Params: { id: string } }>('/api/search/jobs/:id', {
@@ -511,6 +790,8 @@ app.post<{ Body: { items?: unknown; sources?: unknown; inStockOnly?: unknown } }
   if (sources !== undefined && (!Array.isArray(sources) || sources.some((source) => typeof source !== 'string' || source.length > 80))) {
     return reply.code(400).send({ error: 'Некорректный список магазинов.', code: 'invalid_sources' });
   }
+  const releaseSearch = await acquireGuestSearchPermit(request, reply);
+  if (!releaseSearch) return;
   try {
     const payload = await marketplace.callTool('compare_basket', {
       items: normalizedItems,
@@ -532,6 +813,8 @@ app.post<{ Body: { items?: unknown; sources?: unknown; inStockOnly?: unknown } }
       error: marketplace.configured ? 'Не удалось сравнить корзину. Часть магазинов может быть недоступна; попробуйте ещё раз.' : 'MCP-поиск не настроен. Сравнение корзины доступно после подключения ru-marketplace-mcp.',
       code: marketplace.configured ? 'marketplace_unavailable' : 'mcp_not_configured',
     });
+  } finally {
+    releaseSearch();
   }
 });
 
@@ -544,7 +827,7 @@ if (existsSync(webDist)) {
 
 const port = Number(process.env.API_PORT ?? 3001);
 try {
-  await app.listen({ port, host: '0.0.0.0' });
+  await app.listen({ port, host: process.env.API_HOST ?? '0.0.0.0' });
 } catch (error) {
   app.log.error(safeErrorFields(error));
   process.exit(1);

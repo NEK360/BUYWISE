@@ -37,7 +37,7 @@ export interface SourceCardInfo {
 /** Canonical per-source upstream outcome (Stage 5.1 normalization). */
 export interface SourceOutcomeInfo {
   source: string;
-  /** Upstream status preserved verbatim (trimmed/lowercased): ok/blocked/timeout/parser_drift/... */
+  /** Normalized upstream status: no_offers means the source responded but returned no product offers. */
   status: string;
   offersReturned: number | null;
   elapsedMs: number | null;
@@ -54,6 +54,9 @@ export interface SourceOutcomeInfo {
   userAction: string | null;
   requiresUserAction: boolean | null;
   challengeType: string | null;
+  /** Opaque retained-browser handoff. Never treat this ID as a credential. */
+  handoffId: string | null;
+  handoffExpiresAt: string | null;
 }
 
 export interface SearchResponse {

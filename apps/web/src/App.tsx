@@ -5,7 +5,7 @@ import {
   PackageSearch, Plus, Search, Settings2, ShoppingBag, ShoppingCart, SlidersHorizontal, Star, Store,
   Sun, Moon, Monitor, Trash2, UserRound, X, Link2, Hash, RotateCcw, ShieldCheck,
 } from 'lucide-react';
-import { apiFetch, IS_BUYWISE_PREVIEW_MODE, readApiJson, searchFailureMessage } from './api';
+import { apiFetch, apiUrl, IS_BUYWISE_PREVIEW_MODE, readApiJson, searchFailureMessage } from './api';
 import { getBasketCompareIssue, presentBasketResult } from './basketPresentation';
 import { ProductImage } from './ProductImage';
 import { CatLoader } from './CatLoader';
@@ -54,6 +54,86 @@ const modeOptions: Array<{ id: SearchMode; title: string; subtitle: string; icon
 interface FeatureAccessSnapshot { features?: { photo_search?: { available?: boolean; requiresSubscription?: boolean; purchaseAvailable?: boolean } } }
 interface SelectedImage { base64: string; mimeType: string; fileName: string }
 
+interface SearchJobDto {
+  id: string;
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  result: SearchResult | null;
+  error: { code: string; message: string } | null;
+}
+
+function normalizeJobResult(data: SearchResult, mode: SearchMode, value: string, jobId: string): SearchResult {
+  if (!Array.isArray(data.offers)) throw new Error('Сервис вернул ответ без списка предложений.');
+  return {
+    ...data,
+    jobId,
+    mode,
+    query: typeof data.query === 'string' && data.query ? data.query : value || data.recognizedProduct?.title || 'Поиск по фото',
+    offers: data.offers.filter((offer) => offer && typeof offer.title === 'string'),
+    sourceOutcomes: Array.isArray(data.sourceOutcomes) ? data.sourceOutcomes : [],
+    complete: data.complete === true,
+    totalOffers: Number.isFinite(data.totalOffers) ? data.totalOffers : data.offers.length,
+    warnings: Array.isArray(data.warnings) ? data.warnings : [],
+    cheapestComparable: data.cheapestComparable ?? null,
+    checkedAt: typeof data.checkedAt === 'string' ? data.checkedAt : '',
+  };
+}
+
+async function pollSearchJob(jobId: string): Promise<SearchJobDto> {
+  for (let attempt = 0; attempt < 180; attempt += 1) {
+    const response = await apiFetch(`/api/search/jobs/${encodeURIComponent(jobId)}`);
+    const job = await readApiJson<SearchJobDto & { error?: string }>(response, 'Не удалось получить состояние поиска.');
+    if (!response.ok) throw new Error(job.error ?? 'Задача поиска больше недоступна.');
+    if (job.status === 'succeeded') {
+      if (!job.result) throw new Error('Сервис завершил поиск без результата.');
+      return job;
+    }
+    if (job.status === 'failed') throw new Error(job.error?.message ?? 'Не удалось выполнить поиск.');
+    if (job.status === 'cancelled') throw new Error('Поиск был отменён.');
+    await new Promise((resolve) => window.setTimeout(resolve, 1_000));
+  }
+  throw new Error('Поиск занимает больше обычного времени. Попробуйте проверить его позже.');
+}
+
+async function createSearchJob(
+  mode: SearchMode,
+  payload: Record<string, string | string[] | boolean>,
+  legacyEndpoint: string,
+): Promise<SearchJobDto> {
+  const response = await apiFetch('/api/search/jobs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode, ...payload }),
+  });
+  const created = await readApiJson<{ jobId?: string; error?: string; message?: string }>(response, 'Сервис поиска сейчас недоступен.');
+  if (response.status === 429) throw new Error('Слишком много запросов подряд. Подождите и повторите поиск.');
+  // Older Native Preview and the local fixture API predate the job endpoint.
+  // Keep them usable, but use the resumable job flow whenever the route exists.
+  if (response.status === 404) {
+    const legacy = await apiFetch(legacyEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await readApiJson<SearchResult & { error?: string; message?: string }>(legacy, 'Сервис поиска сейчас недоступен.');
+    if (legacy.status === 429) throw new Error('Слишком много запросов подряд. Подождите и повторите поиск.');
+    if (!legacy.ok) throw new Error(data.error ?? data.message ?? 'Не удалось выполнить поиск.');
+    return { id: '', status: 'succeeded', result: data, error: null };
+  }
+  if (!response.ok || !created.jobId) throw new Error(created.error ?? created.message ?? 'Не удалось запустить поиск.');
+  return pollSearchJob(created.jobId);
+}
+
+async function continueSearchJob(jobId: string): Promise<SearchJobDto> {
+  const response = await apiFetch(`/api/search/jobs/${encodeURIComponent(jobId)}/continue`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  const accepted = await readApiJson<{ error?: string; message?: string }>(response, 'Не удалось продолжить поиск.');
+  if (!response.ok) throw new Error(accepted.error ?? accepted.message ?? 'Сеанс проверки больше недоступен.');
+  return pollSearchJob(jobId);
+}
+
 function App() {
   const [view, setView] = useState<ViewKey>(parseViewHash);
   const [query, setQuery] = useState('');
@@ -62,7 +142,9 @@ function App() {
   const [result, setResult] = useState<SearchResult | null>(null);
   const [availableSources, setAvailableSources] = useState<string[]>([]);
   const [sourceInventoryError, setSourceInventoryError] = useState('');
-  const [photoSearchAvailable, setPhotoSearchAvailable] = useState(false);
+  // Photo search is free by policy. A temporary feature-status API failure
+  // must not turn it into a false subscription paywall.
+  const [photoSearchAvailable, setPhotoSearchAvailable] = useState(true);
   const [photoPaywallOpen, setPhotoPaywallOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -131,7 +213,7 @@ function App() {
     void apiFetch('/api/features').then(async (response) => {
       const data = await readApiJson<FeatureAccessSnapshot>(response, 'Статус функций не получен.');
       setPhotoSearchAvailable(data.features?.photo_search?.available === true);
-    }).catch(() => setPhotoSearchAvailable(false));
+    }).catch(() => setPhotoSearchAvailable(true));
     void apiFetch('/api/marketplaces').then(async (response) => {
       const data = await readApiJson<{ searchable?: unknown; error?: string }>(response, 'Не удалось обновить список площадок.');
       if (!response.ok || !Array.isArray(data.searchable) || data.searchable.some((source) => typeof source !== 'string')) {
@@ -171,7 +253,7 @@ function App() {
   const alternativeOffers = offerGroups.alternatives;
   const otherOffers = offerGroups.others;
   const hasBackendClassification = offerGroups.classified;
-  const respondedStores = result?.sourceOutcomes.filter((outcome) => ['ok', 'success'].includes(outcome.status.toLowerCase())).length ?? 0;
+  const respondedStores = result?.sourceOutcomes.filter((outcome) => ['ok', 'success', 'no_offers'].includes(outcome.status.toLowerCase())).length ?? 0;
   // Never label an arbitrary minimum as the best comparable price. The API
   // returns this field only when relevance and comparability were both checked.
   const displayedPrice = result?.cheapestComparable?.priceRub ?? null;
@@ -213,26 +295,8 @@ function App() {
     setLoading(true); setError(''); setResult(null); setBasketResult(null);
     try {
       const request = buildSearchApiRequest({ mode: currentMode, value, imageBase64: image?.base64, imageMimeType: image?.mimeType, sources: selectedSources });
-      const response = await apiFetch(request.endpoint, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request.payload),
-      });
-      const data = await readApiJson<SearchResult & { error?: string; message?: string }>(response, 'Сервис поиска сейчас недоступен.');
-      // The rate limiter answers in English, so 429 gets its own text.
-      if (response.status === 429) throw new Error('Слишком много запросов подряд. Подождите минуту и повторите поиск.');
-      if (!response.ok) throw new Error(data.error ?? data.message ?? 'Не удалось выполнить поиск.');
-      if (!Array.isArray(data.offers)) throw new Error('Сервис вернул ответ без списка предложений.');
-      const normalized: SearchResult = {
-        ...data,
-        mode: currentMode,
-        query: typeof data.query === 'string' && data.query ? data.query : value || data.recognizedProduct?.title || 'Поиск по фото',
-        offers: data.offers.filter((offer) => offer && typeof offer.title === 'string'),
-        sourceOutcomes: Array.isArray(data.sourceOutcomes) ? data.sourceOutcomes : [],
-        complete: data.complete === true,
-        totalOffers: Number.isFinite(data.totalOffers) ? data.totalOffers : data.offers.length,
-        warnings: Array.isArray(data.warnings) ? data.warnings : [],
-        cheapestComparable: data.cheapestComparable ?? null,
-        checkedAt: typeof data.checkedAt === 'string' ? data.checkedAt : '',
-      };
+      const job = await createSearchJob(currentMode, request.payload, request.endpoint);
+      const normalized = normalizeJobResult(job.result!, currentMode, value, job.id);
       setResult(normalized);
       setFilters(emptyFilters());
       const label = currentMode === 'photo' ? (normalized.recognizedProduct?.title ?? 'Поиск по фото') : value;
@@ -245,6 +309,33 @@ function App() {
       setError(searchFailureMessage(cause));
       if (similarContext) { setResult(similarContext.previousResult); setSimilarSearch(null); }
     } finally { setLoading(false); }
+  }
+
+  async function resumeAfterBrowserVerification(jobId: string) {
+    if (loading) return;
+    setLoading(true);
+    setError('');
+    try {
+      const job = await continueSearchJob(jobId);
+      const normalized = normalizeJobResult(job.result!, result?.mode ?? mode, result?.query ?? query, job.id);
+      setResult(normalized);
+      setFilters(emptyFilters());
+      setToast('Проверка пройдена. Поиск продолжен.');
+    } catch (cause) {
+      setError(searchFailureMessage(cause));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function openBrowserVerification(jobId: string) {
+    const url = apiUrl(`/api/search/jobs/${encodeURIComponent(jobId)}/browser-access`);
+    const opened = window.open(url, '_blank');
+    if (!opened) {
+      setToast('Разрешите всплывающее окно для подтверждения магазина.');
+      return;
+    }
+    opened.opener = null;
   }
 
   async function searchSimilarProducts(offer: Offer) {
@@ -602,7 +693,7 @@ function App() {
         {view === 'home' && <>
           {!result && <AdCarousel />}
           {loading && <div className="loading-state"><span className="loading-icon"><CatLoader size={88} /></span><div><strong>Ищем предложения</strong><span>Собираем ответы доступных магазинов. Полнота поиска будет отмечена по ответам источников.</span></div></div>}
-          {result && <ResultsView result={result} similarContext={similarSearch} offers={matchingOffers} exact={exactOffers} similar={similarOffers} alternatives={alternativeOffers} others={otherOffers} hasBackendClassification={hasBackendClassification} respondedStores={respondedStores} displayedPrice={displayedPrice} filters={filters} onFilters={activateFilter} onFavorite={toggleFavorite} favorites={favorites} onAddCart={addToCart} cart={cart} onDetail={setSelectedOffer} onSimilar={searchSimilarProducts} onRestoreOrigin={restoreOriginOffer} onImageAvailability={setOfferImageAvailability} onRecommendations={returnToRecommendations} />}
+          {result && <ResultsView result={result} similarContext={similarSearch} offers={matchingOffers} exact={exactOffers} similar={similarOffers} alternatives={alternativeOffers} others={otherOffers} hasBackendClassification={hasBackendClassification} respondedStores={respondedStores} displayedPrice={displayedPrice} filters={filters} onFilters={activateFilter} onFavorite={toggleFavorite} favorites={favorites} onAddCart={addToCart} cart={cart} onDetail={setSelectedOffer} onSimilar={searchSimilarProducts} onRestoreOrigin={restoreOriginOffer} onImageAvailability={setOfferImageAvailability} onRecommendations={returnToRecommendations} onOpenBrowserVerification={openBrowserVerification} onContinueSearch={resumeAfterBrowserVerification} />}
           {!result && <DiscoveryFeed history={history} preferredSources={preferredSources} availableSources={availableSources} favorites={favorites} cart={cart} paused={loading} onDetail={setSelectedOffer} onFavorite={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} />}
         </>}
         {view === 'favorites' && <FavoritesView items={favorites} filter={favoriteFilter} setFilter={setFavoriteFilter} sort={favoriteSort} setSort={setFavoriteSort} onDetail={setSelectedOffer} onRemove={toggleFavorite} onAddCart={addToCart} onSimilar={searchSimilarProducts} onImageAvailability={setOfferImageAvailability} imageAvailability={imageAvailability} cart={cart} onSearch={() => openView('home')} />}
@@ -1034,12 +1125,15 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
 
 
 const SOURCE_STATUS_LABELS: Record<string, string> = {
-  ok: 'Ответил', success: 'Ответил', blocked: 'Заблокирован', rate_limited: 'Лимит запросов',
-  timeout: 'Тайм-аут', parser_drift: 'Изменился формат', unavailable: 'Недоступен',
+  ok: 'Ответил', success: 'Ответил', no_offers: 'Ответил, товаров нет',
+  blocked: 'Заблокирован', rate_limited: 'Лимит запросов', timeout: 'Тайм-аут',
+  parser_drift: 'Изменился формат', unavailable: 'Недоступен', unhealthy: 'Некорректный ответ',
   challenge_required: 'Нужна проверка', error: 'Ошибка', skipped: 'Пропущен',
 };
 
-function ResultsView({ result, similarContext, offers, exact, similar, alternatives, others, hasBackendClassification, respondedStores, displayedPrice, filters, onFilters, onFavorite, favorites, onAddCart, cart, onDetail, onSimilar, onRestoreOrigin, onImageAvailability, onRecommendations }: {
+const RESULTS_AD_POSITIONS = new Set<number>([5, 13, 17, 21, 29]);
+
+function ResultsView({ result, similarContext, offers, exact, similar, alternatives, others, hasBackendClassification, respondedStores, displayedPrice, filters, onFilters, onFavorite, favorites, onAddCart, cart, onDetail, onSimilar, onRestoreOrigin, onImageAvailability, onRecommendations, onOpenBrowserVerification, onContinueSearch }: {
   result: SearchResult; similarContext: { offer: Offer; previousResult: SearchResult | null; query: string } | null; offers: Offer[]; exact: Offer[]; similar: Offer[]; alternatives: Offer[]; others: Offer[];
   hasBackendClassification: boolean; respondedStores: number; displayedPrice: number | null;
   filters: ResultFilters; onFilters: () => void; onFavorite: (offer: Offer) => void; favorites: Offer[];
@@ -1047,6 +1141,8 @@ function ResultsView({ result, similarContext, offers, exact, similar, alternati
   onRestoreOrigin: (offer: Offer, result: SearchResult | null) => void;
   onImageAvailability: (offer: Offer, state: ProductImageAvailability) => void;
   onRecommendations: () => void;
+  onOpenBrowserVerification: (jobId: string) => void;
+  onContinueSearch: (jobId: string) => void;
 }) {
   const totalStores = result.sourceOutcomes.length;
   const sourcesHadOffers = result.sourceOutcomes.some((outcome) => typeof outcome.offersReturned === 'number' && outcome.offersReturned > 0);
@@ -1079,6 +1175,17 @@ function ResultsView({ result, similarContext, offers, exact, similar, alternati
     {result.mode === 'photo' && result.recognizedProduct && <div className="recognized-note"><Camera size={16} /><span>Распознано сервисом: <b>{result.recognizedProduct.title}</b>{result.recognizedProduct.confidence ? ` · уверенность ${result.recognizedProduct.confidence}` : ''}</span></div>}
     {result.sourceCard && <div className="source-card-note"><Link2 size={16} /><span>Карточка источника: {result.sourceCard.title} · {result.sourceCard.priceRub != null ? rub(result.sourceCard.priceRub) : result.sourceCard.priceNative != null && result.sourceCard.currency ? `${nativeAmount(result.sourceCard.priceNative)} ${result.sourceCard.currency.toUpperCase()} (не сравнивается с ₽)` : 'цена не подтверждена'}{typeof result.savingsRub === 'number' ? ` · разница ${rub(result.savingsRub)}` : ''}</span></div>}
     {similarContext && <div className="notice notice-info similar-query-note" role="note"><Search size={16} /><p>Результаты поиска по названию товара. Точное совпадение модели не подтверждено.</p></div>}
+    {result.sourceOutcomes.some((outcome) => outcome.requiresUserAction === true) && <div className="notice notice-info browser-handoff-notice" role="status">
+      <ShieldCheck size={18} />
+      <div>
+        <strong>Магазину нужно подтвердить, что вы человек</strong>
+        <p>BUYWISE не обходит CAPTCHA. Откройте ту же вкладку Chrome, выполните проверку на сайте магазина вручную, вернитесь сюда и продолжите этот поиск. Повторный запуск не расходует новый гостевой поиск.</p>
+        {result.jobId && result.sourceOutcomes.some((outcome) => outcome.requiresUserAction === true && outcome.handoffId && outcome.handoffExpiresAt) ? <div className="browser-handoff-actions">
+          <button type="button" className="secondary-button" onClick={() => onOpenBrowserVerification(result.jobId!)}><Monitor size={15} />Открыть окно проверки</button>
+          <button type="button" className="primary-button" onClick={() => onContinueSearch(result.jobId!)}>Я прошёл проверку — продолжить <ArrowRight size={15} /></button>
+        </div> : <small>Для этого ответа нет активного сохранённого окна. Запустите поиск ещё раз, чтобы получить новую сессию проверки.</small>}
+      </div>
+    </div>}
     <div className="result-status glass-panel">
       <div className="result-stat"><span className="result-stat-icon"><PackageSearch size={18} /></span><span><small>Предложения</small><b>{result.totalOffers || result.offers.length}</b></span></div>
       <span className="stat-divider" />
@@ -1128,7 +1235,7 @@ function OfferGroup({ title, note, offers, startIndex = 0, favorites, cart, onDe
     const absolutePosition = startIndex + index + 1;
     return <Fragment key={offer.id || offerKey(offer)}>
       <OfferCard offer={offer} favorite={favorites.some((item) => offerKey(item) === offerKey(offer))} cartItem={cart.find((item) => offerKey(item.offer) === offerKey(offer))} onDetail={() => onDetail(offer)} onFavorite={() => onFavorite(offer)} onAddCart={() => onAddCart(offer)} onSimilar={() => onSimilar(offer)} onImageAvailability={(state) => onImageAvailability(offer, state)} />
-      {(absolutePosition === 5 || absolutePosition === 9 || absolutePosition === 30 || absolutePosition === 54) && <div className={`results-ad-slot results-ad-slot-${absolutePosition}`}><AdCarousel variant="feed-wide" /></div>}
+      {RESULTS_AD_POSITIONS.has(absolutePosition) && <div className={`results-ad-slot results-ad-slot-${absolutePosition}`}><AdCarousel variant="feed-wide" /></div>}
     </Fragment>;
   })}</div></section>;
 }
@@ -1390,7 +1497,7 @@ function CartView({ items, total, subtotal, hasUnknown, notifications, priceChec
                     </div>
                   </div>
                   <div className="cart-buy-action">
-                    {safeUrl(item.offer.url) ? <a className="cart-buy-link" href={safeUrl(item.offer.url)!} target="_blank" rel="noopener noreferrer">Открыть товар <ExternalLink size={14} /></a> : <span className="cart-buy-link unavailable">Ссылка недоступна</span>}
+                    {safeUrl(item.offer.url) ? <a className="cart-buy-link" href={safeUrl(item.offer.url)!} target="_blank" rel="noopener noreferrer">Открыть в магазине <ExternalLink size={14} /></a> : <span className="cart-buy-link unavailable">Ссылка недоступна</span>}
                   </div>
                   <button className="icon-quiet remove-line" onClick={() => onRemove(key)} aria-label={`Удалить ${item.offer.title}`}><Trash2 size={17} /></button>
                 </article>;

@@ -36,21 +36,24 @@ jobs:
       # see docs/architecture/MOBILE_ARCHITECTURE.md section 10. Keep this
       # unscoped so new advisories fail loudly.
       - run: npm audit --audit-level=moderate
-      - name: Validate free-tier HTTP-only marketplace allowlist
+      - name: Validate 49 text-search marketplace sources
         shell: bash
         run: |
           set -euo pipefail
           sh -n deployment/backend/entrypoint.sh
           default_sources="$(sed -n 's/^export MARKETPLACE_SOURCES="\${MARKETPLACE_SOURCES:-\([^}]*\)}"$/\1/p' deployment/backend/entrypoint.sh)"
           blueprint_sources="$(sed -n '/- key: MARKETPLACE_SOURCES/{n;s/^[[:space:]]*value: //p;}' render.yaml)"
-          test -n "$default_sources"
-          test "$default_sources" = "$blueprint_sources"
-          test "$(awk -F, '{print NF}' <<< "$default_sources")" = "29"
-          for source in ozon lamoda yandex_eda avito taobao megamarket dns citilink aliexpress cian onlinetrade lenta pyaterochka perekrestok av dixy apteka petrovich vseinstrumenti goldapple lemanapro; do
+          expected_sources="wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,plati,ggsel,wmcentre,funpay,playerok"
+          test "$default_sources" = "$expected_sources"
+          test "$blueprint_sources" = "$expected_sources"
+          test "$(awk -F, '{print NF}' <<< "$default_sources")" = "49"
+          for source in detsky_mir cian; do
             case ",${default_sources}," in
-              *",${source},"*) echo "Browser-backed source unexpectedly enabled: ${source}" >&2; exit 1 ;;
+              *",${source},"*) echo "Non-text-search source unexpectedly enabled: ${source}" >&2; exit 1 ;;
             esac
           done
+      - name: Build and smoke-test protected Chrome/noVNC runtime under Render Free limits
+        run: bash scripts/browser-runtime-smoke.sh
       - name: Build Hostiman static package for the proposed API origin
         run: |
           VITE_API_BASE_URL=https://api.buywise.ru npm run build --workspace @buywise/web
