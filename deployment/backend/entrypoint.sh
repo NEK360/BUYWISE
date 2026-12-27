@@ -290,8 +290,20 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   # socket directory at runtime while still root. Xvfb itself remains isolated.
   install -d -o root -g root -m 1777 /tmp/.X11-unix
   echo "buywise-backend: prepared /tmp/.X11-unix (mode 1777)"
+  launch_as_browser_user /usr/bin/id >&2
+  launch_as_browser_user /usr/bin/stat -c '%A %a %U:%G %n' /tmp/.X11-unix "$XAUTHORITY" >&2
   echo "buywise-backend: starting private authenticated Xvfb display as buywise-browser"
-  launch_browser_session /usr/bin/Xvfb "$DISPLAY" -screen 0 1280x900x24 -nolisten tcp -noreset -auth "$XAUTHORITY" >> "$XVFB_LOG" 2>&1 &
+  # Keep a tiny supervisor under the browser UID so the actual Xvfb exit code
+  # is recorded even when the X server exits without writing stderr.
+  launch_browser_session /bin/sh -c '
+    /usr/bin/Xvfb "$@" &
+    xvfb_pid=$!
+    trap "kill -TERM $xvfb_pid 2>/dev/null || true" TERM INT
+    wait "$xvfb_pid"
+    xvfb_status=$?
+    echo "Xvfb exit status: $xvfb_status" >&2
+    exit "$xvfb_status"
+  ' xvfb-wrapper "$DISPLAY" -screen 0 1280x900x24 -nolisten tcp -noreset -auth "$XAUTHORITY" >> "$XVFB_LOG" 2>&1 &
   XVFB_PID=$!
   tries=0
   while [ "$tries" -lt 30 ]; do
