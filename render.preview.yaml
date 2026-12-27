@@ -25,7 +25,7 @@ services:
       - key: MCP_HTTP_TENANT_ID
         generateValue: true
       - key: WEB_ORIGINS
-        value: https://buywise-preview-web.onrender.com
+        value: https://buywise-preview-web-oapb.onrender.com
       - key: TRUST_PROXY
         value: "true"
       - key: LOG_LEVEL
@@ -60,7 +60,7 @@ services:
     autoDeployTrigger: off
     envVars:
       - key: VITE_API_BASE_URL
-        value: https://buywise-preview-api.onrender.com
+        value: https://buywise-preview-api-oapb.onrender.com
     routes:
       - type: rewrite
         source: /*
