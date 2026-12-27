@@ -47,7 +47,7 @@ services:
       - key: BROWSER_ENABLED
         value: "true"
       - key: BROWSER_ACCESS_PASSWORD
-        sync: false
+        generateValue: true
       - key: CHROME_CDP_HOST
         value: 127.0.0.1
       - key: CHROME_CDP_PORT
