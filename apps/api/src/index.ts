@@ -707,7 +707,19 @@ app.get('/api/internal/browser-auth', async (request, reply) => {
   const secret = loadBrowserHandoffSecret();
   const authorization = request.headers.authorization;
   const bearer = authorization?.match(/^Bearer\s+(.+)$/i)?.[1] ?? null;
-  const token = bearer || cookieValue(request.headers.cookie, BROWSER_ACCESS_COOKIE);
+  const originalUriHeader = request.headers['x-original-uri'];
+  let forwardedTicket: string | null = null;
+  if (typeof originalUriHeader === 'string') {
+    try {
+      const originalUri = new URL(originalUriHeader, 'https://buywise-browser.invalid');
+      if (originalUri.pathname === '/browser/access') {
+        forwardedTicket = originalUri.searchParams.get('ticket');
+      }
+    } catch {
+      forwardedTicket = null;
+    }
+  }
+  const token = bearer || forwardedTicket || cookieValue(request.headers.cookie, BROWSER_ACCESS_COOKIE);
   const allowed = Boolean(secret && verifyBrowserAccessTicket(token, secret));
   reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
   if (!allowed) return reply.code(401).send();
