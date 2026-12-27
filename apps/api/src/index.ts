@@ -111,6 +111,35 @@ await app.register(helmet, {
 });
 await app.register(cors, { origin: origins.length ? origins : false, credentials: false, methods: ['GET', 'POST', 'OPTIONS', 'DELETE'] });
 await app.register(rateLimit, { global: false });
+
+// All guest search surfaces share one per-IP daily counter. The in-memory
+// store is intentional for the current single-instance free deployment;
+// a Render restart resets it. A durable quota requires a shared store (Redis).
+const guestDailySearchLimit = app.createRateLimit({
+  max: 10,
+  timeWindow: '1 day',
+  keyGenerator: (request) => `buywise-guest-search:${request.ip}`,
+});
+
+async function enforceGuestDailySearchLimit(
+  request: import('fastify').FastifyRequest,
+  reply: import('fastify').FastifyReply,
+): Promise<boolean> {
+  const result = await guestDailySearchLimit(request);
+  if (result.isAllowed) return true;
+  const retryAfterSeconds = Math.max(1, Math.ceil(result.ttlInSeconds));
+  reply
+    .code(429)
+    .header('Retry-After', String(retryAfterSeconds))
+    .send({
+      error: 'Достигнут дневной лимит: 10 поисков за последние 24 часа. Попробуйте позже.',
+      code: 'guest_daily_search_limit',
+      limit: 10,
+      retryAfterSeconds,
+    });
+  return false;
+}
+
 registerImageProxy(app);
 /**
  * Return live offers for one selected marketplace, grouped by the cart query.
@@ -137,8 +166,9 @@ app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-of
   if (!marketplace.configured) {
     return reply.code(503).send({ error: 'MCP-поиск не настроен.', code: 'mcp_not_configured' });
   }
+  if (!(await enforceGuestDailySearchLimit(request, reply))) return;
 
-  // Match the MCP client's default concurrency ceiling. Batching avoids
+  // Match the MCP client's two-call concurrency ceiling. Batching avoids
   // filling its 15-second waiter queue when a cart contains many items.
   const results: Array<{
     query: string;
@@ -146,8 +176,8 @@ app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-of
     sourceOutcome: Awaited<ReturnType<typeof pipeline.executeText>>['sourceOutcomes'][number] | null;
     error?: string;
   }> = [];
-  for (let offset = 0; offset < queries.length; offset += 4) {
-    const batch = await Promise.all(queries.slice(offset, offset + 4).map(async (query) => {
+  for (let offset = 0; offset < queries.length; offset += 2) {
+    const batch = await Promise.all(queries.slice(offset, offset + 2).map(async (query) => {
       try {
         const result = await pipeline.executeText({ mode: 'text', query, sources: [source], inStockOnly: true });
         const offers = result.offers.filter((offer) => offer.source.toLocaleLowerCase('ru-RU') === source.toLocaleLowerCase('ru-RU'));
@@ -306,16 +336,18 @@ app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }
   if (typeof query !== 'string' || query.trim().length < 2 || query.length > 300) {
     return reply.code(400).send({ error: 'Введите запрос длиной от 2 до 300 символов.', code: 'invalid_query' });
   }
+  let options: ReturnType<typeof parseCommonOptions>;
   try {
-    parseCommonOptions(request.body as Record<string, unknown>);
+    options = parseCommonOptions(request.body as Record<string, unknown>);
   } catch (error) {
     return sendError(reply, error);
   }
+  if (!(await enforceGuestDailySearchLimit(request, reply))) return;
   try {
     const result = await pipeline.executeText({
       mode: 'text',
       query,
-      ...parseCommonOptions(request.body as Record<string, unknown>),
+      ...options,
     }, undefined, (diagnostics) => {
       request.log.info({
         event: 'search_offer_diagnostics',
@@ -361,6 +393,7 @@ app.post<{ Body: { url?: unknown; sources?: unknown; inStockOnly?: unknown } }>(
   try {
     const url = parseLinkUrl(request.body?.url);
     const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
+    if (!(await enforceGuestDailySearchLimit(request, reply))) return;
     const result = await pipeline.executeLink({ mode: 'link', url, ...options });
     return reply.send(result);
   } catch (error) {
@@ -387,6 +420,7 @@ app.post<{ Body: { code?: unknown; storeHint?: unknown; sources?: unknown; inSto
     }
     const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
     const storeHint = parseStoreHint(request.body?.storeHint);
+    if (!(await enforceGuestDailySearchLimit(request, reply))) return;
     const result = await pipeline.executeCode({ mode: 'sku', code, storeHint, ...options });
     return reply.send(result);
   } catch (error) {
@@ -407,6 +441,7 @@ app.post<{ Body: { imageBase64?: unknown; imageMimeType?: unknown; sources?: unk
   try {
     const image = validateVisionImage(request.body?.imageBase64, request.body?.imageMimeType);
     const options = parseCommonOptions((request.body ?? {}) as Record<string, unknown>);
+    if (!(await enforceGuestDailySearchLimit(request, reply))) return;
     const result = await pipeline.executePhoto({ mode: 'photo', imageBase64: image.base64, imageMimeType: image.mimeType, ...options });
     return reply.send(result);
   } catch (error) {
@@ -461,6 +496,7 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
   try {
     const searchRequest = parseJobRequest(body);
     pipeline.assertRunnable(searchRequest.mode);
+    if (!(await enforceGuestDailySearchLimit(request, reply))) return;
     const job = jobStore.create(searchRequest.mode);
     runSearchJob(jobStore, job.id, (signal, setStage) => pipeline.execute(searchRequest, signal, setStage));
     return reply.code(202).send({
@@ -511,6 +547,7 @@ app.post<{ Body: { items?: unknown; sources?: unknown; inStockOnly?: unknown } }
   if (sources !== undefined && (!Array.isArray(sources) || sources.some((source) => typeof source !== 'string' || source.length > 80))) {
     return reply.code(400).send({ error: 'Некорректный список магазинов.', code: 'invalid_sources' });
   }
+  if (!(await enforceGuestDailySearchLimit(request, reply))) return;
   try {
     const payload = await marketplace.callTool('compare_basket', {
       items: normalizedItems,
