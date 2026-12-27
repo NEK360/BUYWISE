@@ -103,6 +103,8 @@ mcp = next(
     and any(b"compare-mcp" in arg for arg in entry[2])
 )
 assert any(b"--no-sandbox" == arg for arg in chrome[2]), "approved experimental mode must be explicit"
+sandbox_helper = os.stat("/usr/lib/chromium/chrome-sandbox")
+assert not (sandbox_helper.st_mode & stat.S_ISUID), "unused setuid Chromium helper must not retain elevated privileges"
 browser_env = open(f"{chrome[3]}/environ", "rb").read().split(b"\\0")
 assert not any(item.startswith(b"MCP_HTTP_AUTH_TOKEN=") for item in browser_env)
 assert not any(item.startswith(b"MCP_HTTP_TENANT_ID=") for item in browser_env)
