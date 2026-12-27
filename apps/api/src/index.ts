@@ -300,7 +300,7 @@ app.post<{ Body: unknown }>('/api/offers/verify', {
 });
 
 app.post<{ Body: { query?: unknown; sources?: unknown; inStockOnly?: unknown } }>('/api/search', {
-  config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
+  config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
 }, async (request, reply) => {
   const { query } = request.body ?? {};
   if (typeof query !== 'string' || query.trim().length < 2 || query.length > 300) {
@@ -356,7 +356,7 @@ const parseLinkUrl = (url: unknown): string => {
 };
 
 app.post<{ Body: { url?: unknown; sources?: unknown; inStockOnly?: unknown } }>('/api/search/link', {
-  config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+  config: { rateLimit: { max: 16, timeWindow: '1 minute' } },
 }, async (request, reply) => {
   try {
     const url = parseLinkUrl(request.body?.url);
@@ -378,7 +378,7 @@ const parseStoreHint = (value: unknown): string | null => {
 };
 
 app.post<{ Body: { code?: unknown; storeHint?: unknown; sources?: unknown; inStockOnly?: unknown } }>('/api/search/code', {
-  config: { rateLimit: { max: 12, timeWindow: '1 minute' } },
+  config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
 }, async (request, reply) => {
   try {
     const code = normalizeProductCode(request.body?.code);
@@ -401,7 +401,7 @@ const PHOTO_BODY_LIMIT = 2_500_000;
 
 app.post<{ Body: { imageBase64?: unknown; imageMimeType?: unknown; sources?: unknown; inStockOnly?: unknown } }>('/api/search/photo', {
   bodyLimit: PHOTO_BODY_LIMIT,
-  config: { rateLimit: { max: 6, timeWindow: '1 minute' } },
+  config: { rateLimit: { max: 8, timeWindow: '1 minute' } },
 }, async (request, reply) => {
   if (!(await canAccessFeature('photo_search', request.headers))) return sendPhotoSubscriptionRequired(reply);
   try {
@@ -452,7 +452,7 @@ function parseJobRequest(body: Record<string, unknown>): SearchRequest {
 
 app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
   bodyLimit: PHOTO_BODY_LIMIT,
-  config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+  config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
 }, async (request, reply) => {
   const body = request.body ?? {};
   if (body.mode === 'photo' && !(await canAccessFeature('photo_search', request.headers))) {
