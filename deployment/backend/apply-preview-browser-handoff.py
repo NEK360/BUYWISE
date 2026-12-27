@@ -158,6 +158,15 @@ replace_once(
         )''',
 )
 
+# The upstream WB DOM regression fake must accept the same positional
+# wait_ms argument as chrome_cdp.open_page. Without it, the first request raises
+# before signalling first_entered and the cache-lock test waits forever.
+replace_once(
+    "packages/wb-connector/tests/test_dom_decoy_and_selector.py",
+    "async def fake_open_page(url: str, **_kwargs: Any):",
+    "async def fake_open_page(url: str, *_args: Any, **_kwargs: Any):",
+)
+
 # 2) Wildberries rendered DOM fallback: retain the exact page on a visible
 # challenge, publish a same-job opaque handoff, and resume the same URL/page.
 wb = "packages/wb-connector/src/wb_connector/dom_transport.py"
