@@ -183,6 +183,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   export WB_DOM_FALLBACK=1
   echo "Wildberries forced to public API; supervised isolated Chrome/CDP fallback enabled" >&2
 else
+  export WB_DOM_FALLBACK=0
   echo "Wildberries forced to public API; Chrome/CDP fallback disabled" >&2
 fi
 
