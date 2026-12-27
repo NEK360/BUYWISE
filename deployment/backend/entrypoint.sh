@@ -279,10 +279,8 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   WEBSOCKIFY_LOG=/home/buywise-browser/websockify.log
   export CHROME_CDP_PORT
 
+  # xvfb-run writes the private Xauthority cookie into this user-owned file.
   install -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0600 /dev/null "$XAUTHORITY"
-  cookie="$(mcookie)"
-  launch_as_browser_user /usr/bin/xauth -f "$XAUTHORITY" add "$DISPLAY" . "$cookie"
-  unset cookie
   install -d -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0700 "$BROWSER_PROFILE"
   install -d -o "$BROWSER_UID" -g "$BROWSER_GID" -m 0700 /home/buywise-browser/.local/share/xorg
   for log_file in "$BROWSER_LOG" "$XVFB_LOG" "$VNC_LOG" "$WEBSOCKIFY_LOG"; do
