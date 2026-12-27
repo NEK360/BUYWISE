@@ -20,7 +20,7 @@ export NODE_ENV="${NODE_ENV:-production}"
 # Shopper catalogue only. Never use the seller-only API.
 export WB_TRANSPORT=api
 export WB_API_MODE=web
-export MARKETPLACE_SOURCES="${MARKETPLACE_SOURCES:-${sourcesCsv}}"
+export MARKETPLACE_SOURCES="${MARKETPLACE_SOURCES:-wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,plati,ggsel,wmcentre,funpay,playerok}"
 
 BROWSER_ENABLED="${BROWSER_ENABLED:-false}"
 case "$BROWSER_ENABLED" in
