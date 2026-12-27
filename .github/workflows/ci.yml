@@ -42,26 +42,14 @@ jobs:
           set -euo pipefail
           sh -n deployment/backend/entrypoint.sh
           grep -Fq 'export MARKETPLACE_SOURCES="${MARKETPLACE_SOURCES-}"' deployment/backend/entrypoint.sh
-          if grep -Eq '^[[:space:]]*- key:[[:space:]]*MARKETPLACE_SOURCES[[:space:]]*
-      - name: Build Hostiman static package for the proposed API origin
-        run: |
-          VITE_API_BASE_URL=https://api.buywise.ru npm run build --workspace @buywise/web
-          rm -f deployment/hostiman/buywise-frontend.zip
-          (cd apps/web/dist && zip -r ../../../deployment/hostiman/buywise-frontend.zip .)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: buywise-hostiman-frontend-${{ github.sha }}
-          path: deployment/hostiman/buywise-frontend.zip
-          if-no-files-found: error
-          retention-days: 14
- render.yaml; then
+          if grep -Eq '^[[:space:]]*- key:[[:space:]]*MARKETPLACE_SOURCES[[:space:]]*$' render.yaml; then
             echo "Render Blueprint must not silently restrict the marketplace registry" >&2
             exit 1
           fi
           # Blank or unset means all 49 upstream text-searchable marketplaces.
-          test -z "$(env -u MARKETPLACE_SOURCES sh -c 'printf "%s" "${MARKETPLACE_SOURCES-}")"
+          test -z "$(env -u MARKETPLACE_SOURCES sh -c 'printf "%s" "${MARKETPLACE_SOURCES-}"')"
           explicit="wildberries,ozon,dns"
-          test "$(MARKETPLACE_SOURCES="$explicit" sh -c 'printf "%s" "${MARKETPLACE_SOURCES-}")" = "$explicit"
+          test "$(MARKETPLACE_SOURCES="$explicit" sh -c 'printf "%s" "${MARKETPLACE_SOURCES-}"')" = "$explicit"
       - name: Build Hostiman static package for the proposed API origin
         run: |
           VITE_API_BASE_URL=https://api.buywise.ru npm run build --workspace @buywise/web
