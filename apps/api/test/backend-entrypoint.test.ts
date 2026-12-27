@@ -17,7 +17,7 @@ test('Render backend entrypoint forces WB API-only env into MCP and stops both c
   const required = ['export WB_TRANSPORT=api', 'export WB_API_MODE=web', 'export WB_DOM_FALLBACK=0'];
   const mcpStart = script.indexOf('echo "buywise-backend: starting MCP');
   const browserStart = script.indexOf('launch_browser_session /usr/bin/chromium');
-  const apiStart = script.indexOf('launch_as_app "$API_CMD"');
+  const apiStart = script.indexOf('start_as_app "$API_CMD"');
   assert.ok(browserStart > 0 && apiStart > browserStart, 'the isolated browser must start before the API');
   assert.match(script, /setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups/);
   assert.match(script, /env -i/);
