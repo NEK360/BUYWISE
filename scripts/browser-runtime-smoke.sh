@@ -48,13 +48,26 @@ if [ "$ready" != "true" ]; then
   exit 1
 fi
 
+echo "Checking that the noVNC route rejects anonymous access..."
 unauth_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:${PORT}/browser/vnc.html?host=127.0.0.1&port=${PORT}&path=browser/websockify&autoconnect=1")"
-test "$unauth_status" = "401"
+echo "Anonymous noVNC response: HTTP ${unauth_status}"
+if [ "$unauth_status" != "401" ]; then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Expected HTTP 401 from the protected noVNC route without credentials" >&2
+  exit 1
+fi
 
+echo "Checking that the noVNC route accepts the configured browser password..."
 auth_status="$(curl --silent --output /dev/null --write-out '%{http_code}' --user "buywise:${PASSWORD}" "http://127.0.0.1:${PORT}/browser/vnc.html?host=127.0.0.1&port=${PORT}&path=browser/websockify&autoconnect=1")"
-test "$auth_status" = "200"
+echo "Authenticated noVNC response: HTTP ${auth_status}"
+if [ "$auth_status" != "200" ]; then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Expected HTTP 200 from the protected noVNC route with valid credentials" >&2
+  exit 1
+fi
 
-docker exec "$CONTAINER" python3 - <<'PY'
+echo "Checking loopback CDP and browser/API process isolation..."
+if ! docker exec "$CONTAINER" python3 - <<'PY'
 import json
 import os
 import pwd
@@ -123,6 +136,11 @@ assert stat.S_IMODE(authority_stat.st_mode) == 0o600
 assert authority_stat.st_uid == browser_uid
 print("Isolation OK: browser UID differs from API/MCP; no API secrets in browser env; profile and X11 cookie are private.")
 PY
+then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Loopback CDP or browser process isolation check failed" >&2
+  exit 1
+fi
 
 published_ports="$(docker port "$CONTAINER")"
 case "$published_ports" in
@@ -130,6 +148,10 @@ case "$published_ports" in
 esac
 
 oom_killed="$(docker inspect -f '{{.State.OOMKilled}}' "$CONTAINER")"
-test "$oom_killed" = "false"
+if [ "$oom_killed" != "false" ]; then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Browser/API container was OOM-killed" >&2
+  exit 1
+fi
 docker stats --no-stream --format 'BUYWISE browser/API memory: {{.MemUsage}}; CPU: {{.CPUPerc}}' "$CONTAINER"
 echo "Protected noVNC route, separate browser UID, private X11 profile, secret-free browser environment, loopback CDP and 512 MB runtime smoke passed."
