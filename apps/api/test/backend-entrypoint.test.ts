@@ -40,6 +40,8 @@ test('Render backend entrypoint forces WB API-only env into MCP and stops both c
   assert.match(script, /mcp_http_ready\(\)/);
   assert.match(script, /api_http_ready\(\)/);
   assert.match(script, /buywise-backend: API HTTP listener is ready/);
+  assert.match(script, /mkdir -p \/tmp\/nginx\/body[\s\S]*chown -R www-data:www-data \/tmp\/nginx/);
+  assert.match(script, /chmod 0700 \/tmp\/nginx/);
   assert.match(browserLauncher, /Refusing connector-side Chromium launch/);
   assert.match(browserLauncher, /exit 126/);
   assert.ok(mcpStart > 0);
