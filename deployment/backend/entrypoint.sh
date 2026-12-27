@@ -296,17 +296,22 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   launch_as_browser_user /usr/bin/id >&2
   launch_as_browser_user /usr/bin/stat -c '%A %a %U:%G %n' /tmp/.X11-unix "$XAUTHORITY" >&2
   echo "buywise-backend: starting private authenticated Xvfb display as buywise-browser"
-  # Execute Xvfb directly as the isolated browser UID. This keeps the PID
-  # we supervise equal to the X server PID and preserves its stderr/exit code
-  # without an intermediate shell process.
-  launch_browser_session /usr/bin/Xvfb "$DISPLAY" -screen 0 1280x900x24 -nolisten tcp -noreset -auth "$XAUTHORITY" >> "$XVFB_LOG" 2>&1 &
+  # Use Debian's xvfb-run to create and manage the Xauthority cookie,
+  # wait for the X server to become ready, and supervise its real PID.
+  # The long-lived shell is only a local X client to keep the display open.
+  launch_browser_session /usr/bin/xvfb-run \
+    --auth-file="$XAUTHORITY" \
+    --error-file="$XVFB_LOG" \
+    --server-num="${DISPLAY#:}" \
+    --server-args="-screen 0 1280x900x24 -nolisten tcp -noreset" \
+    /bin/sh -c 'while :; do sleep 3600; done' &
   XVFB_PID=$!
   tries=0
   while [ "$tries" -lt 30 ]; do
     if ! alive "$XVFB_PID"; then
       xvfb_status=unknown
       if wait "$XVFB_PID"; then xvfb_status=0; else xvfb_status=$?; fi
-      echo "ERROR: Xvfb exited during startup (status=$xvfb_status)" >&2
+      echo "ERROR: xvfb-run exited during startup (status=$xvfb_status)" >&2
       echo "Xvfb log follows:" >&2
       tail -n 80 "$XVFB_LOG" >&2 || true
       stop_children 1
