@@ -323,7 +323,7 @@ wb_server = "packages/wb-connector/src/wb_connector/server.py"
 replace_once(
     wb_server,
     "from mcp_core.resources import register_reference_resources",
-    "from mcp_core.resources import register_reference_resources\\nfrom mcp_core.runtime import browser_handoff_lifespan",
+    "from mcp_core.resources import register_reference_resources\nfrom mcp_core.runtime import browser_handoff_lifespan",
 )
 replace_once(
     wb_server,
