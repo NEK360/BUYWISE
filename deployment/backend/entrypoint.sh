@@ -389,7 +389,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   tries=0
   while [ "$tries" -lt 30 ]; do
     echo "buywise-backend: Xvfb readiness poll (attempt=$((tries + 1))/30 pid=$XVFB_PID)" >&2
-    if ! kill -0 "$XVFB_PID" 2>/dev/null; then
+    if ! alive "$XVFB_PID"; then
       echo "ERROR: tracked Xvfb PID is no longer alive" >&2
       ps -eo pid,ppid,stat,uid,args >&2 || true
       echo "Xvfb log follows:" >&2
