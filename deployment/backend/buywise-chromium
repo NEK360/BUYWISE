@@ -1,4 +1,6 @@
 #!/bin/sh
 # Use Debian Chromium in the dedicated BUYWISE profile. Keep headed mode and
 # the browser sandbox; only move Chromium's shared-memory use to /tmp.
-exec /usr/bin/chromium --disable-dev-shm-usage --no-first-run --no-default-browser-check "$@"
+# The upstream launcher suppresses child stdout/stderr, so preserve Chromium's
+# own diagnostics in a private, ephemeral file for startup failures.
+exec /usr/bin/chromium --disable-dev-shm-usage --no-first-run --no-default-browser-check --enable-logging=stderr --v=0 "$@" >> /tmp/buywise-chromium.log 2>&1
