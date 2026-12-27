@@ -319,7 +319,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   launch_as_browser_user /usr/bin/id >&2
   launch_as_browser_user /usr/bin/stat -c '%A %a %U:%G %n' /tmp/.X11-unix "$XAUTHORITY" >&2
   COOKIE="$(mcookie)"
-  if ! printf 'add %s MIT-MAGIC-COOKIE-1 %s\\n' "$DISPLAY" "$COOKIE" | launch_as_browser_user /usr/bin/xauth -q -f "$XAUTHORITY"; then
+  if ! printf 'add %s MIT-MAGIC-COOKIE-1 %s\n' "$DISPLAY" "$COOKIE" | launch_as_browser_user /usr/bin/xauth -q -f "$XAUTHORITY"; then
     echo "ERROR: could not create private Xauthority cookie" >&2
     stop_children 1
   fi
