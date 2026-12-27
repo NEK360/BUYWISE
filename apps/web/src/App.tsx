@@ -1039,6 +1039,8 @@ const SOURCE_STATUS_LABELS: Record<string, string> = {
   challenge_required: 'Нужна проверка', error: 'Ошибка', skipped: 'Пропущен',
 };
 
+const RESULTS_AD_POSITIONS = new Set<number>([5, 13, 17, 21, 29]);
+
 function ResultsView({ result, similarContext, offers, exact, similar, alternatives, others, hasBackendClassification, respondedStores, displayedPrice, filters, onFilters, onFavorite, favorites, onAddCart, cart, onDetail, onSimilar, onRestoreOrigin, onImageAvailability, onRecommendations }: {
   result: SearchResult; similarContext: { offer: Offer; previousResult: SearchResult | null; query: string } | null; offers: Offer[]; exact: Offer[]; similar: Offer[]; alternatives: Offer[]; others: Offer[];
   hasBackendClassification: boolean; respondedStores: number; displayedPrice: number | null;
@@ -1128,7 +1130,7 @@ function OfferGroup({ title, note, offers, startIndex = 0, favorites, cart, onDe
     const absolutePosition = startIndex + index + 1;
     return <Fragment key={offer.id || offerKey(offer)}>
       <OfferCard offer={offer} favorite={favorites.some((item) => offerKey(item) === offerKey(offer))} cartItem={cart.find((item) => offerKey(item.offer) === offerKey(offer))} onDetail={() => onDetail(offer)} onFavorite={() => onFavorite(offer)} onAddCart={() => onAddCart(offer)} onSimilar={() => onSimilar(offer)} onImageAvailability={(state) => onImageAvailability(offer, state)} />
-      {(absolutePosition === 5 || absolutePosition === 9 || absolutePosition === 30 || absolutePosition === 54) && <div className={`results-ad-slot results-ad-slot-${absolutePosition}`}><AdCarousel variant="feed-wide" /></div>}
+      {RESULTS_AD_POSITIONS.has(absolutePosition) && <div className={`results-ad-slot results-ad-slot-${absolutePosition}`}><AdCarousel variant="feed-wide" /></div>}
     </Fragment>;
   })}</div></section>;
 }
