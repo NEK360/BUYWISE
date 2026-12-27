@@ -54,6 +54,9 @@ export interface SourceOutcomeInfo {
   userAction: string | null;
   requiresUserAction: boolean | null;
   challengeType: string | null;
+  /** Opaque retained-browser handoff. Never treat this ID as a credential. */
+  handoffId: string | null;
+  handoffExpiresAt: string | null;
 }
 
 export interface SearchResponse {
