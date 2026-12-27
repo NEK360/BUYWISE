@@ -959,7 +959,7 @@ async def test_preview_serializes_all_open_pages_on_the_shared_vnc_display(monke
 isolation = "packages/compare-connector/src/compare_connector/isolation.py"
 replace_once(
     isolation,
-    "import math\\nimport time",
+    "import math\nimport time",
     "import math\\nimport os\\nimport time",
 )
 replace_once(
