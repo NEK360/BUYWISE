@@ -5,7 +5,7 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import { Pool } from 'pg';
 import { createClient } from 'redis';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { MarketplaceClient, McpBusyError } from './mcp.js';
@@ -96,6 +96,17 @@ const jobStore = new JobStore();
 
 const BROWSER_ACCESS_COOKIE = 'buywise_browser_access';
 const BROWSER_ACCESS_TTL_MS = 5 * 60 * 1000;
+
+function loadBrowserHandoffSecret(): string {
+  const configured = process.env.BROWSER_HANDOFF_TOKEN_SECRET;
+  if (configured) return configured;
+  const secretPath = '/run/buywise/browser-handoff.key';
+  try {
+    return existsSync(secretPath) ? readFileSync(secretPath, 'utf8').trim() : '';
+  } catch {
+    return '';
+  }
+}
 
 function browserTicketSignature(payload: string, secret: string): Buffer {
   return createHmac('sha256', secret).update(payload).digest();
