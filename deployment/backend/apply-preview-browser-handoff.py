@@ -358,13 +358,13 @@ replace_once(
 )
 replace_once(
     "packages/wb-connector/tests/test_dom_transport.py",
-    "assert allowed_hosts == D.ALLOWED_HOSTS",
-    "assert frozenset(allowed_hosts or ()) == frozenset(D.ALLOWED_HOSTS)",
+    "        assert allowed_hosts == D.ALLOWED_HOSTS\n        yield page",
+    "        assert frozenset(allowed_hosts or ()) == frozenset(D.ALLOWED_HOSTS)\n        yield page",
 )
 replace_once(
     "packages/wb-connector/tests/test_dom_transport.py",
-    "assert allowed_hosts == D.ALLOWED_HOSTS",
-    "assert frozenset(allowed_hosts or ()) == frozenset(D.ALLOWED_HOSTS)",
+    "        assert allowed_hosts == D.ALLOWED_HOSTS\n        page = pages[len(opened)]",
+    "        assert frozenset(allowed_hosts or ()) == frozenset(D.ALLOWED_HOSTS)\n        page = pages[len(opened)]",
 )
 
 # The shared handoff runner is the actual CDP seam. Preserve keyword-only
