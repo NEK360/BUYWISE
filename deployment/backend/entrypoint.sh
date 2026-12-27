@@ -41,10 +41,10 @@ export WB_TRANSPORT=api
 export WB_API_MODE=web
 export WB_DOM_FALLBACK=0
 
-# Free-tier mode: no Chrome/CDP runtime is present. Use only anonymous
-# HTTP comparison sources by default. MARKETPLACE_SOURCES may be overridden
-# explicitly by the service operator, but browser-only/hybrid sources will
-# remain unavailable unless a separate browser transport is provisioned.
+# Free-tier image has no Chrome/CDP runtime. Select all registered text-search
+# sources by default so every marketplace is visible in search outcomes.
+# Browser-only/hybrid connectors may still report unavailable until a separate
+# browser transport is provisioned; explicit operator allowlists remain opt-in.
 # Unset or empty means all text-searchable sources in the upstream registry.
 # An explicit non-empty value is reserved for an intentional operator allowlist.
 export MARKETPLACE_SOURCES="${MARKETPLACE_SOURCES-}"
