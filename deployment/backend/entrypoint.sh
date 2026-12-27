@@ -179,6 +179,50 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   chmod 0400 /home/buywise-api/.browser-handoff.key
   unset BROWSER_ACCESS_PASSWORD
 
+  # The noVNC tab is an authenticated viewer, not a durable session. Poll the
+  # same job ticket so a completed/expired handoff unloads its WebSocket before
+  # the single shared display can be assigned to another search.
+  cat > /usr/share/novnc/buywise-session-guard.js <<'BUYWISE_GUARD'
+(() => {
+  let stopped = false;
+  const expire = () => {
+    if (stopped) return;
+    stopped = true;
+    window.location.replace('/browser-session-ended.html');
+  };
+  const check = async () => {
+    try {
+      const response = await fetch('/browser/session-check', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache' }
+      });
+      if (!response.ok) expire();
+    } catch {
+      expire();
+    }
+  };
+  const timer = window.setInterval(check, 750);
+  window.addEventListener('pagehide', () => window.clearInterval(timer), { once: true });
+  void check();
+})();
+BUYWISE_GUARD
+  cat > /usr/share/novnc/buywise-session-ended.html <<'BUYWISE_ENDED'
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сеанс BUYWISE завершён</title>
+<style>body{font:16px system-ui,sans-serif;background:#f6f7f8;color:#20242a;display:grid;min-height:90vh;place-items:center;margin:0}main{max-width:440px;padding:32px;text-align:center;background:white;border-radius:16px}p{line-height:1.55;color:#5a626b}</style>
+<main><h1>Окно проверки закрыто</h1><p>Сеанс подтверждения BUYWISE завершён или истёк. Вернитесь на страницу поиска и откройте новое окно проверки при необходимости.</p></main>
+</html>
+BUYWISE_ENDED
+  if ! grep -q 'buywise-session-guard.js' /usr/share/novnc/vnc.html; then
+    sed -i 's#</body>#<script src="/browser/buywise-session-guard.js"></script></body>#' /usr/share/novnc/vnc.html
+  fi
+  if ! grep -q 'buywise-session-guard.js' /usr/share/novnc/vnc.html; then
+    echo "ERROR: could not install the noVNC ticket-expiry guard" >&2
+    stop_children 1
+  fi
+
   cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_BROWSER'
     location = /browser { return 301 /browser/; }
     location = /_browser_auth {
@@ -188,6 +232,19 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
       proxy_set_header Content-Length "";
       proxy_set_header Cookie $http_cookie;
       proxy_set_header Host $host;
+    }
+    location = /browser/session-check {
+      proxy_pass http://127.0.0.1:3001/api/internal/browser-auth;
+      proxy_pass_request_body off;
+      proxy_set_header Content-Length "";
+      proxy_set_header Cookie $http_cookie;
+      proxy_set_header Host $host;
+      add_header Cache-Control "no-store" always;
+    }
+    location = /browser-session-ended.html {
+      default_type text/html;
+      alias /usr/share/novnc/buywise-session-ended.html;
+      add_header Cache-Control "no-store" always;
     }
     location = /browser/websockify {
       satisfy any;
