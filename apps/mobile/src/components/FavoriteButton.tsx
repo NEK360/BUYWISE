@@ -1,9 +1,9 @@
 import { Pressable } from 'react-native';
+import { Heart } from 'lucide-react-native';
 import Animated from 'react-native-reanimated';
 import { useTheme } from '../theme/ThemeProvider';
 import { useReduceMotion } from '../hooks/useAccessibility';
 import { usePopOnChange } from '../animations/presets';
-import { Icon } from './Icon';
 
 interface FavoriteButtonProps {
   active: boolean;
@@ -11,7 +11,7 @@ interface FavoriteButtonProps {
   size?: number;
 }
 
-/** 40dp visual heart in a solid surface circle (never glass), 48dp hit area. */
+/** White heart with a black outline, matching the product-photo overlay. */
 export function FavoriteButton({ active, onPress, size = 40 }: FavoriteButtonProps) {
   const theme = useTheme();
   const reduceMotion = useReduceMotion();
@@ -38,19 +38,21 @@ export function FavoriteButton({ active, onPress, size = 40 }: FavoriteButtonPro
             width: size,
             height: size,
             borderRadius: size / 2,
-            backgroundColor: theme.colors.surface,
-            borderWidth: 1,
-            borderColor: theme.colors.border,
+            backgroundColor: 'transparent',
             alignItems: 'center',
             justifyContent: 'center',
+            shadowColor: '#000000',
+            shadowOpacity: 0.22,
+            shadowRadius: 2,
+            shadowOffset: { width: 0, height: 1 },
           },
         ]}
       >
-        <Icon
-          name="heart"
-          size={20}
-          color={active ? theme.colors.accent : theme.colors.textPrimary}
-          filled={active}
+        <Heart
+          size={Math.round(size * 0.62)}
+          color="#171717"
+          fill={active ? theme.colors.accent : '#FFFFFF'}
+          strokeWidth={2.8}
         />
       </Animated.View>
     </Pressable>

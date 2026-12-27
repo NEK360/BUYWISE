@@ -18,6 +18,16 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run typecheck --workspace @buywise/mobile
+      # Validate native Metro bundles and bundled icon/asset paths without
+      # requiring EAS credentials or submitting anything to the stores.
+      - name: Export Expo iOS bundle (preview API)
+        run: npm run export:ios --workspace @buywise/mobile
+        env:
+          EXPO_PUBLIC_BUYWISE_API_URL: https://buywise-api-w3cw.onrender.com
+      - name: Export Expo Android bundle (preview API)
+        run: npm run export:android --workspace @buywise/mobile
+        env:
+          EXPO_PUBLIC_BUYWISE_API_URL: https://buywise-api-w3cw.onrender.com
       - run: npm run build
       - run: VITE_API_BASE_URL=https://api.example.com npm run build --workspace @buywise/web
       - run: VITE_API_BASE_URL=https://example.com/api npm run build --workspace @buywise/web
@@ -26,6 +36,20 @@ jobs:
       # see docs/architecture/MOBILE_ARCHITECTURE.md section 10. Keep this
       # unscoped so new advisories fail loudly.
       - run: npm audit --audit-level=moderate
+      - name: Validate full marketplace source selection
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh -n deployment/backend/entrypoint.sh
+          grep -Fq 'export MARKETPLACE_SOURCES="${MARKETPLACE_SOURCES-}"' deployment/backend/entrypoint.sh
+          if grep -Eq '^[[:space:]]*- key:[[:space:]]*MARKETPLACE_SOURCES[[:space:]]*$' render.yaml; then
+            echo "Render Blueprint must not silently restrict the marketplace registry" >&2
+            exit 1
+          fi
+          # Blank or unset means all 49 upstream text-searchable marketplaces.
+          test -z "$(env -u MARKETPLACE_SOURCES sh -c 'printf "%s" "${MARKETPLACE_SOURCES-}"')"
+          explicit="wildberries,ozon,dns"
+          test "$(MARKETPLACE_SOURCES="$explicit" sh -c 'printf "%s" "${MARKETPLACE_SOURCES-}"')" = "$explicit"
       - name: Build Hostiman static package for the proposed API origin
         run: |
           VITE_API_BASE_URL=https://api.buywise.ru npm run build --workspace @buywise/web

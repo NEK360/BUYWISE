@@ -33,3 +33,6 @@ services:
         value: "true"
       - key: LOG_LEVEL
         value: info
+      # MARKETPLACE_SOURCES is intentionally omitted: upstream defaults to
+      # all text-searchable marketplace sources. Set an explicit allowlist only
+      # for a deliberate operator restriction; browser-only sources still need CDP.

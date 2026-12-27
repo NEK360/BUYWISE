@@ -78,6 +78,36 @@ describe('useSearchStore', () => {
     expect(useSearchStore.getState().status).toBe('success');
   });
 
+  it('does not let a late cancellation from an older search overwrite a newer success', async () => {
+    const rejectAborted: Array<() => void> = [];
+    mockSearchText.mockImplementationOnce(
+      (_params: unknown, opts: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          opts.signal.addEventListener('abort', () => {
+            rejectAborted.push(() => reject(new ApiError('aborted', 'Старый поиск отменён.')));
+          }, { once: true });
+        }),
+    );
+    mockSearchText.mockResolvedValueOnce(result);
+
+    const store = useSearchStore.getState();
+    store.start({ mode: 'text', query: 'старый запрос' });
+    const oldRequest = store.execute();
+
+    useSearchStore.getState().start({ mode: 'text', query: 'новый запрос' });
+    await useSearchStore.getState().execute();
+    expect(useSearchStore.getState().status).toBe('success');
+    expect(useSearchStore.getState().result).toBe(result);
+
+    expect(rejectAborted).toHaveLength(1);
+    rejectAborted[0]?.();
+    await oldRequest;
+
+    expect(useSearchStore.getState().status).toBe('success');
+    expect(useSearchStore.getState().result).toBe(result);
+    expect(useSearchStore.getState().error).toBeNull();
+  });
+
   it('returns to idle when cancelled mid-flight', async () => {
     mockSearchText.mockImplementationOnce(
       (_params: unknown, opts: { signal: AbortSignal }) =>

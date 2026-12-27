@@ -41,7 +41,9 @@ export const useSearchStore = create<SearchState>((set, get) => ({
   filters: DEFAULT_FILTERS,
 
   start(request) {
-    activeController?.abort();
+    const previous = activeController;
+    activeController = null;
+    previous?.abort();
     set({ request: { ...request, inStockOnly: true }, status: 'idle', result: null, error: null, filters: { ...DEFAULT_FILTERS, inStockOnly: true } });
   },
 
@@ -98,6 +100,8 @@ export const useSearchStore = create<SearchState>((set, get) => ({
       if (controller.signal.aborted) return;
       set({ status: 'success', result, error: null });
     } catch (error) {
+      // A stale request must never overwrite the state of a newer search.
+      if (activeController !== controller) return;
       if (controller.signal.aborted) {
         set({ status: 'idle', error: null });
         return;
@@ -115,8 +119,10 @@ export const useSearchStore = create<SearchState>((set, get) => ({
   },
 
   cancel() {
-    activeController?.abort();
-    set({ status: 'idle' });
+    const previous = activeController;
+    activeController = null;
+    previous?.abort();
+    set({ status: 'idle', error: null });
   },
 
   setFilters(partial) {

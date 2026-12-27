@@ -33,6 +33,23 @@ test('normalizes actual offers, deduplicates exact source listings, and keeps un
   assert.deepEqual(filtered.map((offer) => offer.source), ['store-a', 'store-b']);
 });
 
+test('normalizes stock only from explicit boolean values and keeps missing/string values unknown', () => {
+  const cases: Array<[Record<string, unknown>, boolean | null]> = [
+    [{ in_stock: true }, true],
+    [{ in_stock: false }, false],
+    [{ in_stock: null }, null],
+    [{ in_stock: undefined }, null],
+    [{}, null],
+    [{ in_stock: 'True' }, null],
+    [{ available: true }, true],
+    [{ stock: false }, false],
+    [{ available: 'available' }, null],
+  ];
+  for (const [stock, expected] of cases) {
+    assert.equal(normalizeOffer({ title: 'Fixture item', source: 'stock-test', ...stock })?.inStock, expected);
+  }
+});
+
 test('does not merge independent URL-less listings merely because title and price happen to match', () => {
   const offers = collectOffers({ offers: [
     { title: 'Один и тот же заголовок', source: 'market', currency: 'rub', price_rub: 1000, seller: 'seller A' },
