@@ -64,6 +64,15 @@ launch_as_app() {
   fi
 }
 
+start_as_app() {
+  command="$1"
+  if [ "$(id -u)" -eq 0 ]; then
+    exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups -- /bin/sh -c "$command"
+  else
+    exec /bin/sh -c "$command"
+  fi
+}
+
 launch_as_browser_user() {
   if [ "$(id -u)" -ne 0 ]; then
     echo "ERROR: BROWSER_ENABLED requires the root supervisor to isolate Chromium's UID" >&2
@@ -86,7 +95,7 @@ launch_browser_session() {
     echo "ERROR: BROWSER_ENABLED requires the root supervisor to isolate Chromium's UID" >&2
     return 1
   fi
-  setsid setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups -- \
+  exec setsid setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups -- \
     env -i \
       HOME=/home/buywise-browser \
       USER=buywise-browser \
@@ -259,7 +268,7 @@ fi
 
 echo "buywise-backend: starting MCP on 127.0.0.1:$MCP_HTTP_PORT as buywise"
 # Both application processes receive the app environment, but never run as root.
-launch_as_app "$MCP_BIN" &
+start_as_app "$MCP_BIN" &
 MCP_PID=$!
 
 tries=0
@@ -321,7 +330,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
 fi
 
 echo "buywise-backend: starting API on 127.0.0.1:$API_PORT as buywise"
-launch_as_app "$API_CMD" &
+start_as_app "$API_CMD" &
 API_PID=$!
 
 if [ "${BUYWISE_ENTRYPOINT_TEST_MODE:-false}" = "true" ]; then
