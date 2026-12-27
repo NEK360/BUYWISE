@@ -55,6 +55,13 @@
       ],
       "default": null,
       "description": "EUR/RUB rate for pre-2027 cross-border duty; falls back to COMPARE_EUR_RUB_RATE."
+    },
+    "handoff_scope_id": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "Internal opaque scope for resuming a retained browser challenge for one BUYWISE search. Never supplied by a public client."
     }
   },
   "required": [
