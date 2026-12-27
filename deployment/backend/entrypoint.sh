@@ -364,11 +364,23 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   fi
   unset COOKIE
   echo "buywise-backend: starting private authenticated Xvfb display as buywise-browser"
-  launch_browser_session /usr/bin/Xvfb "$DISPLAY" \
-    -auth "$XAUTHORITY" \
-    -screen 0 1280x900x24 \
-    -nolisten tcp \
-    -noreset >> "$XVFB_LOG" 2>&1 &
+  # Invoke setpriv/env/Xvfb as one direct background command. Avoid a
+  # backgrounded shell function here: on Render the function wrapper can stay
+  # attached without returning control to the supervisor before port binding.
+  setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups --no-new-privs -- \
+    /usr/bin/env -i \
+      HOME=/home/buywise-browser \
+      USER=buywise-browser \
+      LOGNAME=buywise-browser \
+      PATH=/usr/bin:/bin \
+      LANG=C.UTF-8 \
+      DISPLAY="$DISPLAY" \
+      XAUTHORITY="$XAUTHORITY" \
+      /usr/bin/Xvfb "$DISPLAY" \
+        -auth "$XAUTHORITY" \
+        -screen 0 1280x900x24 \
+        -nolisten tcp \
+        -noreset >> "$XVFB_LOG" 2>&1 &
   XVFB_PID=$!
   echo "buywise-backend: Xvfb process PID is $XVFB_PID"
   tries=0
