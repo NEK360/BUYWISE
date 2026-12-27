@@ -316,6 +316,27 @@ replace_function(
     "\n\ndef _usable(",
     wb_replacement,
 )
+# Each connector owns its retained-page registry lifecycle. The comparison
+# server has one already; WB must register one as well before read_with_handoff
+# can retain the page created by the user's current search.
+wb_server = "packages/wb-connector/src/wb_connector/server.py"
+replace_once(
+    wb_server,
+    "from mcp_core.resources import register_reference_resources",
+    "from mcp_core.resources import register_reference_resources\\nfrom mcp_core.runtime import browser_handoff_lifespan",
+)
+replace_once(
+    wb_server,
+    """mcp = FastMCP(
+    name="wb-connector",
+    version=SERVER_VERSION,
+    instructions=(""",
+    """mcp = FastMCP(
+    name="wb-connector",
+    version=SERVER_VERSION,
+    lifespan=browser_handoff_lifespan,
+    instructions=(""",
+)
 
 # 3) Ozon CDP fallback: classify a challenge in the same authenticated tab,
 # keep it under the compare job scope, and return a typed handoff on 403/HTML.
