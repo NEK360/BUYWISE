@@ -12,7 +12,7 @@ import {
   VisionUnavailableError,
   VisionValidationError,
 } from '../src/search/vision.ts';
-import { SearchPipeline, type MarketplaceCaller } from '../src/search/pipeline.ts';
+import { SearchPipeline, normalizeSourceOutcomes, resolveComplete, type MarketplaceCaller } from '../src/search/pipeline.ts';
 import { JobStore, runSearchJob } from '../src/search/jobs.ts';
 import { SearchPipelineError } from '../src/search/types.ts';
 
@@ -79,6 +79,46 @@ const comparePayload = {
   ],
   warnings: [],
 };
+
+
+test('an empty upstream 200 is a completed response, not a successful product search', async () => {
+  const normalized = normalizeSourceOutcomes([
+    { source: 'wildberries', status: 'ok', offers_returned: 0, elapsed_ms: 115, observed_at: '2026-12-27T00:00:00Z' },
+    { source: 'ozon', status: 'ok', offers_returned: 2, elapsed_ms: 225 },
+    { source: 'lamoda', status: 'unhealthy', offers_returned: 0, warnings: ['source parser validation failed'] },
+  ]);
+
+  assert.deepEqual(normalized.map((outcome) => outcome.status), ['no_offers', 'ok', 'unhealthy']);
+  assert.equal(resolveComplete(true, [normalized[0]!]), true,
+    'an honest empty response completed the source query but found no products');
+  assert.equal(resolveComplete(true, [normalized[2]!]), false,
+    'an unhealthy empty response is not complete coverage');
+
+  const emptyPayload = {
+    ...comparePayload,
+    complete: true,
+    offers: [],
+    cheapest: null,
+    cheapest_comparable: null,
+    total_offers: 0,
+    sources_queried: ['wildberries'],
+    sources_ok: ['wildberries'],
+    source_outcomes: [
+      { source: 'wildberries', status: 'ok', offers_returned: 0, elapsed_ms: 115, observed_at: '2026-12-27T00:00:00Z' },
+    ],
+  };
+  const result = await new SearchPipeline(fakeCaller(() => emptyPayload), null)
+    .executeText({ mode: 'text', query: 'кроссовки' });
+
+  assert.equal(result.sourceOutcomes[0]?.status, 'no_offers');
+  assert.equal(result.sourceOutcomes[0]?.offersReturned, 0);
+  assert.deepEqual(result.sourcesOk, [],
+    'an empty source must not appear in the successful product-search list');
+  assert.equal(result.complete, true,
+    'all sources can have responded even when no source found a product');
+  assert.equal(result.coverageStatus, 'complete');
+  assert.ok(result.warnings.some((warning) => warning.includes('no_offers_received')));
+});
 
 test('text category relevance excludes non-footwear sneaker results and never trusts a mismatched comparable', async () => {
   const offers = [

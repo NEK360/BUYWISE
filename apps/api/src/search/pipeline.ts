@@ -33,8 +33,10 @@ export interface MarketplaceCaller {
 const TEXT_TIMEOUT_MS = 100_000;
 const LINK_TIMEOUT_MS = 120_000;
 
+const SOURCE_RESPONDED_STATUSES = new Set(['ok', 'success', 'no_offers']);
+
 function coverageStatus(coverage: GroupedCompareCoverage, complete: boolean, outcomes: SourceOutcomeInfo[]): NonNullable<SearchResponse['coverageStatus']> {
-  const hasErrors = coverage.sourceErrors || outcomes.some((outcome) => outcome.status !== 'ok') || (!complete && !coverage.truncated);
+  const hasErrors = coverage.sourceErrors || outcomes.some((outcome) => !SOURCE_RESPONDED_STATUSES.has(outcome.status)) || (!complete && !coverage.truncated);
   const truncated = coverage.truncated || coverage.upstreamOmittedOffers > 0;
   if (hasErrors && truncated) return 'truncated_and_errors';
   if (truncated) return 'truncated';
@@ -72,11 +74,10 @@ function outcomeString(value: unknown, maxLength = 300): string | null {
 
 /**
  * Canonical per-source outcomes (Stage 5.1). The upstream status vocabulary
- * is preserved verbatim (trimmed/lowercased) so no failure mode hides behind
- * a generic label: 'ok', 'blocked', 'timeout', 'parser_drift', 'unavailable',
- * ... A missing/empty status becomes 'error'. Entries without a source are
- * dropped. Error text is bounded and comes only from upstream's own fields —
- * nothing is fabricated here.
+ * is preserved, except an explicit "ok" response with zero returned offers is
+ * separated into "no_offers". This is a completed source response, not a
+ * successful product search. A missing status becomes "error"; entries without
+ * a source are dropped. Error text remains bounded and source-provided.
  */
 export function normalizeSourceOutcomes(raw: unknown): SourceOutcomeInfo[] {
   if (!Array.isArray(raw)) return [];
@@ -86,12 +87,16 @@ export function normalizeSourceOutcomes(raw: unknown): SourceOutcomeInfo[] {
     if (!obj) continue;
     const source = outcomeString(findField(obj, 'source'), 80);
     if (!source) continue;
-    const status = outcomeString(findField(obj, 'status'), 40)?.toLowerCase();
+    const rawStatus = outcomeString(findField(obj, 'status'), 40)?.toLowerCase();
+    const offersReturned = outcomeNumber(findField(obj, 'offers_returned', 'offersReturned', 'offers_count', 'count'));
+    const status = (rawStatus === 'ok' || rawStatus === 'success') && offersReturned === 0
+      ? 'no_offers'
+      : rawStatus && rawStatus.length > 0 ? rawStatus : 'error';
     const errorObject = asObject(findField(obj, 'error'));
     result.push({
       source,
-      status: status && status.length > 0 ? status : 'error',
-      offersReturned: outcomeNumber(findField(obj, 'offers_returned', 'offersReturned', 'offers_count', 'count')),
+      status,
+      offersReturned,
       elapsedMs: outcomeNumber(findField(obj, 'elapsed_ms', 'elapsedMs', 'elapsed')),
       errorCode: outcomeString(findField(obj, 'error_code', 'errorCode', 'code') ?? errorObject?.code, 120),
       errorMessage: outcomeString(findField(obj, 'message', 'error_message', 'errorMessage', 'error', 'detail')),
@@ -112,14 +117,13 @@ export function normalizeSourceOutcomes(raw: unknown): SourceOutcomeInfo[] {
 }
 
 /**
- * `complete` is true only when upstream reports finished coverage AND every
- * reported source outcome is 'ok'. An upstream `complete: true` shipped
- * alongside a blocked/failed source is downgraded to false so partial
- * results stay honest. With no outcomes reported, upstream's flag stands.
+ * `complete` means the queried sources finished their response, not that every
+ * source found a product. Explicit no-offer answers count as completed coverage
+ * but are excluded from sourcesOk (which means at least one product offer).
  */
 export function resolveComplete(upstreamComplete: unknown, outcomes: SourceOutcomeInfo[]): boolean {
   if (upstreamComplete !== true) return false;
-  return outcomes.every((outcome) => outcome.status === 'ok');
+  return outcomes.every((outcome) => SOURCE_RESPONDED_STATUSES.has(outcome.status));
 }
 
 function requireCompareResponse(value: unknown): JsonObject {
@@ -154,11 +158,13 @@ const upstreamCount = (payload: unknown, fallback: number): number => {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : fallback;
 };
 
-const compareSummary = (payload: unknown, fallbackCount: number) => {
+const compareSummary = (payload: unknown, fallbackCount: number, outcomes: SourceOutcomeInfo[]) => {
   const spread = outcomeNumber(findField(payload, 'price_spread_rub', 'priceSpreadRub'));
   return {
     sourcesQueried: sourceNames(payload, 'sources_queried', 'sourcesQueried'),
-    sourcesOk: sourceNames(payload, 'sources_ok', 'sourcesOk'),
+    sourcesOk: outcomes.length
+      ? outcomes.filter((outcome) => outcome.status === 'ok' || outcome.status === 'success').map((outcome) => outcome.source)
+      : sourceNames(payload, 'sources_ok', 'sourcesOk'),
     totalOffers: upstreamCount(payload, fallbackCount),
     priceSpreadRub: spread !== null && spread >= 0 ? spread : null,
     serverVersion: outcomeString(findField(payload, 'server_version', 'serverVersion'), 80),
@@ -331,7 +337,7 @@ export class SearchPipeline {
     // This contract's spread is for identity-confirmed exact offers only.
     // Category-relevant but distinct models are not interchangeable price points.
     const priceSpreadRub = priceSpreadFor(confirmedInStock(classified).filter((offer) => offer.matchKind === 'exact'));
-    const summary = compareSummary(payload, classified.length);
+    const summary = compareSummary(payload, classified.length, sourceOutcomes);
     try {
       onDiagnostics?.({
         category: productType,
@@ -433,7 +439,7 @@ export class SearchPipeline {
         ? findField(root, 'source_in_stock', 'sourceInStock') as boolean : null,
     };
 
-    const summary = compareSummary(comparison, classified.length);
+    const summary = compareSummary(comparison, classified.length, sourceOutcomes);
     const warnings = [...new Set([...asStringList(comparison.warnings), ...asStringList(root.warnings)])];
     return {
       mode: 'link',
@@ -481,7 +487,7 @@ export class SearchPipeline {
       : null;
     const cheapest = cheapestPricedOffer(confirmedInStock(collected));
     const priceSpreadRub = priceSpreadFor(confirmedInStock(classified).filter((offer) => offer.matchKind === 'exact'));
-    const summary = compareSummary(payload, classified.length);
+    const summary = compareSummary(payload, classified.length, sourceOutcomes);
     const response = asObject(payload) ?? {};
     const upstreamComplete = resolveComplete(findField(payload, 'complete'), sourceOutcomes);
     const completion = coverageStatus(grouped.coverage, upstreamComplete, sourceOutcomes);
@@ -563,7 +569,7 @@ export class SearchPipeline {
       : null;
     const cheapest = cheapestPricedOffer(confirmedInStock(collected));
     const priceSpreadRub = priceSpreadFor(confirmedInStock(classified).filter((offer) => offer.matchKind === 'exact'));
-    const summary = compareSummary(payload, classified.length);
+    const summary = compareSummary(payload, classified.length, sourceOutcomes);
     const response = asObject(payload) ?? {};
     const upstreamComplete = resolveComplete(findField(payload, 'complete'), sourceOutcomes);
     const completion = coverageStatus(grouped.coverage, upstreamComplete, sourceOutcomes);

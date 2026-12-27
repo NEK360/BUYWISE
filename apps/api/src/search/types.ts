@@ -37,7 +37,7 @@ export interface SourceCardInfo {
 /** Canonical per-source upstream outcome (Stage 5.1 normalization). */
 export interface SourceOutcomeInfo {
   source: string;
-  /** Upstream status preserved verbatim (trimmed/lowercased): ok/blocked/timeout/parser_drift/... */
+  /** Normalized upstream status: no_offers means the source responded but returned no product offers. */
   status: string;
   offersReturned: number | null;
   elapsedMs: number | null;

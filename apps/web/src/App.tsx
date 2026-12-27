@@ -171,7 +171,7 @@ function App() {
   const alternativeOffers = offerGroups.alternatives;
   const otherOffers = offerGroups.others;
   const hasBackendClassification = offerGroups.classified;
-  const respondedStores = result?.sourceOutcomes.filter((outcome) => ['ok', 'success'].includes(outcome.status.toLowerCase())).length ?? 0;
+  const respondedStores = result?.sourceOutcomes.filter((outcome) => ['ok', 'success', 'no_offers'].includes(outcome.status.toLowerCase())).length ?? 0;
   // Never label an arbitrary minimum as the best comparable price. The API
   // returns this field only when relevance and comparability were both checked.
   const displayedPrice = result?.cheapestComparable?.priceRub ?? null;
@@ -1034,8 +1034,9 @@ function DiscoveryFeed({ history, preferredSources, availableSources, favorites,
 
 
 const SOURCE_STATUS_LABELS: Record<string, string> = {
-  ok: 'Ответил', success: 'Ответил', blocked: 'Заблокирован', rate_limited: 'Лимит запросов',
-  timeout: 'Тайм-аут', parser_drift: 'Изменился формат', unavailable: 'Недоступен',
+  ok: 'Ответил, есть товары', success: 'Ответил, есть товары', no_offers: 'Ответил, товаров нет',
+  blocked: 'Заблокирован', rate_limited: 'Лимит запросов', timeout: 'Тайм-аут',
+  parser_drift: 'Изменился формат', unavailable: 'Недоступен', unhealthy: 'Некорректный ответ',
   challenge_required: 'Нужна проверка', error: 'Ошибка', skipped: 'Пропущен',
 };
 
