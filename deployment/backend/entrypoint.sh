@@ -204,7 +204,6 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
       auth_basic_user_file /run/buywise/browser.htpasswd;
       alias /usr/share/novnc/;
       index vnc.html;
-      try_files $request_filename $request_filename/ =404;
     }
 NGINX_BROWSER
   chown root:www-data "$BROWSER_RUNTIME_DIR/browser-locations.conf"
