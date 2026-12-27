@@ -44,6 +44,8 @@ services:
           type: keyvalue
           name: buywise-guest-quota
           property: connectionString
+      - key: GUEST_QUOTA_HMAC_SECRET
+        generateValue: true
       - key: BROWSER_ENABLED
         value: "true"
       - key: BROWSER_ACCESS_PASSWORD

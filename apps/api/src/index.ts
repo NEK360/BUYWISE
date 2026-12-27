@@ -134,11 +134,15 @@ await app.register(rateLimit, { global: false });
 // Shared per-IP guest quota. Render Key Value keeps the 24-hour counter
 // outside the free API process, so API spin-downs do not normally reset it.
 // Local in-memory mode remains available for development/tests without Redis.
+const guestQuotaHmacSecret = redis ? process.env.GUEST_QUOTA_HMAC_SECRET : undefined;
+if (redis && !guestQuotaHmacSecret) {
+  throw new Error('GUEST_QUOTA_HMAC_SECRET is required when REDIS_URL is configured');
+}
 const guestDailySearchLimit = new GuestDailySearchLimiter(
   redis ? {
     eval: (script, options) => redis.eval(script, options) as Promise<unknown>,
   } : undefined,
-  process.env.MCP_HTTP_TENANT_ID ?? 'buywise-local-guest-quota',
+  guestQuotaHmacSecret ?? 'buywise-local-guest-quota',
 );
 const guestSearchConcurrencyLimit = new GuestSearchConcurrencyLimiter(2);
 
