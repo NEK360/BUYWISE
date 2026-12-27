@@ -6,6 +6,13 @@ set -eu
 : "${MCP_HTTP_TENANT_ID:?ERROR: MCP_HTTP_TENANT_ID is required}"
 
 export PORT="${PORT:-10000}"
+export HOME=/home/buywise
+export USER=buywise
+export LOGNAME=buywise
+export XDG_CACHE_HOME=/home/buywise/.cache
+export XDG_DATA_HOME=/home/buywise/.local/share
+mkdir -p "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
+chown -R buywise:buywise /home/buywise/.cache /home/buywise/.local
 export API_PORT="$PORT"
 export API_HOST=0.0.0.0
 export MCP_TRANSPORT=http
