@@ -179,7 +179,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
 
   if [ "$BROWSER_WORKER_ONLY" != "true" ]; then
     # Nginx workers can read the hash, but the API/browser users cannot.
-    printf '%s\\n' "$BROWSER_ACCESS_PASSWORD" | htpasswd -ni -B buywise > "$BROWSER_RUNTIME_DIR/browser.htpasswd"
+    printf '%s\n' "$BROWSER_ACCESS_PASSWORD" | htpasswd -ni -B buywise > "$BROWSER_RUNTIME_DIR/browser.htpasswd"
     chown root:www-data "$BROWSER_RUNTIME_DIR/browser.htpasswd"
     chmod 0640 "$BROWSER_RUNTIME_DIR/browser.htpasswd"
     # Keep the ticket-signing key in a root-owned runtime file. Only the API
@@ -192,7 +192,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
     unset BROWSER_ACCESS_PASSWORD || true
   fi
 
-  # The noVNC tab is an authenticated viewer, not a durable session.  # The noVNC tab is an authenticated viewer, not a durable session. Poll the
+  # The noVNC tab is an authenticated viewer, not a durable session. Poll the
   # same job ticket so a completed/expired handoff unloads its WebSocket before
   # the single shared display can be assigned to another search.
   cat > /usr/share/novnc/buywise-session-guard.js <<'BUYWISE_GUARD'
@@ -285,7 +285,7 @@ NGINX_BROWSER
     chmod 0640 "$BROWSER_RUNTIME_DIR/browser-locations.conf"
   fi
 else
-  unset BROWSER_ACCESS_PASSWORD || trueelse
+else
   unset BROWSER_ACCESS_PASSWORD || true
   export WB_DOM_FALLBACK=0
   cat > "$BROWSER_RUNTIME_DIR/browser-locations.conf" <<'NGINX_DISABLED'

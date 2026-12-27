@@ -70,6 +70,11 @@ http {
       return 302 /browser/vnc.html?autoconnect=1&path=browser/websockify;
     }
     location = /browser { return 301 /browser/; }
+    location = /browser-session-ended.html {
+      default_type text/html;
+      alias /usr/share/novnc/buywise-session-ended.html;
+      add_header Cache-Control "no-store" always;
+    }
     location = /browser/session-check {
       auth_request /_browser_auth;
       add_header Cache-Control "no-store" always;

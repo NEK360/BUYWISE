@@ -706,7 +706,7 @@ app.get<{ Params: { id: string } }>('/api/search/jobs/:id/browser-access', {
 app.get('/api/internal/browser-auth', async (request, reply) => {
   const secret = loadBrowserHandoffSecret();
   const authorization = request.headers.authorization;
-  const bearer = authorization?.match(/^Bearer\\s+(.+)$/i)?.[1] ?? null;
+  const bearer = authorization?.match(/^Bearer\s+(.+)$/i)?.[1] ?? null;
   const token = bearer || cookieValue(request.headers.cookie, BROWSER_ACCESS_COOKIE);
   const allowed = Boolean(secret && verifyBrowserAccessTicket(token, secret));
   reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache');
