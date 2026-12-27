@@ -1,0 +1,68 @@
+# Isolated BUYWISE preview stack for PR #34.
+# This file is deployed as a separate Render Blueprint; it never reconfigures
+# the existing buywise-api or buywise-web services.
+services:
+  - type: keyvalue
+    name: buywise-preview-quota
+    plan: free
+    region: frankfurt
+    maxmemoryPolicy: noeviction
+    persistenceMode: off
+    ipAllowList: []
+
+  - type: web
+    name: buywise-preview-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile.backend
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeployTrigger: off
+    envVars:
+      - key: MCP_HTTP_AUTH_TOKEN
+        generateValue: true
+      - key: MCP_HTTP_TENANT_ID
+        generateValue: true
+      - key: WEB_ORIGINS
+        value: https://buywise-preview-web.onrender.com
+      - key: TRUST_PROXY
+        value: "true"
+      - key: LOG_LEVEL
+        value: info
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: buywise-preview-quota
+          property: connectionString
+      - key: GUEST_QUOTA_HMAC_SECRET
+        generateValue: true
+      - key: BROWSER_ENABLED
+        value: "true"
+      - key: BROWSER_ACCESS_PASSWORD
+        generateValue: true
+      - key: CHROME_CDP_HOST
+        value: 127.0.0.1
+      - key: CHROME_CDP_PORT
+        value: "9222"
+      - key: CHROME_HEADLESS
+        value: "0"
+      - key: WB_DOM_FALLBACK
+        value: "1"
+      - key: MARKETPLACE_SOURCES
+        value: wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,plati,ggsel,wmcentre,funpay,playerok
+
+  - type: web
+    name: buywise-preview-web
+    runtime: static
+    region: frankfurt
+    buildCommand: npm ci && npm run build --workspace @buywise/web
+    staticPublishPath: apps/web/dist
+    autoDeployTrigger: off
+    envVars:
+      - key: VITE_API_BASE_URL
+        value: https://buywise-preview-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
