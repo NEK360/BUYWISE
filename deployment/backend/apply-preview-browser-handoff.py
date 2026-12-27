@@ -11,6 +11,7 @@ is added: the user must complete the original page manually.
 """
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -347,6 +348,92 @@ replace_once(
     instructions=(""",
 )
 
+
+# The handoff helper normalizes host policies to frozenset; assert the
+# security-relevant set rather than the container type in offline fakes.
+replace_once(
+    "packages/wb-connector/tests/test_dom_search_ready.py",
+    "assert allowed_hosts == D.ALLOWED_HOSTS",
+    "assert frozenset(allowed_hosts or ()) == frozenset(D.ALLOWED_HOSTS)",
+)
+replace_once(
+    "packages/wb-connector/tests/test_dom_transport.py",
+    "assert allowed_hosts == D.ALLOWED_HOSTS",
+    "assert frozenset(allowed_hosts or ()) == frozenset(D.ALLOWED_HOSTS)",
+)
+replace_once(
+    "packages/wb-connector/tests/test_dom_transport.py",
+    "assert allowed_hosts == D.ALLOWED_HOSTS",
+    "assert frozenset(allowed_hosts or ()) == frozenset(D.ALLOWED_HOSTS)",
+)
+
+# The shared handoff runner is the actual CDP seam. Preserve keyword-only
+# wait_ms compatibility and connector-specific browser options across resumes.
+handoff = "packages/mcp-core/src/mcp_core/transport/browser_handoff.py"
+replace_once(
+    handoff,
+    "    revealed: bool = False\n",
+    "    revealed: bool = False\n    page_options: dict[str, Any] = field(default_factory=dict)\n",
+)
+replace_once(
+    handoff,
+    "async with chrome_cdp.open_page(url, wait_ms, allowed_hosts=current.hosts) as page:",
+    "async with chrome_cdp.open_page(url, wait_ms=wait_ms, allowed_hosts=current.hosts, **lease.page_options) as page:",
+)
+replace_once(
+    handoff,
+    "    allowed_hosts: Collection[str] | None = None,\n    note_out: dict[str, Any] | None = None,",
+    "    allowed_hosts: Collection[str] | None = None,\n    page_options: dict[str, Any] | None = None,\n    note_out: dict[str, Any] | None = None,",
+)
+replace_once(
+    handoff,
+    "    duration = _duration_s()\n    if not duration or not scope or chrome_cdp.HEADLESS:\n        async with chrome_cdp.open_page(url, wait_ms, allowed_hosts=hosts) as page:",
+    "    options = dict(page_options or {})\n    duration = _duration_s()\n    if not duration or not scope or chrome_cdp.HEADLESS:\n        async with chrome_cdp.open_page(url, wait_ms=wait_ms, allowed_hosts=hosts, **options) as page:",
+)
+replace_once(
+    handoff,
+    "            hosts=hosts,\n            last_used=now,",
+    "            hosts=hosts,\n            page_options=options,\n            last_used=now,",
+)
+replace_once(
+    handoff,
+    '    else:\n        resumed = True\n    lease.busy = True',
+    '    else:\n        if lease.page_options != options:\n            raise ValueError("browser handoff page options cannot change while a page is retained")\n        resumed = True\n    lease.busy = True',
+)
+
+# Tests that were written for the old direct Ozon import now patch the central
+# CDP module, which the retained-page helper uses after that import is removed.
+replace_once(
+    "packages/ozon-connector/tests/test_chrome_compat.py",
+    "import pytest\nfrom ozon_connector import server",
+    "import pytest\nfrom mcp_core.transport import chrome_cdp\nfrom ozon_connector import server",
+)
+replace_once(
+    "packages/ozon-connector/tests/test_chrome_compat.py",
+    'monkeypatch.setattr(server, "open_page", page)',
+    'monkeypatch.setattr(chrome_cdp, "open_page", page)',
+)
+replace_once(
+    "packages/ozon-connector/tests/test_chrome_compat.py",
+    'monkeypatch.setattr(server, "open_page", blocked_page)',
+    'monkeypatch.setattr(chrome_cdp, "open_page", blocked_page)',
+)
+replace_once(
+    "packages/ozon-connector/tests/test_chrome_compat.py",
+    '    expected = {"wait_ms": 4000, "allowed_hosts": server.ALLOWED_HOSTS}',
+    '    expected = {"wait_ms": 4000, "allowed_hosts": frozenset(server.ALLOWED_HOSTS)}',
+)
+replace_once(
+    "packages/ozon-connector/tests/test_server.py",
+    'monkeypatch.setattr(server, "open_page", lambda *args, **kwargs: HangingOpenPage())',
+    'monkeypatch.setattr(chrome_cdp, "open_page", lambda *args, **kwargs: HangingOpenPage())',
+)
+replace_once(
+    "packages/marketplace-connector/tests/conformance/test_early_block_handoff.py",
+    '    monkeypatch.setattr(server, "_run_sync_bounded", refused_tier1)\n    monkeypatch.setattr(server, "open_page", fake_open_page)\n    monkeypatch.setattr(server, "_min_gap", 0.0)',
+    '    monkeypatch.setattr(server, "_run_sync_bounded", refused_tier1)\n    monkeypatch.setattr(chrome_cdp, "open_page", fake_open_page)\n    monkeypatch.setattr(server, "_min_gap", 0.0)',
+)
+
 # 3) Ozon CDP fallback: classify a challenge in the same authenticated tab,
 # keep it under the compare job scope, and return a typed handoff on 403/HTML.
 ozon = "packages/ozon-connector/src/ozon_connector/server.py"
@@ -384,6 +471,7 @@ ozon_replacement = '''async def _cdp_fetch_json(api_url: str, ctx: Context | Non
     # Keep one retained operation per exact composer endpoint within the search.
     import hashlib
     operation = "ozon_composer_" + hashlib.sha256(api_url.encode("utf-8")).hexdigest()[:20]
+    page_options = {"ozon_windows_compat": True} if _settings.chrome_compat == "windows" else {}
 
     async def _read(page) -> dict[str, Any]:
         if match := detect_challenge_url(getattr(page, "url", "")):
@@ -450,6 +538,7 @@ ozon_replacement = '''async def _cdp_fetch_json(api_url: str, ctx: Context | Non
                     scope=scope,
                     operation=operation,
                     allowed_hosts=ALLOWED_HOSTS,
+                    page_options=page_options,
                     read=_read,
                     challenge=lambda item: item.get("challenge_type"),
                     note_out=note,
@@ -650,6 +739,26 @@ def test_explicit_browser_handoff_scope_rejects_untrusted_handles(value: str) ->
         with browser_handoff_scope(value):
             pass
 ''',
+    encoding="utf-8",
+)
+
+
+snapshot_path = ROOT / "packages/marketplace-connector/tests/fixtures/public_contract.json"
+snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+snapshot["compare_prices"]["parameters"]["properties"]["handoff_scope_id"] = {
+    "anyOf": [
+        {
+            "maxLength": 128,
+            "minLength": 16,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string",
+        },
+        {"type": "null"},
+    ],
+    "default": None,
+}
+snapshot_path.write_text(
+    json.dumps(snapshot, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
     encoding="utf-8",
 )
 
