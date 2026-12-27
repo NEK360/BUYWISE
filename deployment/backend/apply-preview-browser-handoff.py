@@ -966,21 +966,25 @@ replace_once(
 )
 replace_once(
     isolation,
+    "_CANCEL_DRAIN_TIMEOUT_S = 1.0",
+    """_CANCEL_DRAIN_TIMEOUT_S = 1.0
+
+# One semaphore per MCP process, not per gather_sources invocation. The API
+# fans a single comparison into several concurrent source groups; a local
+# semaphore would let each group independently consume the full memory budget.
+try:
+    _buywise_source_concurrency = int(os.environ.get("BUYWISE_MAX_CONCURRENT_SOURCES", "2"))
+except (TypeError, ValueError):
+    _buywise_source_concurrency = 2
+_buywise_source_concurrency = max(1, min(_buywise_source_concurrency, 16))
+_BUYWISE_SOURCE_SEMAPHORE = asyncio.Semaphore(_buywise_source_concurrency)""",
+)
+replace_once(
+    isolation,
     """    async def _invoke(source_name: str) -> tuple[SourceOutcome, list[MarketOffer]]:
         return await runner(source_name)""",
-    """    raw_limit = os.environ.get("BUYWISE_MAX_CONCURRENT_SOURCES", "8")
-    try:
-        concurrency_limit = int(raw_limit)
-    except (TypeError, ValueError):
-        concurrency_limit = 8
-    # Keep a hard ceiling even if an operator accidentally configures an
-    # excessive value. The default of eight is tuned for the 512 MiB Preview
-    # browser worker; normal deployments can opt into a larger bounded value.
-    concurrency_limit = max(1, min(concurrency_limit, 16))
-    source_semaphore = asyncio.Semaphore(concurrency_limit)
-
-    async def _invoke(source_name: str) -> tuple[SourceOutcome, list[MarketOffer]]:
-        async with source_semaphore:
+    """    async def _invoke(source_name: str) -> tuple[SourceOutcome, list[MarketOffer]]:
+        async with _BUYWISE_SOURCE_SEMAPHORE:
             return await runner(source_name)""",
 )
 
@@ -999,8 +1003,10 @@ from compare_connector.models_output import SourceOutcome
 
 
 @pytest.mark.asyncio
-async def test_buywise_source_fanout_respects_configured_concurrency(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "2")
+async def test_buywise_source_limit_is_shared_across_concurrent_gathers(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Each MCP tool call can invoke gather_sources independently. They must
+    # share the same process-wide cap rather than each opening its own pool.
+    monkeypatch.setattr(isolation, "_BUYWISE_SOURCE_SEMAPHORE", asyncio.Semaphore(2), raising=False)
     active = 0
     peak = 0
 
@@ -1009,17 +1015,22 @@ async def test_buywise_source_fanout_respects_configured_concurrency(monkeypatch
         active += 1
         peak = max(peak, active)
         try:
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.02)
             return SourceOutcome(source=name, status="ok"), []
         finally:
             active -= 1
 
-    names = [f"source-{index}" for index in range(7)]
-    results = await isolation.gather_sources(names, runner)
+    left = [f"left-{index}" for index in range(5)]
+    right = [f"right-{index}" for index in range(5)]
+    left_results, right_results = await asyncio.gather(
+        isolation.gather_sources(left, runner),
+        isolation.gather_sources(right, runner),
+    )
 
     assert peak == 2
-    assert [outcome.source for outcome, _offers in results] == names
-    assert all(outcome.status == "ok" for outcome, _offers in results)
+    assert [outcome.source for outcome, _offers in left_results] == left
+    assert [outcome.source for outcome, _offers in right_results] == right
+    assert all(outcome.status == "ok" for outcome, _offers in [*left_results, *right_results])
 ''',
     encoding="utf-8",
 )
