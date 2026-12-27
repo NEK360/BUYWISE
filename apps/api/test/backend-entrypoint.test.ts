@@ -13,6 +13,7 @@ const entrypointPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../.
 test('Render backend entrypoint forces WB API-only env into MCP and stops both children cleanly', async () => {
   const script = await readFile(entrypointPath, 'utf8');
   const required = ['export WB_TRANSPORT=api', 'export WB_API_MODE=web', 'export WB_DOM_FALLBACK=0'];
+  assert.match(script, /export MARKETPLACE_SOURCES="\\$\\{MARKETPLACE_SOURCES-\\}"/);
   const mcpStart = script.indexOf('echo "buywise-backend: starting MCP');
   assert.ok(mcpStart > 0);
   for (const setting of required) {
@@ -30,14 +31,14 @@ test('Render backend entrypoint forces WB API-only env into MCP and stops both c
     const apiPath = resolve(directory, 'mock-buywise-api');
     await writeFile(mcpPath, `#!/usr/bin/env node
 const net = require('node:net');
-const env = { WB_TRANSPORT: process.env.WB_TRANSPORT, WB_API_MODE: process.env.WB_API_MODE, WB_DOM_FALLBACK: process.env.WB_DOM_FALLBACK };
+const env = { WB_TRANSPORT: process.env.WB_TRANSPORT, WB_API_MODE: process.env.WB_API_MODE, WB_DOM_FALLBACK: process.env.WB_DOM_FALLBACK, MARKETPLACE_SOURCES: process.env.MARKETPLACE_SOURCES };
 console.log('WB_MCP_CHILD_ENV=' + JSON.stringify(env));
 const server = net.createServer();
 server.listen(Number(process.env.MCP_HTTP_PORT), '127.0.0.1');
 process.on('SIGTERM', () => server.close(() => { console.log('WB_MCP_CHILD_STOPPED'); process.exit(0); }));
 `);
     await writeFile(apiPath, `#!/usr/bin/env node
-const env = { WB_TRANSPORT: process.env.WB_TRANSPORT, WB_API_MODE: process.env.WB_API_MODE, WB_DOM_FALLBACK: process.env.WB_DOM_FALLBACK };
+const env = { WB_TRANSPORT: process.env.WB_TRANSPORT, WB_API_MODE: process.env.WB_API_MODE, WB_DOM_FALLBACK: process.env.WB_DOM_FALLBACK, MARKETPLACE_SOURCES: process.env.MARKETPLACE_SOURCES };
 console.log('WB_API_CHILD_ENV=' + JSON.stringify(env));
 process.on('SIGTERM', () => { console.log('WB_API_CHILD_STOPPED'); process.exit(0); });
 setInterval(() => {}, 1000);
@@ -68,6 +69,8 @@ setInterval(() => {}, 1000);
         WB_API_MODE: 'official',
         WB_DOM_FALLBACK: '1',
         WEB_ORIGINS: 'http://127.0.0.1',
+        // Empty means all upstream text-searchable marketplaces, not the old 29-source allowlist.
+        MARKETPLACE_SOURCES: '',
       },
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -78,7 +81,7 @@ setInterval(() => {}, 1000);
     child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
     child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
 
-    const mcpExpected = `WB_MCP_CHILD_ENV=${JSON.stringify({ WB_TRANSPORT: 'api', WB_API_MODE: 'web', WB_DOM_FALLBACK: '0' })}`;
+    const mcpExpected = `WB_MCP_CHILD_ENV=${JSON.stringify({ WB_TRANSPORT: 'api', WB_API_MODE: 'web', WB_DOM_FALLBACK: '0', MARKETPLACE_SOURCES: '' })}`;
     const apiExpected = `WB_API_CHILD_ENV=${JSON.stringify({ WB_TRANSPORT: 'api', WB_API_MODE: 'web', WB_DOM_FALLBACK: '0' })}`;
     const outputDeadline = Date.now() + 10_000;
     while ((!stdout.includes(mcpExpected) || !stdout.includes(apiExpected)) && Date.now() < outputDeadline && child.exitCode === null) {
