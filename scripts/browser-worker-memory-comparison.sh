@@ -288,6 +288,8 @@ async def main():
         "final_metrics": cgroup_snapshot(),
     }
     print("BUYWISE_RAM_RESULT " + json.dumps(result, ensure_ascii=False))
+    if any(item.get("tool_error") for item in result_records.values() if isinstance(item, dict)):
+        raise RuntimeError("compare_prices returned a top-level MCP tool error; RAM measurements are invalid")
 asyncio.run(main())
 PY
 
