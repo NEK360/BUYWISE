@@ -154,8 +154,8 @@ replace_once(
 server = "packages/compare-connector/src/compare_connector/server.py"
 replace_once(
     server,
-    "import sys\nfrom collections import OrderedDict\nfrom collections.abc import Iterable\n",
-    "import sys\nfrom collections import OrderedDict\nfrom collections.abc import Iterable\n",
+    "import sys\nfrom collections import OrderedDict\nfrom collections.abc import Iterable, Mapping\n",
+    "import sys\nfrom collections import OrderedDict\nfrom collections.abc import Iterable, Mapping\n",
 )
 replace_once(
     server,
@@ -435,7 +435,7 @@ replace_function(
     server,
     "async def compare_sources(ctx: Context | None = None) -> dict[str, Any]:",
     "\ndef _client_capabilities",
-    "async def compare_sources(ctx: Context | None = None) -> dict[str, Any]:\n    \"\"\"Report registration and lazy-load state without importing source modules.\n\n    installed retains its upstream meaning: modules successfully imported and available\n    in this process. registered and not_loaded expose lazy modules without claiming\n    they have been verified; failed lists registered modules with their import\n    diagnostics in source_errors.\n    \"\"\"\n    log_event(\"compare_sources.start\")\n    chosen = selected()\n    states = [\n        state for state in SOURCES.source_states()\n        if chosen is None or state[\"source\"] in chosen\n    ]\n    registered = sorted(state[\"source\"] for state in states if state[\"registered\"])\n    loaded = sorted(state[\"source\"] for state in states if state[\"status\"] == \"loaded\")\n    not_loaded = sorted(state[\"source\"] for state in states if state[\"status\"] == \"not_loaded\")\n    failed = sorted(state[\"source\"] for state in states if state[\"status\"] == \"failed\")\n    source_errors = {\n        state[\"source\"]: {\n            \"module\": state[\"module\"],\n            \"error_type\": state[\"error_type\"],\n            \"message\": state[\"error\"],\n        }\n        for state in states if state[\"status\"] == \"failed\"\n    }\n    deselected = set(_CARD_TOOL_NAMES) - chosen if chosen is not None else set()\n    registered_set = set(registered)\n    searchable = [\n        name for name in SEARCHABLE\n        if name in registered_set and name not in failed\n    ]\n    not_installed = sorted(set(_SEARCH_IMPLS) - registered_set - deselected)\n\n    return {\n        # Preserve the upstream contract: only successfully imported modules are installed.\n        \"installed\": loaded,\n        \"registered\": registered,\n        \"not_loaded\": not_loaded,\n        \"loaded\": loaded,\n        \"failed\": failed,\n        \"source_status\": states,\n        \"source_errors\": source_errors,\n        \"searchable\": searchable,\n        \"not_installed\": not_installed,\n        \"deselected\": sorted(deselected),\n        \"categories\": {name: list(BY_NAME[name].categories) for name in COMPARE_SOURCES},\n        \"presets\": {\n            f\"@{category}\": [name for name in members if name in searchable]\n            for category, members in CATEGORY_PRESETS.items()\n        },\n        \"notes\": build_source_notes(loaded, deselected),\n        \"source_timeout_s\": SOURCE_TIMEOUT_S,\n        \"server_version\": SERVER_VERSION,\n        \"server_started_at\": SERVER_STARTED_AT,\n        \"process_id\": os.getpid(),\n    }",
+    "def _compare_source_states() -> list[dict[str, Any]]:\n    \"\"\"Read lazy states without imports, or treat a materialized Mapping as loaded.\"\"\"\n    if isinstance(SOURCES, LazySourceRegistry):\n        return SOURCES.source_states()\n    if isinstance(SOURCES, Mapping):\n        return [\n            {\n                \"source\": name,\n                \"registered\": True,\n                \"status\": \"loaded\",\n                \"module\": getattr(module, \"__name__\", None),\n                \"error_type\": None,\n                \"error\": None,\n            }\n            for name, module in SOURCES.items()\n        ]\n    raise TypeError(\"SOURCES must be a LazySourceRegistry or materialized Mapping\")\n\n\nasync def compare_sources(ctx: Context | None = None) -> dict[str, Any]:\n    \"\"\"Report registration and lazy-load state without importing source modules.\n\n    installed retains its upstream meaning: modules successfully imported and available\n    in this process. registered and not_loaded expose lazy modules without claiming\n    they have been verified; failed lists registered modules with their import\n    diagnostics in source_errors.\n\n    Full field list and error codes: `guide://compare/compare_sources`.\n    \"\"\"\n    log_event(\"compare_sources.start\")\n    chosen = selected()\n    states = [\n        state for state in _compare_source_states()\n        if chosen is None or state[\"source\"] in chosen\n    ]\n    registered = sorted(state[\"source\"] for state in states if state[\"registered\"])\n    loaded = sorted(state[\"source\"] for state in states if state[\"status\"] == \"loaded\")\n    not_loaded = sorted(state[\"source\"] for state in states if state[\"status\"] == \"not_loaded\")\n    failed = sorted(state[\"source\"] for state in states if state[\"status\"] == \"failed\")\n    source_errors = {\n        state[\"source\"]: {\n            \"module\": state[\"module\"],\n            \"error_type\": state[\"error_type\"],\n            \"message\": state[\"error\"],\n        }\n        for state in states if state[\"status\"] == \"failed\"\n    }\n    deselected = set(_CARD_TOOL_NAMES) - chosen if chosen is not None else set()\n    registered_set = set(registered)\n    searchable = [\n        name for name in SEARCHABLE\n        if name in registered_set and name not in failed\n    ]\n    not_installed = sorted(set(_SEARCH_IMPLS) - registered_set - deselected)\n\n    return {\n        \"installed\": loaded,\n        \"registered\": registered,\n        \"not_loaded\": not_loaded,\n        \"loaded\": loaded,\n        \"failed\": failed,\n        \"source_errors\": source_errors,\n        \"source_status\": states,\n        \"searchable\": searchable,\n        \"not_installed\": not_installed,\n        \"deselected\": sorted(deselected),\n        \"categories\": {name: list(BY_NAME[name].categories) for name in COMPARE_SOURCES},\n        \"presets\": {\n            f\"@{category}\": [name for name in members if name in searchable]\n            for category, members in CATEGORY_PRESETS.items()\n        },\n        \"notes\": build_source_notes(loaded, deselected),\n        \"source_timeout_s\": SOURCE_TIMEOUT_S,\n        \"server_version\": SERVER_VERSION,\n        \"server_started_at\": SERVER_STARTED_AT,\n        \"process_id\": os.getpid(),\n    }",
 )
 
 replace_once(
@@ -459,6 +459,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from fastmcp import Client
 
 from compare_connector import decision_server, isolation, server, source_registry
 from mcp_core.source_selection import ENV_VAR
@@ -932,6 +933,31 @@ def test_registry_state_transitions_and_failed_source_does_not_hide_sibling(monk
     assert registry.loaded_names == frozenset({good_name})
     assert registry.failed_names == frozenset({bad_name})
     assert calls == [paths[good_name], paths[bad_name]]
+
+
+@pytest.mark.asyncio
+async def test_compare_sources_treats_materialized_mapping_modules_as_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
+    name = "yandex_market"
+    module = SimpleNamespace(__name__="fixture_yandex_market")
+    monkeypatch.setattr(server, "SOURCES", {name: module})
+    monkeypatch.setenv(ENV_VAR, name)
+
+    async with Client(server.mcp) as client:
+        report = (await client.call_tool("compare_sources", {})).data
+
+    assert report["installed"] == [name]
+    assert report["registered"] == [name]
+    assert report["loaded"] == [name]
+    assert report["not_loaded"] == []
+    assert report["failed"] == []
+    assert report["source_status"] == [{
+        "source": name,
+        "registered": True,
+        "status": "loaded",
+        "module": "fixture_yandex_market",
+        "error_type": None,
+        "error": None,
+    }]
 
 
 @pytest.mark.asyncio
