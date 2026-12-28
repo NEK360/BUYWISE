@@ -914,8 +914,6 @@ async def test_search_card_and_review_paths_reuse_browser_gate_without_deadlock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "4")
-    monkeypatch.setenv("WB_TRANSPORT", "api")
-    monkeypatch.setenv("WB_DOM_FALLBACK", "1")
     loop = asyncio.get_running_loop()
     isolation._SOURCE_LIMITERS.pop(loop, None)
     isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
@@ -925,48 +923,43 @@ async def test_search_card_and_review_paths_reuse_browser_gate_without_deadlock(
         calls.append("search")
         return isolation._format_success_outcome(name, [], "2026-12-28T00:00:00Z", 1)
 
-    async def card_tool(*, nm_ids):
+    async def card_tool(**kwargs):
         calls.append("card")
-        return {"items": [{"nm_id": nm_ids[0]}]}
+        return {"items": [{"sku": kwargs["sku_or_path"]}]}
 
-    async def root_info(*, nm_id: int):
-        calls.append("review-root")
-        return SimpleNamespace(model_dump=lambda **_kwargs: {"imt_id": 42})
-
-    async def reviews(*, imt_id: int, limit: int):
+    async def reviews(*, sku_or_path: str, limit: int):
         calls.append("reviews")
-        return SimpleNamespace(model_dump=lambda **_kwargs: {"feedbacks": []})
+        return SimpleNamespace(
+            model_dump=lambda **_kwargs: {"reviews": [], "requested_item_id": 123}
+        )
+
+    # Ozon has a registered card tool and both search/card/review can fall back
+    # to CDP. Wildberries also has wb_card, but its review endpoint is HTTP-only;
+    # using WB here would not prove review-path browser-gate admission.
+    assert source_route("ozon") == "http_then_cdp"
+    assert server._CARD_TOOL_NAMES["ozon"] == "ozon_card"
+    assert all(
+        isolation._source_uses_browser("ozon", operation=operation)
+        for operation in ("search", "card", "review")
+    )
 
     # Patch the globals used by the actual function objects, not a package
     # re-export that may be a different module facade in the test import graph.
     card_globals = server._call_card_tool_unlimited.__globals__
     review_globals = decision_server._review_sample.__globals__
     review_server = review_globals["compare"]
-    # The card and review functions share the compare server module in the
-    # pinned runtime. Keep all fake tools on one source module; a second
-    # assignment to the same module would otherwise erase the card method.
-    source_module = SimpleNamespace(
-        wb_card=card_tool,
-        wb_root_info=root_info,
-        wb_reviews=reviews,
-    )
-    fake_sources = {"wildberries": source_module}
+    source_module = SimpleNamespace(ozon_card=card_tool, ozon_reviews=reviews)
+    fake_sources = {"ozon": source_module}
     monkeypatch.setitem(card_globals, "SOURCES", fake_sources)
     monkeypatch.setitem(review_server.__dict__, "SOURCES", fake_sources)
-    # Keep the real pinned registry card-tool mapping: Wildberries uses wb_card.
-    assert card_globals["_CARD_TOOL_NAMES"]["wildberries"] == "wb_card"
-    assert fake_sources["wildberries"].wb_card is card_tool
-    assert fake_sources["wildberries"].wb_root_info is root_info
-    assert fake_sources["wildberries"].wb_reviews is reviews
 
-    await asyncio.wait_for(isolation.gather_sources(["wildberries"], search_runner), timeout=1.0)
-    card, requested_id = await asyncio.wait_for(server._call_card_tool("wildberries", "123"), timeout=1.0)
-    review = await asyncio.wait_for(decision_server._review_sample("wildberries", "123", "123"), timeout=1.0)
+    await asyncio.wait_for(isolation.gather_sources(["ozon"], search_runner), timeout=1.0)
+    card, _requested_id = await asyncio.wait_for(server._call_card_tool("ozon", "123"), timeout=1.0)
+    review = await asyncio.wait_for(decision_server._review_sample("ozon", "123", "123"), timeout=1.0)
 
-    assert card["items"][0]["nm_id"] == 123
-    assert requested_id == "123"
+    assert card["items"][0]["sku"] == "123"
     assert review["status"] == "ok"
-    assert calls == ["search", "card", "review-root", "reviews"]
+    assert calls == ["search", "card", "reviews"]
     isolation._SOURCE_LIMITERS.pop(loop, None)
     isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
 ''',
