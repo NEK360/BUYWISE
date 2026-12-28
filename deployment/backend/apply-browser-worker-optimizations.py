@@ -784,6 +784,8 @@ def test_only_first_requested_source_imports_and_module_is_cached(monkeypatch: p
 
 def test_registry_supports_dict_style_item_assignment_and_deletion() -> None:
     registry = source_registry.LazySourceRegistry({"wildberries": BY_NAME["wildberries"].module})
+    marker = object()
+    assert registry.get("not-registered", marker) is marker
     replacement = object()
 
     registry["wildberries"] = replacement
@@ -979,6 +981,7 @@ def test_resolve_compare_sources_keeps_registered_lazy_and_failed_sources_active
 
 @pytest.mark.asyncio
 async def test_card_dispatch_propagates_registered_source_import_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(ENV_VAR, raising=False)
     name = "wildberries"
     path = BY_NAME[name].module
     calls: list[str] = []
