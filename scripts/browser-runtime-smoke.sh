@@ -165,6 +165,9 @@ from fastmcp.client.transports import StreamableHttpTransport
 def as_mapping(value):
     if hasattr(value, "model_dump"):
         value = value.model_dump(mode="json")
+    # FastMCP may wrap an untyped function result in structuredContent.result.
+    if isinstance(value, dict) and set(value) == {"result"}:
+        value = value["result"]
     return value if isinstance(value, dict) else {}
 
 
