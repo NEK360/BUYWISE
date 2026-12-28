@@ -401,6 +401,164 @@ case "$published_ports" in
   *9222*|*5900*|*6080*) echo "Private browser ports were published: $published_ports" >&2; exit 1 ;;
 esac
 
+# Controlled Chromium crash/recovery: kill only the supervised browser parent,
+# require the existing supervisor to stop the unhealthy container, then start the
+# same container again and prove that one fresh headed browser serves the 49-source registry.
+if [ -n "$MONITOR_PID" ]; then
+  kill "$MONITOR_PID" >/dev/null 2>&1 || true
+  wait "$MONITOR_PID" >/dev/null 2>&1 || true
+  MONITOR_PID=""
+fi
+echo "Injecting a controlled Chromium parent-process crash (not an OOM)..."
+docker exec "$CONTAINER" python3 - <<'PY'
+import os
+import signal
+targets = []
+for entry in os.listdir("/proc"):
+    if not entry.isdigit():
+        continue
+    try:
+        cmd = open(f"/proc/{entry}/cmdline", "rb").read().replace(b"\0", b" ")
+        if b"--remote-debugging-port=9222" in cmd and b"--type=" not in cmd:
+            targets.append(int(entry))
+    except OSError:
+        continue
+assert len(targets) == 1, f"expected exactly one supervised Chromium browser parent, found {targets}"
+os.kill(targets[0], signal.SIGKILL)
+print("KILLED_CHROMIUM_PARENT", targets[0])
+PY
+
+crash_stopped=false
+for attempt in $(seq 1 40); do
+  running="$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo false)"
+  if [ "$running" != "true" ]; then crash_stopped=true; break; fi
+  sleep 1
+done
+if [ "$crash_stopped" != "true" ]; then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Supervisor did not stop the Worker after the Chromium process died" >&2
+  exit 1
+fi
+crash_exit_code="$(docker inspect -f '{{.State.ExitCode}}' "$CONTAINER")"
+if [ "$crash_exit_code" = "0" ]; then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Chromium crash did not produce the expected controlled Worker failure exit" >&2
+  exit 1
+fi
+crash_logs="$(docker logs "$CONTAINER" 2>&1)"
+printf '%s\n' "$crash_logs" | grep '"event":"browser.process.exited","process":"chromium"' >/dev/null || {
+  printf '%s\n' "$crash_logs" >&2
+  echo "Supervisor did not identify the exited Chromium process" >&2
+  exit 1
+}
+
+echo "Restarting the same Worker container after its supervised browser exit..."
+docker start "$CONTAINER" >/dev/null
+recovered=false
+for attempt in $(seq 1 90); do
+  if curl --silent --fail "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then recovered=true; break; fi
+  if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)" != "true" ]; then break; fi
+  sleep 2
+done
+if [ "$recovered" != "true" ]; then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Worker failed to recover after the supervised Chromium exit" >&2
+  exit 1
+fi
+restart_logs="$(docker logs "$CONTAINER" 2>&1)"
+printf '%s\n' "$restart_logs" | grep '"event":"browser.process.restarted"' >/dev/null || {
+  printf '%s\n' "$restart_logs" >&2
+  echo "Supervisor did not emit browser.process.restarted after reusing the container" >&2
+  exit 1
+}
+
+docker exec "$CONTAINER" python3 - <<'PY'
+import json
+import os
+import urllib.request
+with urllib.request.urlopen("http://127.0.0.1:9222/json/version", timeout=5) as response:
+    payload = json.load(response)
+assert response.status == 200 and "Browser" in payload, payload
+parents = []
+for entry in os.listdir("/proc"):
+    if not entry.isdigit():
+        continue
+    try:
+        cmd = open(f"/proc/{entry}/cmdline", "rb").read().replace(b"\0", b" ")
+        if b"--remote-debugging-port=9222" in cmd and b"--type=" not in cmd:
+            parents.append(int(entry))
+    except OSError:
+        continue
+assert len(parents) == 1, f"expected exactly one new headed Chromium parent, found {parents}"
+print("BROWSER_RECOVERED", json.dumps({"browser": payload.get("Browser"), "chromium_parent_pids": parents}))
+PY
+
+echo "Sampling memory/CPU after Chromium recovery..."
+(
+  while [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)" = "true" ]; do
+    docker stats --no-stream --format '{{.MemUsage}};{{.CPUPerc}}' "$CONTAINER" >> "$STATS_LOG" 2>/dev/null || break
+    sleep 1
+  done
+) &
+MONITOR_PID=$!
+
+echo "Verifying inventory and live WB/Ozon/Yandex Market calls after browser recovery..."
+docker exec -i \
+  -e "MCP_HTTP_AUTH_TOKEN=$MCP_TOKEN" \
+  -e "MCP_HTTP_TENANT_ID=$MCP_TENANT" \
+  "$CONTAINER" /opt/mcp/.venv/bin/python - <<'PY'
+import asyncio, json, os
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+
+def mapping(value):
+    if hasattr(value, "model_dump"):
+        value = value.model_dump(mode="json")
+    if isinstance(value, dict) and set(value) == {"result"}:
+        value = value["result"]
+    return value if isinstance(value, dict) else {}
+
+async def main():
+    headers = {
+        "Authorization": "Bearer " + os.environ["MCP_HTTP_AUTH_TOKEN"],
+        "X-MCP-Tenant": os.environ["MCP_HTTP_TENANT_ID"],
+    }
+    transport = StreamableHttpTransport("http://127.0.0.1:8000/mcp", headers=headers)
+    async with Client(transport, mode="auto", timeout=105) as client:
+        inventory_result = await client.call_tool("compare_sources", {})
+        assert not inventory_result.is_error, inventory_result
+        inventory = mapping(inventory_result.structured_content or inventory_result.data)
+        registered = inventory.get("registered", [])
+        searchable = inventory.get("searchable", [])
+        assert len(registered) == 49 and len(searchable) == 49, (len(registered), len(searchable))
+        print("POST_RESTART_INVENTORY", json.dumps({"registered":len(registered),"searchable":len(searchable),"failed":inventory.get("failed",[])}))
+        for source in ("wildberries", "ozon", "yandex_market"):
+            result = await asyncio.wait_for(client.call_tool(
+                "compare_prices",
+                {"query":"смартфоны","sources":[source],"per_source_limit":1},
+                raise_on_error=False,
+            ), timeout=90)
+            assert not result.is_error, (source, result.content)
+            payload = mapping(result.structured_content or result.data)
+            outcomes = payload.get("source_outcomes", [])
+            outcome = outcomes[0] if outcomes else {}
+            offers = payload.get("offers", [])
+            image_count = sum(
+                1 for row in offers if isinstance(row, dict) and any(
+                    isinstance(row.get(key), str) and row[key].startswith(("http://","https://"))
+                    for key in ("image_url","imageUrl","image","photo_url","thumbnail_url","picture")
+                )
+            )
+            print("POST_RESTART_SOURCE", json.dumps({
+                "source":source, "sources_queried":payload.get("sources_queried",[]),
+                "status":outcome.get("status","response_without_outcome"),
+                "offers_returned":outcome.get("offers_returned",len(offers)),
+                "image_offers":image_count, "error_code":outcome.get("error_code"),
+                "elapsed_ms":outcome.get("elapsed_ms"),
+            },ensure_ascii=False))
+asyncio.run(main())
+PY
+
 oom_killed="$(docker inspect -f '{{.State.OOMKilled}}' "$CONTAINER")"
 if [ "$oom_killed" != "false" ]; then
   docker logs "$CONTAINER" >&2 || true
