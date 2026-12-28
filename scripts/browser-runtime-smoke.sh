@@ -133,7 +133,7 @@ docker exec "$CONTAINER" sh -c '
     if [ -r "$file" ]; then printf "%s=" "$file"; cat "$file"; fi
   done
   if [ -r /sys/fs/cgroup/memory.events ]; then
-    awk "$1 == \\"oom_kill\\" { print \\"oom_kill=\\" $2 }" /sys/fs/cgroup/memory.events
+    grep "^oom_kill " /sys/fs/cgroup/memory.events || true
   fi
 '
 echo "Checking that the noVNC route rejects anonymous access..."
