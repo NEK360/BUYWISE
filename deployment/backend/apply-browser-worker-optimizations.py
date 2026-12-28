@@ -248,19 +248,19 @@ def test_only_first_requested_source_imports_and_module_is_cached(monkeypatch: p
         return module
 
     monkeypatch.setattr(source_registry.importlib, "import_module", fake_import)
-    registry = source_registry.LazySourceRegistry({"wildberries": "wildberries_connector.server"})
+    registry = source_registry.LazySourceRegistry({"wildberries": BY_NAME["wildberries"].module})
 
     assert "wildberries" in registry
     assert calls == []
     assert registry.get("wildberries") is module
     assert registry["wildberries"] is module
     assert registry.get("wildberries") is module
-    assert calls == ["wildberries_connector.server"]
+    assert calls == [BY_NAME["wildberries"].module]
     assert registry.loaded_names == frozenset({"wildberries"})
 
 
 def test_registry_supports_dict_style_item_assignment_and_deletion() -> None:
-    registry = source_registry.LazySourceRegistry({"wildberries": "wildberries_connector.server"})
+    registry = source_registry.LazySourceRegistry({"wildberries": BY_NAME["wildberries"].module})
     replacement = object()
 
     registry["wildberries"] = replacement
@@ -287,14 +287,14 @@ def test_concurrent_first_access_imports_a_source_exactly_once(monkeypatch: pyte
 
     def fake_import(module_path: str, package: str | None = None):
         nonlocal import_count
-        assert module_path == "wildberries_connector.server"
+        assert module_path == BY_NAME["wildberries"].module
         with count_lock:
             import_count += 1
         time.sleep(0.03)
         return module
 
     monkeypatch.setattr(source_registry.importlib, "import_module", fake_import)
-    registry = source_registry.LazySourceRegistry({"wildberries": "wildberries_connector.server"})
+    registry = source_registry.LazySourceRegistry({"wildberries": BY_NAME["wildberries"].module})
 
     def load():
         start.wait(timeout=2)
@@ -310,33 +310,36 @@ def test_concurrent_first_access_imports_a_source_exactly_once(monkeypatch: pyte
 
 def test_one_failed_import_is_cached_and_does_not_block_sibling_sources(monkeypatch: pytest.MonkeyPatch) -> None:
     healthy = object()
+    broken_name, healthy_name = "wildberries", "yandex_market"
+    broken_path = BY_NAME[broken_name].module
+    healthy_path = BY_NAME[healthy_name].module
     calls: list[str] = []
 
     def fake_import(module_path: str, package: str | None = None):
         calls.append(module_path)
-        if module_path == "broken_connector.server":
+        if module_path == broken_path:
             raise ModuleNotFoundError("optional dependency is absent")
         return healthy
 
     monkeypatch.setattr(source_registry.importlib, "import_module", fake_import)
     registry = source_registry.LazySourceRegistry(
         {
-            "broken": "broken_connector.server",
-            "healthy": "healthy_connector.server",
+            broken_name: broken_path,
+            healthy_name: healthy_path,
         }
     )
 
     with pytest.raises(ModuleNotFoundError):
-        registry["broken"]
-    assert registry.get("broken") is None
-    assert "broken" not in registry
-    assert registry["healthy"] is healthy
+        registry[broken_name]
+    assert registry.get(broken_name) is None
+    assert broken_name not in registry
+    assert registry[healthy_name] is healthy
     with pytest.raises(ImportError):
-        registry["broken"]
+        registry[broken_name]
 
-    assert calls.count("broken_connector.server") == 1
-    assert calls.count("healthy_connector.server") == 1
-    assert set(registry) == {"healthy"}
+    assert calls.count(broken_path) == 1
+    assert calls.count(healthy_path) == 1
+    assert set(registry) == {healthy_name}
 
 
 @pytest.mark.asyncio
