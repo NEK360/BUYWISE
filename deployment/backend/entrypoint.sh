@@ -312,24 +312,30 @@ memory_snapshot() {
   memory_peak=null
   memory_limit=null
   oom_kill_count=null
+  cgroup_root="${BUYWISE_CGROUP_ROOT:-/sys/fs/cgroup}"
+  proc_root="${BUYWISE_PROC_ROOT:-/proc}"
 
-  if [ -r /sys/fs/cgroup/memory.current ]; then
-    read -r memory_current < /sys/fs/cgroup/memory.current || memory_current=null
-    read -r memory_peak < /sys/fs/cgroup/memory.peak 2>/dev/null || memory_peak=null
-    read -r memory_limit < /sys/fs/cgroup/memory.max 2>/dev/null || memory_limit=null
-    if [ -r /sys/fs/cgroup/memory.events ]; then
-      oom_kill_count="$(awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' /sys/fs/cgroup/memory.events)"
+  if [ -r "$cgroup_root/memory.current" ]; then
+    read -r memory_current < $cgroup_root/memory.current || memory_current=null
+    read -r memory_peak < $cgroup_root/memory.peak 2>/dev/null || memory_peak=null
+    read -r memory_limit < $cgroup_root/memory.max 2>/dev/null || memory_limit=null
+    if [ -r $cgroup_root/memory.events ]; then
+      oom_kill_count="$(awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' $cgroup_root/memory.events)"
     fi
-  elif [ -r /sys/fs/cgroup/memory/memory.usage_in_bytes ]; then
-    read -r memory_current < /sys/fs/cgroup/memory/memory.usage_in_bytes || memory_current=null
-    read -r memory_peak < /sys/fs/cgroup/memory/memory.max_usage_in_bytes 2>/dev/null || memory_peak=null
-    read -r memory_limit < /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null || memory_limit=null
+  elif [ -r $cgroup_root/memory/memory.usage_in_bytes ]; then
+    read -r memory_current < $cgroup_root/memory/memory.usage_in_bytes || memory_current=null
+    read -r memory_peak < $cgroup_root/memory/memory.max_usage_in_bytes 2>/dev/null || memory_peak=null
+    read -r memory_limit < $cgroup_root/memory/memory.limit_in_bytes 2>/dev/null || memory_limit=null
   fi
 
   case "$memory_current" in ''|*[!0-9]*) memory_current=null ;; esac
   case "$memory_peak" in ''|*[!0-9]*) memory_peak=null ;; esac
   case "$memory_limit" in ''|*[!0-9]*) memory_limit=null ;; esac
   case "$oom_kill_count" in ''|*[!0-9]*) oom_kill_count=null ;; esac
+  # cgroup v1 uses a huge signed-integer sentinel for an unlimited memory limit.
+  if [ "$memory_limit" != null ] && [ "$memory_limit" -gt 1152921504606846976 ] 2>/dev/null; then
+    memory_limit=null
+  fi
 
   process_rss_json="$(awk '
     FNR == 1 { process_name = "" }
@@ -352,7 +358,10 @@ memory_snapshot() {
       printf "\"nginx\":{\"processes\":%d,\"rss_kib\":%d},", count["nginx"], rss["nginx"]
       printf "\"other\":{\"processes\":%d,\"rss_kib\":%d}", count["other"], rss["other"]
     }
-  ' /proc/[0-9]*/status 2>/dev/null)"
+  ' "$proc_root"/[0-9]*/status 2>/dev/null || true)"
+  if [ -z "$process_rss_json" ]; then
+    process_rss_json='"chromium":{"processes":0,"rss_kib":0},"python":{"processes":0,"rss_kib":0},"node":{"processes":0,"rss_kib":0},"display_bridge":{"processes":0,"rss_kib":0},"nginx":{"processes":0,"rss_kib":0},"other":{"processes":0,"rss_kib":0}'
+  fi
 
   printf '{"event":"buywise.memory_snapshot","cgroup_current_bytes":%s,"cgroup_peak_bytes":%s,"cgroup_limit_bytes":%s,"cgroup_oom_kill_count":%s,"process_rss":{%s}}\n' \
     "$memory_current" "$memory_peak" "$memory_limit" "$oom_kill_count" "$process_rss_json"
