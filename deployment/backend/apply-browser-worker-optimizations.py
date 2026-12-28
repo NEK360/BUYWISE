@@ -170,6 +170,28 @@ def _available_sources() -> _LazySourceRegistry:
 ''',
 )
 
+source_selection_tests = "packages/compare-connector/tests/test_source_selection.py"
+replace_once(
+    source_selection_tests,
+    '''    async with Client(compare.mcp) as client:
+        report = (await client.call_tool("compare_sources", {})).data
+    assert set(report["searchable"]) == ALLOWED
+    assert set(imported) == ALLOWED''',
+    '''    async with Client(compare.mcp) as client:
+        report = (await client.call_tool("compare_sources", {})).data
+        assert set(report["searchable"]) == ALLOWED
+        assert imported == []
+
+        result = (
+            await client.call_tool(
+                "compare_prices",
+                {"query": "realme P4 8/256", "per_source_limit": 3},
+            )
+        ).structured_content
+        assert set(result["sources_queried"]) == ALLOWED
+        assert set(imported) == ALLOWED''',
+)
+
 # Report the configured cap through compare_sources, without revealing any
 # environment value or changing the tool's existing inputs/contract.
 replace_once(
