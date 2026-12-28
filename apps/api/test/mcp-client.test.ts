@@ -85,3 +85,53 @@ test('remote MCP tool error is not misclassified as a network disconnect', async
   assert.deepEqual(marketplace.concurrencyDiagnostics, { active: 0, waiting: 0 });
   await marketplace.close();
 }));
+
+
+test('parallel waiters share one failed connection attempt and cannot reset the next session', async () => withMcpEnv(async () => {
+  let clientCount = 0;
+  let transportCount = 0;
+  let failedClientClosed = 0;
+  let failedTransportClosed = 0;
+  let rejectConnect!: (error: Error) => void;
+  const firstConnect = new Promise<void>((_resolve, reject) => { rejectConnect = reject; });
+
+  const clientFactory = () => {
+    clientCount += 1;
+    const instance = clientCount;
+    return {
+      connect: async () => {
+        if (instance === 1) await firstConnect;
+      },
+      close: async () => { if (instance === 1) failedClientClosed += 1; },
+      listTools: async () => ({ tools: [] }),
+      callTool: async () => ({ isError: false, structuredContent: { connectedWith: instance }, content: [] }),
+    } as unknown as Client;
+  };
+  const transportFactory = () => {
+    transportCount += 1;
+    const instance = transportCount;
+    return {
+      close: async () => { if (instance === 1) failedTransportClosed += 1; },
+    } as unknown as StreamableHTTPClientTransport;
+  };
+
+  const marketplace = new MarketplaceClient(clientFactory, transportFactory);
+  const first = marketplace.callTool('compare_sources', {});
+  const second = marketplace.callTool('compare_prices', {});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(clientCount, 1, 'parallel callers share the same connectPromise');
+  assert.equal(transportCount, 1);
+  rejectConnect(new TypeError('Failed to fetch'));
+  const failed = await Promise.allSettled([first, second]);
+  assert.ok(failed.every((item) => item.status === 'rejected'
+    && item.reason instanceof McpCallError
+    && item.reason.kind === 'transport_down'));
+  assert.equal(failedClientClosed, 1);
+  assert.equal(failedTransportClosed, 1);
+
+  const recovered = await marketplace.callTool('compare_sources', {});
+  assert.deepEqual(recovered, { connectedWith: 2 });
+  assert.equal(clientCount, 2);
+  assert.deepEqual(marketplace.concurrencyDiagnostics, { active: 0, waiting: 0 });
+  await marketplace.close();
+}));
