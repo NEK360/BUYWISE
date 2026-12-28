@@ -740,6 +740,59 @@ async def test_preview_get_context_creates_and_closes_a_fresh_context(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_closing_one_request_context_does_not_close_another(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeContext:
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    class FakeBrowser:
+        def __init__(self) -> None:
+            self.contexts = [object()]
+            self.created: list[FakeContext] = []
+
+        async def new_context(self) -> FakeContext:
+            context = FakeContext()
+            self.created.append(context)
+            return context
+
+    browser = FakeBrowser()
+    both_entered = asyncio.Event()
+    release = [asyncio.Event(), asyncio.Event()]
+    entered: list[FakeContext] = []
+
+    @asynccontextmanager
+    async def fake_get_browser():
+        yield browser
+
+    monkeypatch.setattr(chrome_cdp, "get_browser", fake_get_browser)
+    monkeypatch.setenv("CHROME_ISOLATE_CONTEXTS", "true")
+
+    async def request(index: int) -> None:
+        async with chrome_cdp.get_context() as context:
+            entered.append(context)
+            if len(entered) == 2:
+                both_entered.set()
+            await release[index].wait()
+
+    first = asyncio.create_task(request(0))
+    second = asyncio.create_task(request(1))
+    await asyncio.wait_for(both_entered.wait(), timeout=1.0)
+    assert entered[0] is not entered[1]
+
+    release[0].set()
+    await first
+    assert entered[0].closed
+    assert not entered[1].closed, "closing request 1 must not affect request 2"
+
+    release[1].set()
+    await second
+    assert entered[1].closed
+
+
+@pytest.mark.asyncio
 async def test_preview_context_closes_after_source_exception(monkeypatch: pytest.MonkeyPatch) -> None:
     class FakeContext:
         closed = False
