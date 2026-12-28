@@ -349,3 +349,33 @@ test('pipeline reports MCP timeout separately and emits request/job-correlated t
     && entry.fields.jobId === 'job-pipeline-timeout'
     && entry.fields.timeoutMs === 100_000));
 });
+
+
+test('MCP endpoint DNS failure is not retried as a Worker transport restart', async () => {
+  const sources = Array.from({ length: 10 }, (_, index) => `shop-${index}`);
+  const retryCounts = new Map<string, number>();
+  const caller = fakeCaller(sources, (group) => {
+    const key = group.join(',');
+    retryCounts.set(key, (retryCounts.get(key) ?? 0) + 1);
+    if (group.length === 1 && group[0] === 'shop-9') {
+      throw new SearchPipelineError(502, 'mcp_dns_error', 'synthetic DNS lookup failure');
+    }
+    return makePayload(group, [offer(group[0]!, `${group[0]}-offer`)]);
+  });
+  const result = await compareInSourceGroups(caller, commonArgs, undefined, undefined, {
+    requestId: 'req-dns',
+    jobId: 'job-dns',
+    transportRetryDelaysMs: [0, 0, 0],
+    onEvent: () => {},
+  });
+  assert.equal(retryCounts.get('shop-9'), 1);
+  assert.equal(result.payload.complete, false);
+  assert.equal(
+    (result.payload.source_outcomes as Array<Record<string, unknown>>).find((row) => row.source === 'shop-9')?.status,
+    'dns_error',
+  );
+  assert.equal(
+    (result.payload.source_outcomes as Array<Record<string, unknown>>).find((row) => row.source === 'shop-9')?.error_code,
+    'mcp_dns_error',
+  );
+});
