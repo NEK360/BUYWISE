@@ -180,7 +180,185 @@ replace_function(
 
 registry_module = ROOT / "packages/compare-connector/src/compare_connector/source_registry.py"
 registry_module.write_text(
-    "from __future__ import annotations\n\nimport importlib\nimport threading\nfrom collections.abc import Iterable, Iterator, MutableMapping\nfrom typing import Any\n\nfrom mcp_core.logging import log_event\nfrom mcp_core.sources import BY_NAME\n\n\nclass LazySourceRegistry(MutableMapping[str, Any]):\n    \"\"\"Thread-safe, dict-compatible lazy source module registry.\"\"\"\n\n    def __init__(self, names: Iterable[str] | dict[str, str]) -> None:\n        self._module_paths = dict(names) if isinstance(names, dict) else {name: BY_NAME[name].module for name in names}\n        self._loaded: dict[str, Any] = {}\n        self._failed: dict[str, str] = {}\n        self._lock = threading.RLock()\n\n    def __getitem__(self, name: str) -> Any:\n        if not isinstance(name, str):\n            raise KeyError(name)\n        with self._lock:\n            if name in self._loaded:\n                return self._loaded[name]\n            module_path = self._module_paths.get(name)\n            if module_path is None:\n                raise KeyError(name)\n            failure = self._failed.get(name)\n            if failure is not None:\n                raise ImportError(f\"source {name!r} previously failed to load: {failure}\")\n            spec = BY_NAME.get(name)\n            if spec is None or spec.module != module_path:\n                raise ImportError(f\"source {name!r} is not backed by the authoritative source registry\")\n            try:\n                module = importlib.import_module(BY_NAME[name].module)\n            except Exception as exc:\n                detail = type(exc).__name__\n                self._failed[name] = detail\n                log_event(\"compare.source_unavailable\", source=name, error=detail)\n                raise\n            self._loaded[name] = module\n            return module\n\n    def __setitem__(self, name: str, value: Any) -> None:\n        if not isinstance(name, str):\n            raise TypeError(\"source registry keys must be strings\")\n        with self._lock:\n            self._module_paths.setdefault(name, \"\")\n            self._failed.pop(name, None)\n            self._loaded[name] = value\n\n    def __delitem__(self, name: str) -> None:\n        with self._lock:\n            if name not in self._module_paths:\n                raise KeyError(name)\n            self._module_paths.pop(name, None)\n            self._loaded.pop(name, None)\n            self._failed.pop(name, None)\n\n    def __contains__(self, name: object) -> bool:\n        if not isinstance(name, str):\n            return False\n        with self._lock:\n            return name in self._module_paths and name not in self._failed\n\n    def __iter__(self) -> Iterator[str]:\n        with self._lock:\n            names = tuple(name for name in self._module_paths if name not in self._failed)\n        return iter(names)\n\n    def __len__(self) -> int:\n        with self._lock:\n            return len(self._module_paths) - len(self._failed)\n\n    def get(self, name: str, default: Any = None) -> Any:\n        if not isinstance(name, str) or name not in self._module_paths:\n            return default\n        try:\n            return self[name]\n        except Exception:\n            return default\n\n    @property\n    def loaded_names(self) -> frozenset[str]:\n        with self._lock:\n            return frozenset(self._loaded)\n",
+    '''from __future__ import annotations
+
+import importlib
+import threading
+from collections.abc import Iterable, Iterator, MutableMapping
+from typing import Any
+
+from mcp_core.logging import log_event
+from mcp_core.redact import redact_error_text as _redact
+from mcp_core.sources import BY_NAME
+
+
+class CachedSourceImportError(ImportError):
+    """A stable diagnostic raised after the first import attempt has failed."""
+
+    def __init__(self, source: str, module: str, error_type: str, error_message: str) -> None:
+        self.source_name = source
+        self.module_path = module
+        self.original_exception_type = error_type
+        self.original_message = error_message
+        super().__init__(
+            f"marketplace source {source!r} could not load module {module!r}: "
+            f"{error_type}: {error_message} (initial import failed; retry suppressed)"
+        )
+
+
+class LazySourceRegistry(MutableMapping[str, Any]):
+    """Thread-safe lazy mapping. Mapping membership means registered, not imported."""
+
+    def __init__(self, names: Iterable[str] | dict[str, str]) -> None:
+        self._module_paths = dict(names) if isinstance(names, dict) else {name: BY_NAME[name].module for name in names}
+        self._loaded: dict[str, Any] = {}
+        # Store only immutable diagnostics, not exception tracebacks (which retain frames).
+        self._failed: dict[str, dict[str, str]] = {}
+        self._lock = threading.RLock()
+
+    def __getitem__(self, name: str) -> Any:
+        if not isinstance(name, str):
+            raise KeyError(name)
+        with self._lock:
+            if name in self._loaded:
+                return self._loaded[name]
+            module_path = self._module_paths.get(name)
+            if module_path is None:
+                raise KeyError(name)
+            failure = self._failed.get(name)
+            if failure is not None:
+                raise CachedSourceImportError(
+                    name, module_path, failure["error_type"], failure["message"]
+                ) from None
+
+            spec = BY_NAME.get(name)
+            if spec is None or spec.module != module_path:
+                error_type = "SourceRegistryError"
+                error_message = (
+                    "module path does not match the authoritative metadata registry"
+                    if spec is not None else "source is absent from the authoritative metadata registry"
+                )
+                self._failed[name] = {"error_type": error_type, "message": error_message}
+                log_event(
+                    "compare.source_unavailable", source=name, module=module_path,
+                    error_type=error_type, error=error_message
+                )
+                raise CachedSourceImportError(name, module_path, error_type, error_message) from None
+
+            try:
+                module = importlib.import_module(module_path)
+            except Exception as exc:
+                error_type = type(exc).__name__
+                error_message = _redact(str(exc))[:500] or "(no exception message)"
+                self._failed[name] = {"error_type": error_type, "message": error_message}
+                # Preserve the original exception type/traceback on the first attempt,
+                # while annotating it with source and module context.
+                try:
+                    setattr(exc, "source_name", name)
+                    setattr(exc, "module_path", module_path)
+                    add_note = getattr(exc, "add_note", None)
+                    if callable(add_note):
+                        add_note(f"while importing marketplace source {name!r} from {module_path!r}")
+                except Exception:
+                    pass
+                log_event(
+                    "compare.source_unavailable", source=name, module=module_path,
+                    error_type=error_type, error=error_message
+                )
+                raise
+            self._loaded[name] = module
+            return module
+
+    def __setitem__(self, name: str, value: Any) -> None:
+        if not isinstance(name, str):
+            raise TypeError("source registry keys must be strings")
+        with self._lock:
+            self._module_paths.setdefault(name, "")
+            self._failed.pop(name, None)
+            self._loaded[name] = value
+
+    def __delitem__(self, name: str) -> None:
+        with self._lock:
+            if name not in self._module_paths:
+                raise KeyError(name)
+            self._module_paths.pop(name, None)
+            self._loaded.pop(name, None)
+            self._failed.pop(name, None)
+
+    def __contains__(self, name: object) -> bool:
+        # MutableMapping membership reflects key registration, even after a load failure.
+        if not isinstance(name, str):
+            return False
+        with self._lock:
+            return name in self._module_paths
+
+    def __iter__(self) -> Iterator[str]:
+        with self._lock:
+            return iter(tuple(self._module_paths))
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._module_paths)
+
+    def get(self, name: str, default: Any = None) -> Any:
+        # Only an absent key maps to default. Import failures are deliberately propagated.
+        if not isinstance(name, str):
+            return default
+        with self._lock:
+            if name not in self._module_paths:
+                return default
+            return self[name]
+
+    def source_state(self, name: str) -> dict[str, Any]:
+        """Return source registration/load state without triggering an import."""
+        with self._lock:
+            module_path = self._module_paths.get(name)
+            if module_path is None:
+                return {
+                    "source": name, "registered": False, "status": "unregistered",
+                    "module": None, "error_type": None, "error": None,
+                }
+            failure = self._failed.get(name)
+            if failure is not None:
+                status = "failed"
+                error_type, error_message = failure["error_type"], failure["message"]
+            elif name in self._loaded:
+                status = "loaded"
+                error_type, error_message = None, None
+            else:
+                status = "not_loaded"
+                error_type, error_message = None, None
+            return {
+                "source": name, "registered": True, "status": status, "module": module_path,
+                "error_type": error_type, "error": error_message,
+            }
+
+    def source_states(self) -> list[dict[str, Any]]:
+        """Return all known states in registration order without importing modules."""
+        with self._lock:
+            names = tuple(self._module_paths)
+        return [self.source_state(name) for name in names]
+
+    @property
+    def registered_names(self) -> frozenset[str]:
+        with self._lock:
+            return frozenset(self._module_paths)
+
+    @property
+    def loaded_names(self) -> frozenset[str]:
+        with self._lock:
+            return frozenset(self._loaded)
+
+    @property
+    def failed_names(self) -> frozenset[str]:
+        with self._lock:
+            return frozenset(self._failed)
+
+    @property
+    def not_loaded_names(self) -> frozenset[str]:
+        with self._lock:
+            return frozenset(set(self._module_paths) - set(self._loaded) - set(self._failed))
+''',
     encoding="utf-8",
 )
 
@@ -189,8 +367,11 @@ replace_once(
     source_selection_tests,
     '''    async with Client(compare.mcp) as client:
         report = (await client.call_tool("compare_sources", {})).data
+    assert set(report["registered"]) == ALLOWED
+    assert set(report["not_loaded"]) == ALLOWED
+    assert report["loaded"] == []
     assert set(report["searchable"]) == ALLOWED
-    assert set(imported) == ALLOWED''',
+    assert imported == []''',
     '''    async with Client(compare.mcp) as client:
         report = (await client.call_tool("compare_sources", {})).data
         assert set(report["searchable"]) == ALLOWED
@@ -204,6 +385,24 @@ replace_once(
         ).structured_content
         assert set(result["sources_queried"]) == ALLOWED
         assert set(imported) == ALLOWED''',
+)
+
+replace_once(
+    source_selection_tests,
+    '''    async with Client(compare.mcp) as client:
+        report = (await client.call_tool("compare_sources", {})).data
+    assert set(report["installed"]) == ALLOWED
+    assert set(report["searchable"]) == ALLOWED
+    assert not set(report["installed"]) & set(report["deselected"])
+    assert report["not_installed"] == []''',
+    '''    async with Client(compare.mcp) as client:
+        report = (await client.call_tool("compare_sources", {})).data
+    assert report["installed"] == []
+    assert set(report["registered"]) == ALLOWED
+    assert set(report["not_loaded"]) == ALLOWED
+    assert set(report["searchable"]) == ALLOWED
+    assert not set(report["registered"]) & set(report["deselected"])
+    assert report["not_installed"] == []''',
 )
 
 decision_server = "packages/compare-connector/src/compare_connector/decision_server.py"
@@ -232,6 +431,13 @@ replace_once(
 
 # compare_verify_offer and decision_inspect call this function directly. Route
 # their native card read through the same semaphore used by search fan-out.
+replace_function(
+    server,
+    "async def compare_sources(ctx: Context | None = None) -> dict[str, Any]:",
+    "\ndef _client_capabilities",
+    "async def compare_sources(ctx: Context | None = None) -> dict[str, Any]:\n    \"\"\"Report registration and lazy-load state without importing source modules.\n\n    installed retains its compatibility meaning: the source module is loaded\n    successfully in this process. registered and not_loaded expose valid\n    lazy connectors that have not yet been imported; failed lists registered\n    connectors whose one-shot import failed, with diagnostics in source_errors.\n    \"\"\"\n    log_event(\"compare_sources.start\")\n    chosen = selected()\n    states = [\n        state for state in SOURCES.source_states()\n        if chosen is None or state[\"source\"] in chosen\n    ]\n    registered = sorted(state[\"source\"] for state in states if state[\"registered\"])\n    loaded = sorted(state[\"source\"] for state in states if state[\"status\"] == \"loaded\")\n    not_loaded = sorted(state[\"source\"] for state in states if state[\"status\"] == \"not_loaded\")\n    failed = sorted(state[\"source\"] for state in states if state[\"status\"] == \"failed\")\n    source_errors = {\n        state[\"source\"]: {\n            \"module\": state[\"module\"],\n            \"error_type\": state[\"error_type\"],\n            \"message\": state[\"error\"],\n        }\n        for state in states if state[\"status\"] == \"failed\"\n    }\n    deselected = set(_CARD_TOOL_NAMES) - chosen if chosen is not None else set()\n    registered_set = set(registered)\n    searchable = [\n        name for name in SEARCHABLE\n        if name in registered_set and name not in failed\n    ]\n    not_installed = sorted(set(_SEARCH_IMPLS) - registered_set - deselected)\n\n    return {\n        # Compatibility: this is loaded/verified in-process, not merely metadata registered.\n        \"installed\": loaded,\n        \"registered\": registered,\n        \"not_loaded\": not_loaded,\n        \"loaded\": loaded,\n        \"failed\": failed,\n        \"source_status\": states,\n        \"source_errors\": source_errors,\n        \"searchable\": searchable,\n        \"not_installed\": not_installed,\n        \"deselected\": sorted(deselected),\n        \"categories\": {name: list(BY_NAME[name].categories) for name in COMPARE_SOURCES},\n        \"presets\": {\n            f\"@{category}\": [name for name in members if name in searchable]\n            for category, members in CATEGORY_PRESETS.items()\n        },\n        \"notes\": build_source_notes(loaded, deselected),\n        \"source_timeout_s\": SOURCE_TIMEOUT_S,\n        \"server_version\": SERVER_VERSION,\n        \"server_started_at\": SERVER_STARTED_AT,\n        \"process_id\": os.getpid(),\n    }",
+)
+
 replace_once(
     server,
     "async def _call_card_tool(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:",
@@ -646,17 +852,148 @@ def test_one_failed_import_is_cached_and_does_not_block_sibling_sources(monkeypa
         }
     )
 
-    with pytest.raises(ModuleNotFoundError):
-        registry[broken_name]
-    assert registry.get(broken_name) is None
-    assert broken_name not in registry
-    assert registry[healthy_name] is healthy
-    with pytest.raises(ImportError):
-        registry[broken_name]
+    with pytest.raises(ModuleNotFoundError) as first:
+        registry.get(broken_name)
+    assert first.value.source_name == broken_name
+    assert first.value.module_path == broken_path
+    assert registry[broken_name] is not healthy
+    with pytest.raises(source_registry.CachedSourceImportError) as repeat:
+        registry.get(broken_name)
+    assert repeat.value.original_exception_type == "ModuleNotFoundError"
+    assert "optional dependency is absent" in str(repeat.value)
 
+    assert registry[healthy_name] is healthy
     assert calls.count(broken_path) == 1
     assert calls.count(healthy_path) == 1
-    assert set(registry) == {healthy_name}
+    assert set(registry) == {broken_name, healthy_name}
+    assert len(registry) == 2
+    assert broken_name in registry
+    assert registry.source_state(broken_name)["status"] == "failed"
+    assert registry.source_state(healthy_name)["status"] == "loaded"
+
+
+def test_registry_caches_module_body_initialization_exception(monkeypatch: pytest.MonkeyPatch) -> None:
+    broken_name = "ozon"
+    broken_path = BY_NAME[broken_name].module
+    calls: list[str] = []
+
+    def fail_during_module_init(module_path: str, package: str | None = None):
+        calls.append(module_path)
+        raise RuntimeError("module-level initialization exploded")
+
+    monkeypatch.setattr(source_registry.importlib, "import_module", fail_during_module_init)
+    registry = source_registry.LazySourceRegistry({broken_name: broken_path})
+    with pytest.raises(RuntimeError, match="module-level initialization exploded") as first:
+        registry[broken_name]
+    assert first.value.source_name == broken_name
+    assert first.value.module_path == broken_path
+    with pytest.raises(source_registry.CachedSourceImportError) as second:
+        registry[broken_name]
+    assert second.value.original_exception_type == "RuntimeError"
+    assert "module-level initialization exploded" in second.value.original_message
+    assert registry.source_state(broken_name)["status"] == "failed"
+    assert calls == [broken_path]
+
+
+def test_registry_state_transitions_and_failed_source_does_not_hide_sibling(monkeypatch: pytest.MonkeyPatch) -> None:
+    good_name, bad_name = "yandex_market", "wildberries"
+    good_module = object()
+    paths = {name: BY_NAME[name].module for name in (good_name, bad_name)}
+    calls: list[str] = []
+
+    def selective_import(module_path: str, package: str | None = None):
+        calls.append(module_path)
+        if module_path == paths[bad_name]:
+            raise ImportError("synthetic adapter dependency missing")
+        return good_module
+
+    monkeypatch.setattr(source_registry.importlib, "import_module", selective_import)
+    registry = source_registry.LazySourceRegistry(paths)
+    assert registry.source_state(good_name)["status"] == "not_loaded"
+    assert registry.source_state(bad_name)["status"] == "not_loaded"
+    assert registry.loaded_names == frozenset()
+    assert registry.not_loaded_names == frozenset(paths)
+    assert registry[good_name] is good_module
+    assert registry.source_state(good_name)["status"] == "loaded"
+    with pytest.raises(ImportError):
+        registry[bad_name]
+    assert registry.source_state(bad_name)["status"] == "failed"
+    assert registry.loaded_names == frozenset({good_name})
+    assert registry.failed_names == frozenset({bad_name})
+    assert calls == [paths[good_name], paths[bad_name]]
+
+
+@pytest.mark.asyncio
+async def test_compare_sources_reports_lazy_and_failed_states_without_importing(monkeypatch: pytest.MonkeyPatch) -> None:
+    good_name, bad_name = "yandex_market", "wildberries"
+    paths = {name: BY_NAME[name].module for name in (good_name, bad_name)}
+    calls: list[str] = []
+
+    def selective_import(module_path: str, package: str | None = None):
+        calls.append(module_path)
+        if module_path == paths[bad_name]:
+            raise ModuleNotFoundError("test-only dependency missing")
+        return object()
+
+    monkeypatch.setattr(source_registry.importlib, "import_module", selective_import)
+    registry = source_registry.LazySourceRegistry(paths)
+    monkeypatch.setattr(server, "SOURCES", registry)
+    async with Client(server.mcp) as client:
+        before = (await client.call_tool("compare_sources", {})).data
+    assert set(before["registered"]) == set(paths)
+    assert set(before["not_loaded"]) == set(paths)
+    assert before["installed"] == []
+    assert before["failed"] == []
+    assert calls == []
+    with pytest.raises(ModuleNotFoundError):
+        registry[bad_name]
+    async with Client(server.mcp) as client:
+        after = (await client.call_tool("compare_sources", {})).data
+    assert set(after["not_loaded"]) == {good_name}
+    assert set(after["failed"]) == {bad_name}
+    assert after["installed"] == []
+    assert after["source_errors"][bad_name]["error_type"] == "ModuleNotFoundError"
+    assert paths[bad_name] == after["source_errors"][bad_name]["module"]
+    assert calls == [paths[bad_name]]
+
+
+def test_resolve_compare_sources_keeps_registered_lazy_and_failed_sources_active(monkeypatch: pytest.MonkeyPatch) -> None:
+    name = "wildberries"
+    path = BY_NAME[name].module
+    registry = source_registry.LazySourceRegistry({name: path})
+    monkeypatch.setattr(server, "SOURCES", registry)
+    active, missing = server._resolve_compare_sources([name], None)
+    assert active == [name] and missing == []
+    assert registry.source_state(name)["status"] == "not_loaded"
+
+    def broken_import(module_path: str, package: str | None = None):
+        raise ModuleNotFoundError("fixture dependency unavailable")
+    monkeypatch.setattr(source_registry.importlib, "import_module", broken_import)
+    with pytest.raises(ModuleNotFoundError):
+        registry[name]
+    active, missing = server._resolve_compare_sources([name], None)
+    assert active == [name] and missing == []
+    assert name in registry
+    assert len(registry) == 1
+    assert list(registry) == [name]
+
+
+@pytest.mark.asyncio
+async def test_card_dispatch_propagates_registered_source_import_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    name = "wildberries"
+    path = BY_NAME[name].module
+    calls: list[str] = []
+    def broken_import(module_path: str, package: str | None = None):
+        calls.append(module_path)
+        raise ModuleNotFoundError("card dependency is missing")
+    monkeypatch.setattr(source_registry.importlib, "import_module", broken_import)
+    monkeypatch.setattr(server, "SOURCES", source_registry.LazySourceRegistry({name: path}))
+    monkeypatch.setattr(server, "_CARD_TOOL_NAMES", {name: "wb_card"})
+    with pytest.raises(ModuleNotFoundError, match="card dependency is missing") as error:
+        await server._call_card_tool(name, "123")
+    assert error.value.source_name == name
+    assert error.value.module_path == path
+    assert calls == [path]
 
 
 @pytest.mark.asyncio
