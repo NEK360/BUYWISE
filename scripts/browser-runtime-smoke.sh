@@ -545,6 +545,21 @@ def mapping(value):
         value = value["result"]
     return value if isinstance(value, dict) else {}
 
+def probe_images(urls):
+    from urllib.parse import urlsplit
+    from urllib.request import Request, urlopen
+    probes = []
+    for value in list(dict.fromkeys(urls))[:3]:
+        host = urlsplit(value).hostname or "unknown"
+        try:
+            request = Request(value, headers={"Range":"bytes=0-0","Accept":"image/*"})
+            with urlopen(request, timeout=5) as response:
+                first_byte = response.read(1)
+                probes.append({"host":host,"status":response.status,"content_type":response.headers.get("Content-Type",""),"first_byte_received":bool(first_byte)})
+        except Exception as error:
+            probes.append({"host":host,"status":getattr(error,"code",None) or "fetch_failed","error_type":type(error).__name__})
+    return probes
+
 async def main():
     headers = {
         "Authorization": "Bearer " + os.environ["MCP_HTTP_AUTH_TOKEN"],
@@ -570,17 +585,25 @@ async def main():
             outcomes = payload.get("source_outcomes", [])
             outcome = outcomes[0] if outcomes else {}
             offers = payload.get("offers", [])
-            image_count = sum(
-                1 for row in offers if isinstance(row, dict) and any(
-                    isinstance(row.get(key), str) and row[key].startswith(("http://","https://"))
-                    for key in ("image_url","imageUrl","image","photo_url","thumbnail_url","picture")
-                )
-            )
+            image_urls = []
+            for row in offers if isinstance(offers, list) else []:
+                if not isinstance(row, dict):
+                    continue
+                for key in ("image_url","imageUrl","image","photo_url","thumbnail_url","picture"):
+                    value = row.get(key)
+                    if isinstance(value, str) and value.startswith(("http://","https://")):
+                        image_urls.append(value)
+                images = row.get("images")
+                if isinstance(images, list):
+                    image_urls.extend(value for value in images if isinstance(value, str) and value.startswith(("http://","https://")))
+            image_urls = list(dict.fromkeys(image_urls))
+            image_probes = probe_images(image_urls)
+            image_count = len(image_urls)
             print("POST_RESTART_SOURCE", json.dumps({
                 "source":source, "sources_queried":payload.get("sources_queried",[]),
                 "status":outcome.get("status","response_without_outcome"),
                 "offers_returned":outcome.get("offers_returned",len(offers)),
-                "image_offers":image_count, "error_code":outcome.get("error_code"),
+                "image_offers":image_count, "image_probes":image_probes, "error_code":outcome.get("error_code"),
                 "elapsed_ms":outcome.get("elapsed_ms"),
             },ensure_ascii=False))
 asyncio.run(main())
