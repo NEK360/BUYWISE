@@ -796,7 +796,13 @@ async def get_context() -> AsyncIterator[BrowserContext]:
             if close_task.cancelled():
                 raise
             cancelled = True
-        except Exception:
+        except asyncio.CancelledError:
+            if close_task.cancelled():
+                log_event("mcp.browser.context_close_cancelled", timeout_s=_TAB_OP_TIMEOUT_S)
+                raise
+            cancelled = True
+        except Exception as exc:
+            log_event("mcp.browser.context_close_failed", error=redact_error_text(str(exc))[:160])
             break
     if cancelled:
         raise asyncio.CancelledError
@@ -844,6 +850,12 @@ replace_once(
                 ) from attach_exc
             try:
                 page = await stack.enter_async_context(_raw_cdp_page(url, wait_ms, **page_options))""",
+)
+
+replace_once(
+    cdp,
+    "from mcp_core.errors import ConnectorError, ErrorCode, TransportDownError, raise_tool_error\\n",
+    "from mcp_core.errors import ConnectorError, ErrorCode, TransportDownError, raise_tool_error\\nfrom mcp_core.logging import log_event\\n",
 )
 
 replace_once(
