@@ -573,9 +573,9 @@ snapshot_path.write_text(
 # and the display lock is held for the complete page lifetime (including a
 # retained human challenge). A resumed handoff remains inside the same
 # open_page/context, while another job cannot replace the visible page.
-cleanup_module = ROOT / "packages/mcp-core/src/mcp_core/transport/browser_context_cleanup.py"
-cleanup_module.write_text(
-    "from __future__ import annotations\n\nimport asyncio\nfrom typing import Any, Callable\n\n\nasync def close_browser_context(\n    context: Any,\n    *,\n    timeout_s: float,\n    log_event: Callable[..., Any],\n    redact_error_text: Callable[[str], str],\n) -> None:\n    \"\"\"Close one owned BrowserContext within a bounded cleanup window.\"\"\"\n    close_task = asyncio.create_task(context.close(), name=\"buywise:close-browser-context\")\n    loop = asyncio.get_running_loop()\n    deadline = loop.time() + timeout_s\n    cancellation_requested = False\n    timed_out = False\n\n    while not close_task.done():\n        remaining = deadline - loop.time()\n        if remaining <= 0:\n            timed_out = True\n            break\n        try:\n            await asyncio.wait({close_task}, timeout=remaining)\n        except asyncio.CancelledError:\n            cancellation_requested = True\n\n    if timed_out and not close_task.done():\n        close_task.cancel()\n        cancel_deadline = loop.time() + min(0.25, timeout_s)\n        while not close_task.done():\n            remaining = cancel_deadline - loop.time()\n            if remaining <= 0:\n                break\n            try:\n                await asyncio.wait({close_task}, timeout=remaining)\n            except asyncio.CancelledError:\n                cancellation_requested = True\n\n    if close_task.done():\n        try:\n            close_task.result()\n        except asyncio.CancelledError:\n            if not timed_out:\n                log_event(\"mcp.browser.context_close_cancelled\", timeout_s=timeout_s)\n        except Exception as exc:\n            log_event(\"mcp.browser.context_close_failed\", error=redact_error_text(str(exc))[:160])\n    else:\n        def consume_late_result(task: asyncio.Task[Any]) -> None:\n            try:\n                task.result()\n            except asyncio.CancelledError:\n                pass\n            except Exception as exc:\n                log_event(\"mcp.browser.context_close_failed\", error=redact_error_text(str(exc))[:160])\n\n        close_task.add_done_callback(consume_late_result)\n\n    if timed_out:\n        log_event(\n            \"mcp.browser.context_close_timeout\",\n            timeout_s=timeout_s,\n            cancellation_completed=close_task.done(),\n        )\n    if cancellation_requested:\n        raise asyncio.CancelledError\n",
+browser_sessions = ROOT / "packages/mcp-core/src/mcp_core/transport/browser_sessions.py"
+browser_sessions.write_text(
+    "from __future__ import annotations\n\nimport asyncio\nimport os\nfrom contextlib import asynccontextmanager\nfrom typing import Any, Callable\n\nfrom mcp_core.logging import log_event\nfrom mcp_core.redact import redact_error_text\n\n\nasync def close_browser_context(context: Any, *, timeout_s: float) -> None:\n    task = asyncio.create_task(context.close(), name=\"buywise:close-browser-context\")\n    loop = asyncio.get_running_loop()\n    deadline = loop.time() + timeout_s\n    cancelled = timed_out = False\n    while not task.done():\n        remaining = deadline - loop.time()\n        if remaining <= 0:\n            timed_out = True\n            break\n        try:\n            await asyncio.wait({task}, timeout=remaining)\n        except asyncio.CancelledError:\n            cancelled = True\n    if timed_out and not task.done():\n        task.cancel()\n        deadline = loop.time() + min(0.25, timeout_s)\n        while not task.done() and loop.time() < deadline:\n            try:\n                await asyncio.wait({task}, timeout=deadline - loop.time())\n            except asyncio.CancelledError:\n                cancelled = True\n    if task.done():\n        try:\n            task.result()\n        except asyncio.CancelledError:\n            if not timed_out:\n                log_event(\"mcp.browser.context_close_cancelled\", timeout_s=timeout_s)\n        except Exception as exc:\n            log_event(\"mcp.browser.context_close_failed\", error=redact_error_text(str(exc))[:160])\n    else:\n        def consume_late_result(done: asyncio.Task[Any]) -> None:\n            try:\n                done.result()\n            except asyncio.CancelledError:\n                pass\n            except Exception as exc:\n                log_event(\"mcp.browser.context_close_failed\", error=redact_error_text(str(exc))[:160])\n        task.add_done_callback(consume_late_result)\n    if timed_out:\n        log_event(\"mcp.browser.context_close_timeout\", timeout_s=timeout_s, cancellation_completed=task.done())\n    if cancelled:\n        raise asyncio.CancelledError\n\n\ndef make_browser_context(get_browser: Callable[[], Any], cdp_url: str, timeout: Callable[[], float]):\n    @asynccontextmanager\n    async def get_context():\n        async with get_browser() as browser:\n            if os.environ.get(\"CHROME_ISOLATE_CONTEXTS\", \"\").strip().lower() in {\"1\", \"true\", \"yes\"}:\n                context = await browser.new_context()\n                try:\n                    yield context\n                finally:\n                    await close_browser_context(context, timeout_s=timeout())\n                return\n            contexts = browser.contexts\n            if not contexts:\n                raise RuntimeError(f\"No browser contexts on CDP {cdp_url}. Is Chrome running with --remote-debugging-port?\")\n            yield contexts[0]\n    return get_context\n\n\n_PAGE_LOCK = asyncio.Lock()\n\n\ndef make_open_page(unlocked: Callable[..., Any]):\n    @asynccontextmanager\n    async def open_page(\n        url: str,\n        wait_ms: int = 5000,\n        *,\n        allowed_hosts: Any,\n        navigation_timeout_ms: float | None = None,\n        ozon_windows_compat: bool = False,\n        wait_for_dom_parsed: bool = False,\n    ):\n        args = {\n            \"wait_ms\": wait_ms,\n            \"allowed_hosts\": allowed_hosts,\n            \"navigation_timeout_ms\": navigation_timeout_ms,\n            \"ozon_windows_compat\": ozon_windows_compat,\n            \"wait_for_dom_parsed\": wait_for_dom_parsed,\n        }\n        if os.environ.get(\"CHROME_SINGLE_BROWSER_SESSION\", \"\").strip().lower() in {\"1\", \"true\", \"yes\"}:\n            async with _PAGE_LOCK:\n                async with unlocked(url, **args) as page:\n                    yield page\n        else:\n            async with unlocked(url, **args) as page:\n                yield page\n    return open_page\n",
     encoding="utf-8",
 )
 
@@ -588,40 +588,9 @@ async def get_context() -> AsyncIterator[BrowserContext]:
     async with get_browser() as browser:
         contexts = browser.contexts
         if not contexts:
-            raise RuntimeError(f\"No browser contexts on CDP {CDP_URL}. Is Chrome running with --remote-debugging-port?\")
+            raise RuntimeError(f"No browser contexts on CDP {CDP_URL}. Is Chrome running with --remote-debugging-port?")
         yield contexts[0]""",
-    """@asynccontextmanager
-async def get_context() -> AsyncIterator[BrowserContext]:
-    \"\"\"Yield a fresh non-persistent context for one owned page/session.\"\"\"
-    async with get_browser() as browser:
-        isolate = os.environ.get(\"CHROME_ISOLATE_CONTEXTS\", \"\").strip().lower() in {\"1\", \"true\", \"yes\"}
-        if isolate:
-            context = await browser.new_context()
-            try:
-                yield context
-            finally:
-                await close_browser_context(
-                    context,
-                    timeout_s=_TAB_OP_TIMEOUT_S,
-                    log_event=log_event,
-                    redact_error_text=redact_error_text,
-                )
-            return
-        contexts = browser.contexts
-        if not contexts:
-            raise RuntimeError(f\"No browser contexts on CDP {CDP_URL}. Is Chrome running with --remote-debugging-port?\")
-        yield contexts[0]""",
-)
-replace_once(
-    cdp,
-    "# Main-document statuses that mean the navigation failed.",
-    """# BUYWISE Preview has one shared headed display. Hold this lock until the
-# owned page closes, including while a user completes a retained challenge.
-# This deliberately serializes browser fallback on the Free single-instance plan.
-_BUYWISE_BROWSER_PAGE_LOCK = asyncio.Lock()
-
-
-# Main-document statuses that mean the navigation failed.""",
+    "get_context = make_browser_context(lambda: get_browser(), CDP_URL, lambda: _TAB_OP_TIMEOUT_S)",
 )
 
 replace_once(
@@ -630,10 +599,7 @@ replace_once(
             try:
                 page = await stack.enter_async_context(_raw_cdp_page(url, wait_ms, **page_options))""",
     """        except _CdpConnectTimeout as attach_exc:
-            if os.environ.get(\"CHROME_ISOLATE_CONTEXTS\", \"\").strip().lower() in {\"1\", \"true\", \"yes\"}:
-                raise TransportDownError(
-                    \"Playwright could not attach to the isolated browser context; refusing the shared-profile raw-CDP fallback.\"
-                ) from attach_exc
+            if os.environ.get(\"CHROME_ISOLATE_CONTEXTS\", \"\").strip().lower() in {\"1\", \"true\", \"yes\"}: raise TransportDownError(\"Playwright could not attach to the isolated browser context; refusing the shared-profile raw-CDP fallback.\") from attach_exc
             try:
                 page = await stack.enter_async_context(_raw_cdp_page(url, wait_ms, **page_options))""",
 )
@@ -641,7 +607,7 @@ replace_once(
 replace_once(
     cdp,
     "from mcp_core.errors import ConnectorError, ErrorCode, TransportDownError, raise_tool_error\n",
-    "from mcp_core.errors import ConnectorError, ErrorCode, TransportDownError, raise_tool_error\nfrom mcp_core.logging import log_event\nfrom mcp_core.transport.browser_context_cleanup import close_browser_context\n",
+    "from mcp_core.errors import ConnectorError, ErrorCode, TransportDownError, raise_tool_error\nfrom mcp_core.transport.browser_sessions import make_browser_context, make_open_page\n",
 )
 
 replace_once(
@@ -653,36 +619,9 @@ replace_once(
 replace_once(
     cdp,
     "# END_BLOCK_OWNED_NAVIGATION",
-    """@asynccontextmanager
-async def open_page(
-    url: str,
-    wait_ms: int = 5000,
-    *,
-    allowed_hosts: Collection[str] | None,
-    navigation_timeout_ms: float | None = None,
-    ozon_windows_compat: bool = False,
-    wait_for_dom_parsed: bool = False,
-) -> AsyncIterator[PageLike]:
-    \"\"\"Open one page in the exclusive Preview display and isolated context.\"\"\"
-    args = {
-        \"wait_ms\": wait_ms,
-        \"allowed_hosts\": allowed_hosts,
-        \"navigation_timeout_ms\": navigation_timeout_ms,
-        \"ozon_windows_compat\": ozon_windows_compat,
-        \"wait_for_dom_parsed\": wait_for_dom_parsed,
-    }
-    single_session = os.environ.get(\"CHROME_SINGLE_BROWSER_SESSION\", \"\").strip().lower() in {\"1\", \"true\", \"yes\"}
-    if single_session:
-        async with _BUYWISE_BROWSER_PAGE_LOCK:
-            async with _open_page_unlocked(url, **args) as page:
-                yield page
-    else:
-        async with _open_page_unlocked(url, **args) as page:
-            yield page
-
-
-# END_BLOCK_OWNED_NAVIGATION""",
+    "open_page = make_open_page(lambda *args, **kwargs: _open_page_unlocked(*args, **kwargs))\n\n# END_BLOCK_OWNED_NAVIGATION",
 )
+
 
 # Focused offline regressions: contexts are fresh and the one visible VNC
 # surface cannot be concurrently occupied by two unrelated browser requests.
