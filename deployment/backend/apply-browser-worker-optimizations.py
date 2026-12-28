@@ -306,6 +306,20 @@ def test_all_49_text_search_sources_are_registered_without_imports(monkeypatch: 
     assert imported == []
 
 
+def test_all_49_text_search_source_modules_import_on_first_access(monkeypatch: pytest.MonkeyPatch) -> None:
+    names = _text_search_names()
+    monkeypatch.setenv(ENV_VAR, ",".join(names))
+    registry = server._available_sources()
+
+    for name in names:
+        spec = BY_NAME[name]
+        module = registry[name]
+        assert getattr(module, f"{spec.tool_prefix}search", None) is not None, name
+        assert getattr(module, spec.card_tool, None) is not None, name
+
+    assert registry.loaded_names == frozenset(names)
+
+
 def test_only_first_requested_source_imports_and_module_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
     module = object()
     calls: list[str] = []
