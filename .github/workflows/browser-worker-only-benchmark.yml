@@ -35,6 +35,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: buywise-browser-worker-only-concurrency-benchmark
-          path: \${{ runner.temp }}/browser-worker-only-benchmark.log
+          path: ${{ runner.temp }}/browser-worker-only-benchmark.log
           if-no-files-found: warn
           retention-days: 14
