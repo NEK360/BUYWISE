@@ -153,7 +153,8 @@ jobs:
             packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_browser_waiters_do_not_reserve_global_slots_or_starve_http_sources \
             packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_cancelled_browser_waiter_releases_browser_gate_while_waiting_for_global_slot \
             packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_cancelled_browser_operation_releases_both_slots \
-            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_browser_exception_releases_both_slots
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_browser_exception_releases_both_slots \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_search_card_and_review_paths_reuse_browser_gate_without_deadlock
 
       - name: Run focused Stage 10.4 provenance and MCP-wire regressions
         working-directory: upstream
