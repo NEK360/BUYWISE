@@ -246,132 +246,65 @@ async def main():
         print("MCP_OK tools/list and compare_sources; searchable_sources=49")
 
         query = "смартфоны"
-        sources = "wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,plati,ggsel,wmcentre,funpay,playerok".split(",")
-        result = await asyncio.wait_for(client.call_tool(
-            "compare_prices",
-            {"query": "смартфоны", "sources": sources, "per_source_limit": 1},
-            raise_on_error=False,
-        ), timeout=640)
-        assert not result.is_error, (result.content[0].text if result.content else "post-restart MCP compare error")
-        payload = mapping(result.structured_content or result.data)
-        outcomes = payload.get("source_outcomes", [])
-        queried = payload.get("sources_queried", [])
-        offers = payload.get("offers", [])
-        assert set(queried) == set(sources), {
-            "queried_count": len(queried), "missing": sorted(set(sources) - set(queried)),
-            "extra": sorted(set(queried) - set(sources)),
-        }
-        assert len(outcomes) == 49, {"source_outcomes_count": len(outcomes)}
-        offers_by_source = {}
-        image_count_by_source = {}
-        price_count_by_source = {}
-        all_image_urls = []
-        for offer in offers if isinstance(offers, list) else []:
-            if not isinstance(offer, dict):
-                continue
-            source = str(offer.get("source", "unknown"))
-            offers_by_source[source] = offers_by_source.get(source, 0) + 1
-            image_set = []
-            for key in ("image_url", "imageUrl", "image", "photo_url", "thumbnail_url", "picture"):
-                value = offer.get(key)
-                if isinstance(value, str) and value.startswith(("http://", "https://")):
-                    image_set.append(value)
-            images = offer.get("images")
-            if isinstance(images, list):
-                image_set.extend(value for value in images if isinstance(value, str) and value.startswith(("http://", "https://")))
-            image_set = list(dict.fromkeys(image_set))
-            image_count_by_source[source] = image_count_by_source.get(source, 0) + (1 if image_set else 0)
-            all_image_urls.extend(image_set)
-            price = next((offer.get(key) for key in ("price_rub", "priceRub", "price", "amount") if offer.get(key) not in (None, "")), None)
-            if price is not None:
-                price_count_by_source[source] = price_count_by_source.get(source, 0) + 1
-        rows = []
-        for outcome in outcomes:
-            source = str(outcome.get("source", "unknown"))
-            rows.append({
-                "source": source,
-                "status": outcome.get("status", "unknown"),
-                "offers_returned": outcome.get("offers_returned", offers_by_source.get(source, 0)),
-                "offers_with_price": price_count_by_source.get(source, 0),
-                "offers_with_image": image_count_by_source.get(source, 0),
-                "elapsed_ms": outcome.get("elapsed_ms"),
-                "error_code": outcome.get("error_code"),
-                "detail": str(outcome.get("detail", ""))[:180],
-            })
-        sources = "wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,plati,ggsel,wmcentre,funpay,playerok".split(",")
-        result = await asyncio.wait_for(client.call_tool(
-            "compare_prices",
-            {"query": "смартфоны", "sources": sources, "per_source_limit": 1},
-            raise_on_error=False,
-        ), timeout=640)
-        assert not result.is_error, (result.content[0].text if result.content else "post-restart MCP compare error")
-        payload = mapping(result.structured_content or result.data)
-        outcomes = payload.get("source_outcomes", [])
-        queried = payload.get("sources_queried", [])
-        offers = payload.get("offers", [])
-        assert set(queried) == set(sources), {
-            "queried_count": len(queried),
-            "missing": sorted(set(sources) - set(queried)),
-            "extra": sorted(set(queried) - set(sources)),
-        }
-        assert len(outcomes) == 49, {"source_outcomes_count": len(outcomes)}
-        offers_by_source = {}
-        image_offers_by_source = {}
-        priced_offers_by_source = {}
-        all_image_urls = []
-        for offer in offers if isinstance(offers, list) else []:
-            if not isinstance(offer, dict):
-                continue
-            source = str(offer.get("source", "unknown"))
-            offers_by_source[source] = offers_by_source.get(source, 0) + 1
-            urls = []
-            for key in ("image_url", "imageUrl", "image", "photo_url", "thumbnail_url", "picture"):
-                value = offer.get(key)
-                if isinstance(value, str) and value.startswith(("http://", "https://")):
-                    urls.append(value)
-            image_values = offer.get("images")
-            if isinstance(image_values, list):
-                urls.extend(value for value in image_values if isinstance(value, str) and value.startswith(("http://", "https://")))
-            urls = list(dict.fromkeys(urls))
-            if urls:
-                image_offers_by_source[source] = image_offers_by_source.get(source, 0) + 1
-                all_image_urls.extend(urls)
-            price = next((offer.get(key) for key in ("price_rub", "priceRub", "price", "amount") if offer.get(key) not in (None, "")), None)
-            if price is not None:
-                priced_offers_by_source[source] = priced_offers_by_source.get(source, 0) + 1
-        rows = []
-        for outcome in outcomes:
-            source = str(outcome.get("source", "unknown"))
-            rows.append({
-                "source": source,
-                "status": outcome.get("status", "unknown"),
-                "offers_returned": outcome.get("offers_returned", offers_by_source.get(source, 0)),
-                "offers_with_price": priced_offers_by_source.get(source, 0),
-                "offers_with_image": image_offers_by_source.get(source, 0),
-                "elapsed_ms": outcome.get("elapsed_ms"),
-                "error_code": outcome.get("error_code"),
-                "detail": str(outcome.get("detail", ""))[:180],
-            })
         for source in ("wildberries", "ozon", "yandex_market"):
-            row = next((item for item in rows if item["source"] == source), None)
-            assert row is not None, f"missing actual outcome for {source}"
-            print("POST_RESTART_PRIORITY_SOURCE " + json.dumps(row, ensure_ascii=False), flush=True)
-        print("POST_RESTART_SEARCH_SUMMARY " + json.dumps({
-            "query": "смартфоны",
-            "requested_sources": 49,
-            "queried_sources": len(queried),
-            "source_outcomes": len(outcomes),
-            "offers": len(offers),
-            "complete": payload.get("complete"),
-            "image_url_count": len(set(all_image_urls)),
-            "image_probes": probe_images(all_image_urls),
-            "status_counts": {
-                status: sum(1 for row in rows if row["status"] == status)
-                for status in sorted({str(row["status"]) for row in rows})
-            },
-        }, ensure_ascii=False), flush=True)
-        print("POST_RESTART_SOURCE_OUTCOMES " + json.dumps(rows, ensure_ascii=False), flush=True)
-        
+            try:
+                result = await asyncio.wait_for(
+                    client.call_tool(
+                        "compare_prices",
+                        {"query": query, "sources": [source], "per_source_limit": 1},
+                        raise_on_error=False,
+                    ),
+                    timeout=90,
+                )
+                if result.is_error:
+                    print("LIVE_SOURCE_RESULT " + json.dumps({
+                        "source": source,
+                        "query": query,
+                        "status": "top_level_mcp_error",
+                        "error": str(result.content[0].text if result.content else "unknown")[:240],
+                    }, ensure_ascii=False))
+                    continue
+
+                payload = as_mapping(result.structured_content or result.data)
+                outcomes = payload.get("source_outcomes", [])
+                outcome = outcomes[0] if outcomes else {}
+                offers = payload.get("offers", [])
+                image_urls = []
+                for offer_row in offers if isinstance(offers, list) else []:
+                    if not isinstance(offer_row, dict):
+                        continue
+                    for key in ("image_url", "imageUrl", "image", "photo_url", "thumbnail_url", "picture"):
+                        value = offer_row.get(key)
+                        if isinstance(value, str) and value.startswith(("http://", "https://")):
+                            image_urls.append(value)
+                    images = offer_row.get("images")
+                    if isinstance(images, list):
+                        image_urls.extend(value for value in images if isinstance(value, str) and value.startswith(("http://", "https://")))
+                from urllib.parse import urlsplit
+                image_urls = list(dict.fromkeys(image_urls))
+                image_domains = sorted({urlsplit(value).hostname or "unknown" for value in image_urls})
+                image_probes = probe_images(image_urls)
+                print("LIVE_SOURCE_RESULT " + json.dumps({
+                    "source": source,
+                    "query": query,
+                    "sources_queried": payload.get("sources_queried", []),
+                    "status": outcome.get("status", "response_without_outcome"),
+                    "offers_returned": outcome.get("offers_returned", len(offers) if isinstance(offers, list) else 0),
+                    "image_url_count": len(image_urls),
+                    "image_domains": image_domains,
+                    "image_probes": image_probes,
+                    "elapsed_ms": outcome.get("elapsed_ms"),
+                    "error_code": outcome.get("error_code"),
+                    "detail": str(outcome.get("detail", ""))[:180],
+                }, ensure_ascii=False))
+            except asyncio.TimeoutError:
+                print("LIVE_SOURCE_RESULT " + json.dumps({
+                    "source": source,
+                    "query": query,
+                    "status": "client_timeout",
+                    "timeout_s": 90,
+                }, ensure_ascii=False))
+
 asyncio.run(main())
 PY
 
@@ -752,38 +685,80 @@ async def main():
         searchable = inventory.get("searchable", [])
         assert len(registered) == 49 and len(searchable) == 49, (len(registered), len(searchable))
         print("POST_RESTART_INVENTORY", json.dumps({"registered":len(registered),"searchable":len(searchable),"failed":inventory.get("failed",[])}))
+        sources = "wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,plati,ggsel,wmcentre,funpay,playerok".split(",")
+        result = await asyncio.wait_for(client.call_tool(
+            "compare_prices",
+            {"query": "смартфоны", "sources": sources, "per_source_limit": 1},
+            raise_on_error=False,
+        ), timeout=640)
+        assert not result.is_error, (result.content[0].text if result.content else "post-restart MCP compare error")
+        payload = mapping(result.structured_content or result.data)
+        outcomes = payload.get("source_outcomes", [])
+        queried = payload.get("sources_queried", [])
+        offers = payload.get("offers", [])
+        assert set(queried) == set(sources), {
+            "queried_count": len(queried),
+            "missing": sorted(set(sources) - set(queried)),
+            "extra": sorted(set(queried) - set(sources)),
+        }
+        assert len(outcomes) == 49, {"source_outcomes_count": len(outcomes)}
+        offers_by_source = {}
+        image_offers_by_source = {}
+        priced_offers_by_source = {}
+        all_image_urls = []
+        for offer in offers if isinstance(offers, list) else []:
+            if not isinstance(offer, dict):
+                continue
+            source = str(offer.get("source", "unknown"))
+            offers_by_source[source] = offers_by_source.get(source, 0) + 1
+            urls = []
+            for key in ("image_url", "imageUrl", "image", "photo_url", "thumbnail_url", "picture"):
+                value = offer.get(key)
+                if isinstance(value, str) and value.startswith(("http://", "https://")):
+                    urls.append(value)
+            image_values = offer.get("images")
+            if isinstance(image_values, list):
+                urls.extend(value for value in image_values if isinstance(value, str) and value.startswith(("http://", "https://")))
+            urls = list(dict.fromkeys(urls))
+            if urls:
+                image_offers_by_source[source] = image_offers_by_source.get(source, 0) + 1
+                all_image_urls.extend(urls)
+            price = next((offer.get(key) for key in ("price_rub", "priceRub", "price", "amount") if offer.get(key) not in (None, "")), None)
+            if price is not None:
+                priced_offers_by_source[source] = priced_offers_by_source.get(source, 0) + 1
+        rows = []
+        for outcome in outcomes:
+            source = str(outcome.get("source", "unknown"))
+            rows.append({
+                "source": source,
+                "status": outcome.get("status", "unknown"),
+                "offers_returned": outcome.get("offers_returned", offers_by_source.get(source, 0)),
+                "offers_with_price": priced_offers_by_source.get(source, 0),
+                "offers_with_image": image_offers_by_source.get(source, 0),
+                "elapsed_ms": outcome.get("elapsed_ms"),
+                "error_code": outcome.get("error_code"),
+                "detail": str(outcome.get("detail", ""))[:180],
+            })
         for source in ("wildberries", "ozon", "yandex_market"):
-            result = await asyncio.wait_for(client.call_tool(
-                "compare_prices",
-                {"query":"смартфоны","sources":[source],"per_source_limit":1},
-                raise_on_error=False,
-            ), timeout=90)
-            assert not result.is_error, (source, result.content)
-            payload = mapping(result.structured_content or result.data)
-            outcomes = payload.get("source_outcomes", [])
-            outcome = outcomes[0] if outcomes else {}
-            offers = payload.get("offers", [])
-            image_urls = []
-            for row in offers if isinstance(offers, list) else []:
-                if not isinstance(row, dict):
-                    continue
-                for key in ("image_url","imageUrl","image","photo_url","thumbnail_url","picture"):
-                    value = row.get(key)
-                    if isinstance(value, str) and value.startswith(("http://","https://")):
-                        image_urls.append(value)
-                images = row.get("images")
-                if isinstance(images, list):
-                    image_urls.extend(value for value in images if isinstance(value, str) and value.startswith(("http://","https://")))
-            image_urls = list(dict.fromkeys(image_urls))
-            image_probes = probe_images(image_urls)
-            image_count = len(image_urls)
-            print("POST_RESTART_SOURCE", json.dumps({
-                "source":source, "sources_queried":payload.get("sources_queried",[]),
-                "status":outcome.get("status","response_without_outcome"),
-                "offers_returned":outcome.get("offers_returned",len(offers)),
-                "image_offers":image_count, "image_probes":image_probes, "error_code":outcome.get("error_code"),
-                "elapsed_ms":outcome.get("elapsed_ms"),
-            },ensure_ascii=False))
+            row = next((item for item in rows if item["source"] == source), None)
+            assert row is not None, f"missing actual outcome for {source}"
+            print("POST_RESTART_PRIORITY_SOURCE " + json.dumps(row, ensure_ascii=False), flush=True)
+        print("POST_RESTART_SEARCH_SUMMARY " + json.dumps({
+            "query": "смартфоны",
+            "requested_sources": 49,
+            "queried_sources": len(queried),
+            "source_outcomes": len(outcomes),
+            "offers": len(offers),
+            "complete": payload.get("complete"),
+            "image_url_count": len(set(all_image_urls)),
+            "image_probes": probe_images(all_image_urls),
+            "status_counts": {
+                status: sum(1 for row in rows if row["status"] == status)
+                for status in sorted({str(row["status"]) for row in rows})
+            },
+        }, ensure_ascii=False), flush=True)
+        print("POST_RESTART_SOURCE_OUTCOMES " + json.dumps(rows, ensure_ascii=False), flush=True)
+        
 asyncio.run(main())
 PY
 

@@ -466,6 +466,8 @@ for variant in ("baseline", "optimized"):
         } if cgroup else None
         state = re.search(r"CONTAINER_STATE_AFTER_STOP ([^\n]+)", log)
         record["container_state_after_stop"] = state.group(1) if state else None
+        state_before = next((line.split(" ", 1)[1].strip() for line in log.splitlines() if line.startswith("CONTAINER_STATE_BEFORE_STOP ")), None)
+        record["container_state_before_stop"] = state_before
 
         samples=[]
         stats_path=prefix+"-stats.csv"
