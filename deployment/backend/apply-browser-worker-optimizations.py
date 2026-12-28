@@ -397,7 +397,7 @@ replace_once(
     assert report["not_installed"] == []''',
     '''    async with Client(compare.mcp) as client:
         report = (await client.call_tool("compare_sources", {})).data
-    assert set(report["installed"]) == ALLOWED
+    assert report["installed"] == []
     assert set(report["registered"]) == ALLOWED
     assert set(report["not_loaded"]) == ALLOWED
     assert set(report["searchable"]) == ALLOWED
@@ -435,7 +435,7 @@ replace_function(
     server,
     "async def compare_sources(ctx: Context | None = None) -> dict[str, Any]:",
     "\ndef _client_capabilities",
-    "async def compare_sources(ctx: Context | None = None) -> dict[str, Any]:\n    \"\"\"Report registration and lazy-load state without importing source modules.\n\n    installed retains the legacy inventory contract: connectors included in this\n    installation's source registry. Import state is explicit in loaded, not_loaded\n    and failed; registered but unimported connectors are not claimed to be verified\n    loadable. Failed imports include diagnostics in source_errors.\n    \"\"\"\n    log_event(\"compare_sources.start\")\n    chosen = selected()\n    states = [\n        state for state in SOURCES.source_states()\n        if chosen is None or state[\"source\"] in chosen\n    ]\n    registered = sorted(state[\"source\"] for state in states if state[\"registered\"])\n    loaded = sorted(state[\"source\"] for state in states if state[\"status\"] == \"loaded\")\n    not_loaded = sorted(state[\"source\"] for state in states if state[\"status\"] == \"not_loaded\")\n    failed = sorted(state[\"source\"] for state in states if state[\"status\"] == \"failed\")\n    source_errors = {\n        state[\"source\"]: {\n            \"module\": state[\"module\"],\n            \"error_type\": state[\"error_type\"],\n            \"message\": state[\"error\"],\n        }\n        for state in states if state[\"status\"] == \"failed\"\n    }\n    deselected = set(_CARD_TOOL_NAMES) - chosen if chosen is not None else set()\n    registered_set = set(registered)\n    searchable = [\n        name for name in SEARCHABLE\n        if name in registered_set and name not in failed\n    ]\n    not_installed = sorted(set(_SEARCH_IMPLS) - registered_set - deselected)\n\n    return {\n        # Preserve installed as the legacy build/source inventory. Runtime import\n        # truth is expressed separately in loaded, not_loaded and failed.\n        \"installed\": registered,\n        \"registered\": registered,\n        \"not_loaded\": not_loaded,\n        \"loaded\": loaded,\n        \"failed\": failed,\n        \"source_status\": states,\n        \"source_errors\": source_errors,\n        \"searchable\": searchable,\n        \"not_installed\": not_installed,\n        \"deselected\": sorted(deselected),\n        \"categories\": {name: list(BY_NAME[name].categories) for name in COMPARE_SOURCES},\n        \"presets\": {\n            f\"@{category}\": [name for name in members if name in searchable]\n            for category, members in CATEGORY_PRESETS.items()\n        },\n        \"notes\": build_source_notes(registered, deselected),\n        \"source_timeout_s\": SOURCE_TIMEOUT_S,\n        \"server_version\": SERVER_VERSION,\n        \"server_started_at\": SERVER_STARTED_AT,\n        \"process_id\": os.getpid(),\n    }",
+    "async def compare_sources(ctx: Context | None = None) -> dict[str, Any]:\n    \"\"\"Report registration and lazy-load state without importing source modules.\n\n    installed retains its upstream meaning: modules successfully imported and available\n    in this process. registered and not_loaded expose lazy modules without claiming\n    they have been verified; failed lists registered modules with their import\n    diagnostics in source_errors.\n    \"\"\"\n    log_event(\"compare_sources.start\")\n    chosen = selected()\n    states = [\n        state for state in SOURCES.source_states()\n        if chosen is None or state[\"source\"] in chosen\n    ]\n    registered = sorted(state[\"source\"] for state in states if state[\"registered\"])\n    loaded = sorted(state[\"source\"] for state in states if state[\"status\"] == \"loaded\")\n    not_loaded = sorted(state[\"source\"] for state in states if state[\"status\"] == \"not_loaded\")\n    failed = sorted(state[\"source\"] for state in states if state[\"status\"] == \"failed\")\n    source_errors = {\n        state[\"source\"]: {\n            \"module\": state[\"module\"],\n            \"error_type\": state[\"error_type\"],\n            \"message\": state[\"error\"],\n        }\n        for state in states if state[\"status\"] == \"failed\"\n    }\n    deselected = set(_CARD_TOOL_NAMES) - chosen if chosen is not None else set()\n    registered_set = set(registered)\n    searchable = [\n        name for name in SEARCHABLE\n        if name in registered_set and name not in failed\n    ]\n    not_installed = sorted(set(_SEARCH_IMPLS) - registered_set - deselected)\n\n    return {\n        # Preserve the upstream contract: only successfully imported modules are installed.\n        \"installed\": loaded,\n        \"registered\": registered,\n        \"not_loaded\": not_loaded,\n        \"loaded\": loaded,\n        \"failed\": failed,\n        \"source_status\": states,\n        \"source_errors\": source_errors,\n        \"searchable\": searchable,\n        \"not_installed\": not_installed,\n        \"deselected\": sorted(deselected),\n        \"categories\": {name: list(BY_NAME[name].categories) for name in COMPARE_SOURCES},\n        \"presets\": {\n            f\"@{category}\": [name for name in members if name in searchable]\n            for category, members in CATEGORY_PRESETS.items()\n        },\n        \"notes\": build_source_notes(loaded, deselected),\n        \"source_timeout_s\": SOURCE_TIMEOUT_S,\n        \"server_version\": SERVER_VERSION,\n        \"server_started_at\": SERVER_STARTED_AT,\n        \"process_id\": os.getpid(),\n    }",
 )
 
 replace_once(
@@ -953,16 +953,17 @@ async def test_compare_sources_reports_lazy_and_failed_states_without_importing(
         before = (await client.call_tool("compare_sources", {})).data
     assert set(before["registered"]) == set(paths)
     assert set(before["not_loaded"]) == set(paths)
-    assert set(before["installed"]) == set(paths)
+    assert before["installed"] == []
     assert before["failed"] == []
     assert calls == []
     with pytest.raises(ModuleNotFoundError):
         registry[bad_name]
+    assert registry[good_name] is not None
     async with Client(server.mcp) as client:
         after = (await client.call_tool("compare_sources", {})).data
-    assert set(after["not_loaded"]) == {good_name}
+    assert after["not_loaded"] == []
     assert set(after["failed"]) == {bad_name}
-    assert set(after["installed"]) == set(paths)
+    assert after["installed"] == [good_name]
     assert after["source_errors"][bad_name]["error_type"] == "ModuleNotFoundError"
     assert paths[bad_name] == after["source_errors"][bad_name]["module"]
     assert calls == [paths[bad_name]]
