@@ -167,12 +167,17 @@ def process_rss():
         try:
             cmd = open(f"/proc/{entry}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace").strip()
             comm = open(f"/proc/{entry}/comm", encoding="utf-8").read().strip().lower()
+            executable = os.readlink(f"/proc/{entry}/exe").lower()
             status = open(f"/proc/{entry}/status", encoding="utf-8").read()
             line = next((x for x in status.splitlines() if x.startswith("VmRSS:")), "")
             rss = int(line.split()[1]) * 1024 if line else 0
         except (OSError, ValueError, StopIteration):
             continue
-        if ("python" in comm or "/opt/mcp/.venv/bin/python" in cmd) and not cmd.endswith(" -"):
+        # MCP is launched via the 'compare-mcp' console script, so its comm/cmdline
+        # need not contain 'python'. The kernel executable symlink identifies the
+        # actual Python interpreter regardless of the console-script argv[0].
+        is_python = os.path.basename(executable).startswith("python")
+        if is_python and not cmd.endswith(" -"):
             py += rss
         if "chrom" in comm or "chrome" in cmd.lower():
             chrome += rss
@@ -308,11 +313,13 @@ for entry in os.listdir("/proc"):
     try:
         cmd=open(f"/proc/{entry}/cmdline","rb").read().replace(b"\0",b" ").decode(errors="replace").strip()
         comm=open(f"/proc/{entry}/comm",encoding="utf-8").read().strip().lower()
+        executable=os.readlink(f"/proc/{entry}/exe").lower()
         status=open(f"/proc/{entry}/status",encoding="utf-8").read()
         line=next((x for x in status.splitlines() if x.startswith("VmRSS:")),"")
         rss=int(line.split()[1])*1024 if line else 0
     except (OSError,ValueError,StopIteration): continue
-    if ("python" in comm or "/opt/mcp/.venv/bin/python" in cmd) and not cmd.endswith(" -"): py+=rss
+    is_python=os.path.basename(executable).startswith("python")
+    if is_python and not cmd.endswith(" -"): py+=rss
     if "chrom" in comm or "chrome" in cmd.lower():
         chrome+=rss; chrome_count+=1
         if "--type=renderer" in cmd: renderer+=rss; renderer_count+=1
