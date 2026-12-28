@@ -44,3 +44,34 @@ jobs:
           path: ${{ runner.temp }}/browser-worker-capacity-smoke.log
           if-no-files-found: warn
           retention-days: 14
+  worker-capacity-512m:
+    name: Worker-only headed Chrome on 512 MiB / 1 vCPU (Free-tier memory ceiling)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Isolated Docker cgroup test of the existing Free memory ceiling.
+      # This job does not deploy to or modify Render.
+      BROWSER_WORKER_SMOKE_MEMORY: 512m
+      BROWSER_WORKER_SMOKE_CPUS: "1.0"
+      CHROME_RENDERER_PROCESS_LIMIT: "1"
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v7
+
+      - name: Validate smoke shell syntax
+        run: bash -n scripts/browser-runtime-smoke.sh
+
+      - name: Run real Worker-only browser and marketplace smoke at 512 MiB
+        shell: bash
+        run: |
+          set -o pipefail
+          bash scripts/browser-runtime-smoke.sh 2>&1 | tee "$RUNNER_TEMP/browser-worker-512m-smoke.log"
+
+      - name: Upload 512 MiB smoke diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buywise-browser-worker-512m-smoke
+          path: ${{ runner.temp }}/browser-worker-512m-smoke.log
+          if-no-files-found: warn
+          retention-days: 14

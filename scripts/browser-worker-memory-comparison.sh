@@ -8,7 +8,7 @@ OPT_SHA="$(git -C "$OPT_DIR" rev-parse HEAD)"
 RUN_TAG="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
 BASE_IMAGE="buywise-ram-baseline:$RUN_TAG"
 OPT_IMAGE="buywise-ram-optimized:$RUN_TAG"
-LOG_DIR="${RUNNER_TEMP:-/tmp}/buywise-ram-comparison-$RUN_TAG"
+LOG_DIR="${RUNNER_TEMP:-/tmp}/buywise-ram-comparison-smartphones-$RUN_TAG"
 AUTH_PORT=13008
 AUTH_TOKEN="buywise-ci-ram-benchmark-ticket"
 MCP_TOKEN="buywise-ci-ram-benchmark-mcp-token"
@@ -425,6 +425,8 @@ root, base_sha, opt_sha = sys.argv[1:]
 summary = {
     "baseline_sha": base_sha,
     "optimized_sha": opt_sha,
+    "query": "смартфоны",
+    "scenario": "smartphones-49-source-two-sequential-searches",
     "conditions": {
         "python": "same Docker runner image; version recorded in runtime-versions.txt",
         "chromium": "same Docker runner image; version recorded in runtime-versions.txt",
@@ -435,7 +437,7 @@ summary = {
         "source_concurrency": 4,
         "source_timeout_seconds": 20,
         "marketplace_sources": 49,
-        "query": "кроссовки",
+        "query": "смартфоны",
         "repetitions_per_variant": 3,
         "sequence": "three baseline containers, then three optimized containers; one full search and one repeated search per container",
     },
@@ -501,7 +503,7 @@ for variant in ("baseline", "optimized"):
                 rss_missing[phase] = missing
         record["rss_validation"] = {"complete": not rss_missing, "missing": rss_missing}
         summary["replicates"].append(record)
-with open(os.path.join(root,"summary.json"),"w",encoding="utf-8") as f:
+with open(os.path.join(root,"smartphones-49-source-summary.json"),"w",encoding="utf-8") as f:
     json.dump(summary,f,ensure_ascii=False,indent=2)
 print(json.dumps({
     "replicates": len(summary["replicates"]),
