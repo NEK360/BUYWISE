@@ -275,9 +275,21 @@ async def main():
             payload = mapping(call.structured_content or call.data)
             outcomes = [mapping(x) for x in payload.get("source_outcomes", [])]
             statuses = {}
+            error_codes = {}
+            outcome_details = []
             for item in outcomes:
                 key = str(item.get("status", "unknown"))
                 statuses[key] = statuses.get(key, 0) + 1
+                error_code = item.get("error_code")
+                if error_code:
+                    error_codes[str(error_code)] = error_codes.get(str(error_code), 0) + 1
+                outcome_details.append({
+                    "source": item.get("source"),
+                    "status": key,
+                    "error_code": error_code,
+                    "elapsed_ms": item.get("elapsed_ms"),
+                    "detail": str(item.get("detail", ""))[:300],
+                })
             record = {
                 "tool_error": bool(call.is_error),
                 "tool_error_message": str(call.content[0].text if call.is_error and call.content else "")[:350],
@@ -288,6 +300,10 @@ async def main():
                 "sources_queried": payload.get("sources_queried", []),
                 "source_outcomes_count": len(outcomes),
                 "outcome_status_counts": statuses,
+                "outcome_error_code_counts": error_codes,
+                "source_outcomes": outcome_details,
+                "timeout_sources": [item.get("source") for item in outcomes if item.get("status") == "timeout"],
+                "error_sources": [item.get("source") for item in outcomes if item.get("status") not in {"ok", "timeout"}],
                 "offers_count": len(payload.get("offers", [])),
                 "complete": payload.get("complete"),
                 "missing_sources": payload.get("missing_sources", []),
@@ -304,6 +320,15 @@ async def main():
             record["not_loaded_after_search"] = len(inventory.get("not_loaded", []))
             record["searchable_modules_after_search"] = len(inventory.get("searchable", []))
             record["metrics"] = cgroup_snapshot()
+            metrics = record["metrics"]
+            record["rss_metrics_available"] = {
+                "python": metrics.get("python_rss_bytes", 0) > 0,
+                "chromium": metrics.get("chromium_rss_bytes", 0) > 0,
+                "renderer": metrics.get("renderer_rss_bytes", 0) > 0,
+                "python_process_scan_errors": metrics.get("process_scan_errors", 0),
+                "chromium_processes": metrics.get("chromium_processes", 0),
+                "renderer_processes": metrics.get("renderer_processes", 0),
+            }
             result_records[label] = record
             queried = set(record["sources_queried"])
             if record["tool_error"]:
@@ -330,6 +355,17 @@ async def main():
     print("BUYWISE_RAM_RESULT " + json.dumps(result, ensure_ascii=False))
     if any(item.get("tool_error") for item in result_records.values() if isinstance(item, dict)):
         raise RuntimeError("compare_prices returned a top-level MCP tool error; RAM measurements are invalid")
+    rss_missing = []
+    for phase in ("cold_metrics", "first_full_search", "repeat_full_search"):
+        snapshot = result_records["cold_metrics"] if phase == "cold_metrics" else result_records[phase]["metrics"]
+        required = ("python_rss_bytes", "chromium_rss_bytes")
+        missing = [key for key in required if snapshot.get(key, 0) <= 0]
+        if phase != "cold_metrics" and snapshot.get("renderer_rss_bytes", 0) <= 0:
+            missing.append("renderer_rss_bytes")
+        if missing:
+            rss_missing.append({"phase": phase, "missing": missing})
+    if rss_missing:
+        raise RuntimeError("process RSS sampling incomplete: " + json.dumps(rss_missing))
 asyncio.run(main())
 PY
 
