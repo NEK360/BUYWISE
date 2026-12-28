@@ -269,8 +269,13 @@ test('entrypoint memory snapshot supports cgroup v1/v2 and tolerates missing sta
 
 test('browser child exit logger emits structured process, pid, exit code and reason', async () => {
   const script = await readFile(entrypointPath, 'utf8');
-  const alive = script.match(/^alive\(\) \{[\\s\\S]*?^\}/m)?.[0];
-  const reporter = script.match(/^browser_process_exited\(\) \{[\\s\\S]*?^\}/m)?.[0];
+  const extractFunction = (name: string): string | undefined => {
+    const start = script.indexOf(`${name}() {`);
+    const end = start >= 0 ? script.indexOf(String.fromCharCode(10) + '}', start) : -1;
+    return start >= 0 && end >= 0 ? script.slice(start, end + 2) : undefined;
+  };
+  const alive = extractFunction('alive');
+  const reporter = extractFunction('browser_process_exited');
   assert.ok(alive, 'the supervisor must expose its procfs PID liveness check');
   assert.ok(reporter, 'the supervisor must expose structured child-exit diagnostics');
 
@@ -285,7 +290,7 @@ sleep 0.05
 browser_process_exited xvfb "$child_pid" process_exited
 `], { encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  const event = result.stdout.trim().split('\\n').at(-1) ?? '';
+  const event = result.stdout.trim().split(String.fromCharCode(10)).at(-1) ?? '';
   const parsed = JSON.parse(event) as { event: string; process: string; pid: number; exit_code: string; reason: string };
   assert.equal(parsed.event, 'browser.process.exited');
   assert.equal(parsed.process, 'xvfb');
