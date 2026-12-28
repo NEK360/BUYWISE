@@ -160,15 +160,15 @@ PY
   kill "$MONITOR_PID" >/dev/null 2>&1 || true
   wait "$MONITOR_PID" >/dev/null 2>&1 || true
   MONITOR_PID=""
-  state="$(docker inspect -f '{{.State.OOMKilled}};{{.State.RestartCount}};{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo 'unknown;unknown;false')"
+  state="$(docker inspect -f '{{.State.OOMKilled}};{{.RestartCount}};{{.State.Running}}' "$CONTAINER" 2>/dev/null || echo 'unknown;unknown;false')"
   echo "CONTAINER_STATE_BEFORE_STOP concurrency=${limit} ${state}" | tee -a "$RUNTIME_LOG"
   docker stop --time 20 "$CONTAINER" >/dev/null 2>&1 || true
-  final_state="$(docker inspect -f '{{.State.OOMKilled}};{{.State.ExitCode}};{{.State.RestartCount}}' "$CONTAINER" 2>/dev/null || echo 'unknown;unknown;unknown')"
+  final_state="$(docker inspect -f '{{.State.OOMKilled}};{{.State.ExitCode}};{{.RestartCount}}' "$CONTAINER" 2>/dev/null || echo 'unknown;unknown;unknown')"
   echo "CONTAINER_STATE_AFTER_STOP concurrency=${limit} ${final_state}" | tee -a "$RUNTIME_LOG"
 
-  python3 - "$limit" "$idle_stats" "$STATS_LOG" "$SEARCH_LOG" "$final_state" <<'PY'
+  python3 - "$limit" "$idle_stats" "$STATS_LOG" "$SEARCH_LOG" "$final_state" "$RUNTIME_LOG" <<'PY'
 import json, re, sys
-limit, idle_text, stats_path, search_path, state = sys.argv[1:]
+limit, idle_text, stats_path, search_path, state, runtime_path = sys.argv[1:]
 scale = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
 def parse(text):
     mem = re.search(r"([0-9.]+)\s*(B|KiB|MiB|GiB)\s*/", text)
@@ -183,12 +183,16 @@ except Exception:
     search = {"status": "unreadable"}
 ram = [item[0] for item in samples]
 cpu = [item[1] for item in samples if item[1] is not None]
+runtime_text = open(runtime_path, encoding="utf-8").read()
+peak_match = re.search(r"cgroup_peak=([0-9]+)", runtime_text)
+cgroup_peak_mib = round(int(peak_match.group(1)) / 1024**2, 1) if peak_match else None
 oom, exit_code, restarts = state.split(";")
 summary = {
     "concurrency": int(limit),
     "resources": {"ram_limit_mib": 1024, "cpu_limit_vcpu": 0.5},
     "ram_idle_mib": round(idle_ram/1024**2, 1) if idle_ram is not None else None,
     "ram_peak_sampled_mib": round(max(ram)/1024**2, 1) if ram else None,
+    "ram_peak_cgroup_mib": cgroup_peak_mib,
     "cpu_avg_sampled_pct": round(sum(cpu)/len(cpu), 2) if cpu else None,
     "cpu_peak_sampled_pct": round(max(cpu), 2) if cpu else None,
     "stats_samples": len(samples),
@@ -200,8 +204,15 @@ summary = {
 print("BENCHMARK_VARIANT_RESULT " + json.dumps(summary, ensure_ascii=False))
 PY
 
-  if [ "$state" = "unknown;unknown;false" ] || [[ "$state" == true* ]]; then FAILED=1; fi
-  if [ "$(docker inspect -f '{{.State.OOMKilled}}' "$CONTAINER" 2>/dev/null || echo true)" = "true" ]; then FAILED=1; fi
+  state_oom="${state%%;*}"
+  state_rest="${state#*;}"
+  state_restarts="${state_rest%%;*}"
+  state_running="${state_rest#*;}"
+  final_oom="${final_state%%;*}"
+  final_rest="${final_state#*;}"
+  final_exit="${final_rest%%;*}"
+  final_restarts="${final_rest#*;}"
+  if [ "$state_oom" != "false" ] || [ "$state_running" != "true" ] || [ "$final_oom" != "false" ] || [ "$final_exit" != "0" ] || [ "$final_restarts" != "0" ]; then FAILED=1; fi
   docker logs "$CONTAINER" > "$RUNTIME_LOG.container.log" 2>&1 || true
   docker rm "$CONTAINER" >/dev/null 2>&1 || true
   CONTAINER=""
