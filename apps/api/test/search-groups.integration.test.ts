@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { compareInSourceGroups, mergeGroupedOffers } from '../src/search/source-groups.ts';
 import { SearchPipeline, type MarketplaceCaller } from '../src/search/pipeline.ts';
 import { SearchPipelineError } from '../src/search/types.ts';
+import { McpCallError } from '../src/mcp.js';
 
 interface FakeGroupCaller extends MarketplaceCaller {
   calls: Array<{ name: string; sources: string[] }>;
@@ -277,4 +278,74 @@ test('all source groups failing with MCP timeouts returns a typed top-level time
     (error: unknown) => error instanceof SearchPipelineError && error.code === 'mcp_call_timeout' && error.status === 504,
   );
   assert.equal(caller.active, 0);
+});
+
+
+test('the first group may fail while the delayed second group still returns its real offers', async () => {
+  const sources = Array.from({ length: 10 }, (_, index) => `shop-${index}`);
+  const caller = fakeCaller(sources, async (group) => {
+    if (group.length > 1) {
+      throw new SearchPipelineError(503, 'mcp_transport_down', 'first group transport lost');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return makePayload(group, [offer(group[0]!, `${group[0]}-real`)]);
+  });
+  const result = await compareInSourceGroups(caller, commonArgs, undefined, undefined, {
+    requestId: 'req-second-group',
+    jobId: 'job-second-group',
+    transportRetryDelaysMs: [],
+    onEvent: () => {},
+  });
+  assert.equal(result.payload.offers.length, 1);
+  assert.equal((result.payload.offers[0] as Record<string, unknown>).product_id, 'shop-9-real');
+  assert.equal(result.payload.complete, false);
+  assert.equal(caller.active, 0);
+});
+
+test('both delayed groups merge their real offers and report a complete response', async () => {
+  const sources = Array.from({ length: 10 }, (_, index) => `shop-${index}`);
+  const caller = fakeCaller(sources, async (group) => {
+    await new Promise((resolve) => setTimeout(resolve, group.length > 1 ? 20 : 5));
+    return makePayload(group, group.map((source) => offer(source, `${source}-real`)));
+  });
+  const result = await compareInSourceGroups(caller, commonArgs, undefined, undefined, {
+    requestId: 'req-delayed-groups',
+    jobId: 'job-delayed-groups',
+    onEvent: () => {},
+  });
+  assert.equal(result.payload.offers.length, 10);
+  assert.equal(result.payload.complete, true);
+  assert.equal(caller.active, 0);
+});
+
+test('pipeline reports MCP timeout separately and emits request/job-correlated timeout event', async () => {
+  const sources = Array.from({ length: 10 }, (_, index) => `shop-${index}`);
+  const caller: MarketplaceCaller = {
+    configured: true,
+    async callTool(name) {
+      if (name === 'compare_sources') return { installed: sources, searchable: sources, presets: {} };
+      throw new McpCallError('timeout', name, 100_000);
+    },
+  };
+  const events: Array<{ event: string; fields: Record<string, unknown> }> = [];
+  await assert.rejects(
+    new SearchPipeline(caller, null).executeText(
+      { mode: 'text', query: 'смартфоны' },
+      undefined,
+      undefined,
+      'job-pipeline-timeout',
+      {
+        requestId: 'req-pipeline-timeout',
+        jobId: 'job-pipeline-timeout',
+        onEvent: (event, fields) => events.push({ event, fields }),
+        transportRetryDelaysMs: [],
+      },
+    ),
+    (error: unknown) => error instanceof SearchPipelineError
+      && error.status === 504 && error.code === 'mcp_call_timeout',
+  );
+  assert.ok(events.some((entry) => entry.event === 'mcp.call.timeout'
+    && entry.fields.requestId === 'req-pipeline-timeout'
+    && entry.fields.jobId === 'job-pipeline-timeout'
+    && entry.fields.timeoutMs === 100_000));
 });
