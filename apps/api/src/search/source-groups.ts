@@ -502,7 +502,14 @@ export async function compareInSourceGroups(
       response = call.value;
       transportRetries = call.retries;
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (signal?.aborted) {
+        emitSearchGroupEvent(trace, 'search.group.failed', {
+          groupId, depth, sourceCount: sources.length, sources, durationMs: Date.now() - groupStartedAt,
+          successfulResponses: 0, failedResponses: sources.length, offersReturned: 0,
+          errorCode: 'search_cancelled', transportRetries,
+        });
+        throw error;
+      }
       if (sources.length === 0
         || (error instanceof SearchPipelineError && ['invalid_mcp_response', 'search_busy', 'mcp_not_configured'].includes(error.code))) {
         const fatalCode = error instanceof SearchPipelineError ? error.code : 'group_call_failed';
@@ -538,6 +545,11 @@ export async function compareInSourceGroups(
     const payload = asObject(response) ?? {};
     if (!Array.isArray(payload.offers) || !Array.isArray(payload.source_outcomes)
       || typeof payload.complete !== 'boolean' || !Array.isArray(payload.warnings)) {
+      emitSearchGroupEvent(trace, 'search.group.failed', {
+        groupId, depth, sourceCount: sources.length, sources, durationMs: Date.now() - groupStartedAt,
+        successfulResponses: 0, failedResponses: sources.length, offersReturned: 0,
+        errorCode: 'invalid_mcp_response', transportRetries,
+      });
       throw new SearchPipelineError(502, 'invalid_mcp_response', 'Сервис сравнения вернул ответ неподдерживаемого формата. Результаты не показаны как пустая выдача.');
     }
     const omitted = omittedCount(payload);
