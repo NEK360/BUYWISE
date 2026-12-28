@@ -64,6 +64,7 @@ docker run -d \
   -e "TRUST_PROXY=true" \
   -e "WEB_ORIGINS=https://buywise-web-774i.onrender.com" \
   -e "BROWSER_ENABLED=true" \
+  -e "CHROME_RENDERER_PROCESS_LIMIT=1" \
   -e "BROWSER_ACCESS_PASSWORD=${PASSWORD}" \
   -e "MARKETPLACE_SOURCES=wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,plati,ggsel,wmcentre,funpay,playerok" \
   "$IMAGE" >/dev/null
@@ -87,7 +88,7 @@ if [ "$ready" != "true" ]; then
   exit 1
 fi
 
-echo "Sampling container RAM/CPU once per second during MCP and live-source operations..."
+echo "Sampling container RAM/CPU once per second during MCP and live-source operations (headed Chrome renderer-process-limit=1)..."
 (
   while [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)" = "true" ]; do
     docker stats --no-stream --format '{{.MemUsage}};{{.CPUPerc}}' "$CONTAINER" >> "$STATS_LOG" 2>/dev/null || break
