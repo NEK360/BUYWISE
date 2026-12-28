@@ -38,6 +38,17 @@ test('Render backend entrypoint forces WB API-only env into MCP and stops both c
   assert.doesNotMatch(script, /\/usr\/bin\/xvfb-run/, 'the supervisor must track Xvfb directly');
   assert.doesNotMatch(script, /Xvfb[^\\n]*-ac/, 'Xvfb must require its private Xauthority cookie');
   assert.match(script, /MCP could not attach to the supervised Chromium instance/);
+  assert.match(script, /browser_process_started\(\)/, 'the supervisor must record process starts');
+  assert.match(script, /browser_process_exited\(\)/, 'the supervisor must record child exit diagnostics');
+  assert.match(script, /"browser\.process\.started"/);
+  assert.match(script, /"browser\.process\.exited"/);
+  assert.match(script, /CHROME_PID=\$!/, 'the headed Chromium PID must be tracked by the supervisor');
+  assert.match(script, /! check_browser_children/, 'the worker loop must identify which supervised browser child became unhealthy');
+  assert.match(script, /"\$CHROME_PID"/, 'graceful shutdown must wait for the supervised Chromium process');
+  assert.match(script, /CHROME_HEADLESS=0|export CHROME_HEADLESS=0/);
+  assert.match(script, /x11vnc/);
+  assert.match(script, /websockify/);
+
   assert.match(script, /export WB_DOM_FALLBACK=1/);
   assert.match(script, /mcp_http_ready\(\)/);
   assert.match(script, /api_http_ready\(\)/);
