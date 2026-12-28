@@ -444,7 +444,7 @@ export async function compareInSourceGroups(
     fallbackWarnings.push('legacy_inventory_unavailable: source inventory, identifier validation, grouped splitting, and omission retries could not be verified');
     if (fallbackCoverageMismatch) fallbackWarnings.push('source_coverage_mismatch: legacy inventory unavailable; selected source outcomes could not be verified');
     const fallbackSourceErrors = fallbackCoverageMismatch || fallback.complete !== true
-      || fallbackRows.some((outcome) => outcomeStatus(outcome) !== 'ok');
+      || fallbackRows.some((outcome) => !sourceResponded(outcomeStatus(outcome)));
     return {
       payload: {
         ...fallback,
@@ -515,12 +515,11 @@ export async function compareInSourceGroups(
         });
         throw error;
       }
-      if (sources.length === 0
-        || (error instanceof SearchPipelineError && ['invalid_mcp_response', 'search_busy', 'mcp_not_configured'].includes(error.code))) {
+      if (sources.length === 0) {
         const fatalCode = error instanceof SearchPipelineError ? error.code : 'group_call_failed';
         emitSearchGroupEvent(trace, 'search.group.failed', {
           groupId, depth, sourceCount: sources.length, sources, durationMs: Date.now() - groupStartedAt,
-          successfulResponses: 0, failedResponses: sources.length, offersReturned: 0,
+          successfulResponses: 0, failedResponses: 0, offersReturned: 0,
           errorCode: fatalCode, transportRetries,
         });
         throw error;
@@ -592,21 +591,23 @@ export async function compareInSourceGroups(
   const leafGroups = (await Promise.all(initialGroups.map((group) => fetchGroup(group, 0)))).flat();
   if (leafGroups.length > 0 && leafGroups.every((leaf) => leaf.failed)) {
     const codes = leafGroups.map((leaf) => leaf.errorCode);
-    const code = codes.every((value) => value === 'mcp_call_timeout')
-      ? 'mcp_call_timeout'
-      : codes.every((value) => value === 'mcp_transport_down')
-        ? 'mcp_transport_down'
-        : codes.every((value) => value === 'mcp_dns_error')
-          ? 'mcp_dns_error'
-          : 'marketplace_unavailable';
-    const status = code === 'mcp_call_timeout' ? 504 : code === 'mcp_transport_down' ? 503 : 502;
+    const distinctCodes = new Set(codes.filter((value): value is string => Boolean(value)));
+    const code = distinctCodes.size === 1 ? [...distinctCodes][0]! : 'marketplace_unavailable';
+    const status = code === 'mcp_call_timeout' ? 504
+      : code === 'mcp_transport_down' || code === 'search_busy' || code === 'mcp_not_configured' ? 503 : 502;
     const message = code === 'mcp_call_timeout'
       ? 'Сервис сравнения не завершил внутренний вызов вовремя. Повторите поиск позже.'
       : code === 'mcp_transport_down'
         ? 'Соединение с сервисом сравнения потеряно. Поиск не был завершён.'
         : code === 'mcp_dns_error'
           ? 'Не удалось разрешить DNS-имя сервиса сравнения.'
-          : 'Не удалось получить ответ от сервиса сравнения. Попробуйте ещё раз позже.';
+          : code === 'search_busy'
+            ? 'Сервис сравнения перегружен. Повторите поиск позже.'
+            : code === 'mcp_not_configured'
+              ? 'Сервис сравнения не настроен.'
+              : code === 'invalid_mcp_response'
+                ? 'Сервис сравнения вернул некорректный ответ.'
+                : 'Не удалось получить ответ от сервиса сравнения. Попробуйте ещё раз позже.';
     throw new SearchPipelineError(status, code, message);
   }
   const leafPayloads = leafGroups.map((leaf) => leaf.payload);
