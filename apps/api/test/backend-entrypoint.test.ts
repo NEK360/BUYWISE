@@ -38,6 +38,17 @@ test('Render backend entrypoint forces WB API-only env into MCP and stops both c
   assert.doesNotMatch(script, /\/usr\/bin\/xvfb-run/, 'the supervisor must track Xvfb directly');
   assert.doesNotMatch(script, /Xvfb[^\\n]*-ac/, 'Xvfb must require its private Xauthority cookie');
   assert.match(script, /MCP could not attach to the supervised Chromium instance/);
+  assert.match(script, /browser_process_started\(\)/);
+  assert.match(script, /browser_process_exited\(\)/);
+  assert.match(script, /"browser\\.process\\.started"/);
+  assert.match(script, /"browser\\.process\\.exited"/);
+  assert.match(script, /CHROME_PID=\$!/, 'the supervisor must track its single headed Chromium PID');
+  assert.match(script, /! check_browser_children/, 'the worker loop must identify browser/display child health failures');
+  assert.match(script, /\$CHROME_PID/, 'graceful shutdown must include Chromium in its tracked PID set');
+  assert.match(script, /export CHROME_HEADLESS=0/);
+  assert.match(script, /x11vnc/);
+  assert.match(script, /websockify/);
+
   assert.match(script, /browser_process_started\(\)/, 'the supervisor must record process starts');
   assert.match(script, /browser_process_exited\(\)/, 'the supervisor must record child exit diagnostics');
   assert.match(script, /"browser\.process\.started"/);
@@ -254,3 +265,31 @@ test('entrypoint memory snapshot supports cgroup v1/v2 and tolerates missing sta
 });
 
 
+
+
+test('browser child exit logger emits structured process, pid, exit code and reason', async () => {
+  const script = await readFile(entrypointPath, 'utf8');
+  const alive = script.match(/^alive\(\) \{[\\s\\S]*?^\}/m)?.[0];
+  const reporter = script.match(/^browser_process_exited\(\) \{[\\s\\S]*?^\}/m)?.[0];
+  assert.ok(alive, 'the supervisor must expose its procfs PID liveness check');
+  assert.ok(reporter, 'the supervisor must expose structured child-exit diagnostics');
+
+  const result = spawnSync('/bin/sh', ['-c', `#!/bin/sh
+set -eu
+${alive}
+${reporter}
+sleep 10 &
+child_pid=$!
+kill -TERM "$child_pid"
+sleep 0.05
+browser_process_exited xvfb "$child_pid" process_exited
+`], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const event = result.stdout.trim().split('\\n').at(-1) ?? '';
+  const parsed = JSON.parse(event) as { event: string; process: string; pid: number; exit_code: string; reason: string };
+  assert.equal(parsed.event, 'browser.process.exited');
+  assert.equal(parsed.process, 'xvfb');
+  assert.ok(parsed.pid > 0);
+  assert.equal(parsed.exit_code, '143');
+  assert.equal(parsed.reason, 'process_exited');
+});
