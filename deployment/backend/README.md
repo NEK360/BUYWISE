@@ -108,7 +108,8 @@ MCP_HTTP_AUTH_TOKEN, MCP_HTTP_TENANT_ID, WEB_ORIGINS задаются владе
 - Entrypoint пишет JSON-событие `buywise.memory_snapshot` после запуска и затем раз в 60 секунд.
 - `cgroup_current_bytes`, `cgroup_peak_bytes`, `cgroup_limit_bytes` и `cgroup_oom_kill_count` относятся ко всему контейнеру; это основные поля для проверки приближения к OOM.
 - `process_rss` содержит число процессов и сумму RSS в KiB отдельно для Chromium, Python/MCP, Node, Xvfb/VNC/websockify, Nginx и остальных процессов. Сумма RSS не равна потреблению контейнера и может учитывать общие страницы памяти более одного раза.
-- Для вывода о пике используйте cgroup high-water mark или метрики Render, а не только отдельный RSS одного процесса. Обычные startup/idle snapshots не являются нагрузочным тестом.
+- Для вывода о пике используйте cgroup high-water mark или метрики Render, а не только отдельный RSS одного процесса. Обычные startup/idle snapshots не являются нагрузочным тестом. 
+- `CHROME_RENDERER_PROCESS_LIMIT` ограничен значениями 1–4; default остаётся `2`. Уменьшение лимита может сократить число renderer-процессов, но способно повлиять на совместимость сложных сайтов; проверяйте его на живых источниках отдельно.
 
 При локальном запуске без BROWSER_ENABLED=true браузерный runtime отключён.
 Включать экспериментальный no-sandbox runtime следует только на хосте, где
