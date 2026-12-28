@@ -52,8 +52,9 @@ jobs:
               *",${source},"*) echo "Non-text-search source unexpectedly enabled: ${source}" >&2; exit 1 ;;
             esac
           done
-      - name: Build and smoke-test protected Chrome/noVNC runtime under Render Free limits
-        run: bash scripts/browser-runtime-smoke.sh
+      # The headed-Chrome/noVNC Worker-only cgroup smoke runs in the
+      # dedicated browser-worker-capacity workflow at 2 GiB / 1 vCPU.
+      # Do not silently run it under the known-insufficient Free 512 MiB cap here.
       - name: Build Hostiman static package for the proposed API origin
         run: |
           VITE_API_BASE_URL=https://api.buywise.ru npm run build --workspace @buywise/web
