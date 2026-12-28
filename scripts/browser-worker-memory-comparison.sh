@@ -364,8 +364,10 @@ async def main():
             missing.append("renderer_rss_bytes")
         if missing:
             rss_missing.append({"phase": phase, "missing": missing})
-    if rss_missing:
-        raise RuntimeError("process RSS sampling incomplete: " + json.dumps(rss_missing))
+    result["rss_validation"] = {
+        "complete": not rss_missing,
+        "missing": rss_missing,
+    }
 asyncio.run(main())
 PY
 
@@ -485,10 +487,32 @@ for variant in ("baseline", "optimized"):
             "first_full_search":stage_stats(timeline.get("first_full_search_started_ts"),timeline.get("first_full_search_finished_ts")),
             "repeat_full_search":stage_stats(timeline.get("repeat_full_search_started_ts"),timeline.get("repeat_full_search_finished_ts")),
         }
+        rss_phases = {
+            "cold_metrics": record.get("results", {}).get("cold_metrics", {}),
+            "first_full_search": record.get("results", {}).get("first_full_search", {}).get("metrics", {}),
+            "repeat_full_search": record.get("results", {}).get("repeat_full_search", {}).get("metrics", {}),
+        }
+        rss_missing = {}
+        for phase, metrics in rss_phases.items():
+            missing = [key for key in ("python_rss_bytes", "chromium_rss_bytes") if metrics.get(key, 0) <= 0]
+            if phase != "cold_metrics" and metrics.get("renderer_rss_bytes", 0) <= 0:
+                missing.append("renderer_rss_bytes")
+            if missing:
+                rss_missing[phase] = missing
+        record["rss_validation"] = {"complete": not rss_missing, "missing": rss_missing}
         summary["replicates"].append(record)
 with open(os.path.join(root,"summary.json"),"w",encoding="utf-8") as f:
     json.dump(summary,f,ensure_ascii=False,indent=2)
-print(json.dumps({"replicates":len(summary["replicates"]),"summary":os.path.join(root,"summary.json")},ensure_ascii=False))
+print(json.dumps({
+    "replicates": len(summary["replicates"]),
+    "summary": os.path.join(root,"summary.json"),
+    "rss_incomplete": [
+        {"variant": r.get("variant"), "replicate": r.get("replicate"), "missing": r["rss_validation"]["missing"]}
+        for r in summary["replicates"] if not r["rss_validation"]["complete"]
+    ],
+}, ensure_ascii=False))
+if any(not r["rss_validation"]["complete"] for r in summary["replicates"]):
+    raise SystemExit("Python/Chromium/renderer RSS could not be measured in every replicate and phase")
 PY
 
 cat "$LOG_DIR/summary.json"
