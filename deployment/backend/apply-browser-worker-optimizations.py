@@ -278,58 +278,6 @@ replace_once(
             in_flight -= 1''',
 )
 
-# DNS is CDP-only and is intentionally serialized behind the one visible Chrome
-# page. The basket test must measure item fan-out on the anonymous HTTP adapter.
-basket_test = "packages/compare-connector/tests/test_basket.py"
-replace_once(
-    basket_test,
-    """    in_flight = 0
-    max_in_flight = 0
-    batch_full = asyncio.Event()
-    release = asyncio.Event()
-
-    async def fake_dns(query: str, limit: int) -> list[MarketOffer]:
-        nonlocal in_flight, max_in_flight
-        in_flight += 1
-        max_in_flight = max(max_in_flight, in_flight)
-        try:
-            if in_flight == 2:
-                batch_full.set()
-                release.set()
-            elif not release.is_set():
-                await asyncio.wait_for(release.wait(), timeout=2.0)
-            return [MarketOffer(source="dns", product_id=f"d-{query}", title=query, price_rub=1000.0)]
-        finally:
-            in_flight -= 1
-
-    async def fake_regard(query: str, limit: int) -> list[MarketOffer]:
-        return [MarketOffer(source="regard", product_id=f"r-{query}", title=query, price_rub=900.0)]
-""",
-    """    in_flight = 0
-    max_in_flight = 0
-    batch_full = asyncio.Event()
-    release = asyncio.Event()
-
-    # DNS is requires_cdp=True and remains single-page serialized. Regard is
-    # anonymous_http, so it correctly measures concurrent basket item work.
-    async def fake_dns(query: str, limit: int) -> list[MarketOffer]:
-        return [MarketOffer(source="dns", product_id=f"d-{query}", title=query, price_rub=1000.0)]
-
-    async def fake_regard(query: str, limit: int) -> list[MarketOffer]:
-        nonlocal in_flight, max_in_flight
-        in_flight += 1
-        max_in_flight = max(max_in_flight, in_flight)
-        try:
-            if in_flight == 2:
-                batch_full.set()
-                release.set()
-            elif not release.is_set():
-                await asyncio.wait_for(release.wait(), timeout=2.0)
-            return [MarketOffer(source="regard", product_id=f"r-{query}", title=query, price_rub=900.0)]
-        finally:
-            in_flight -= 1
-""",
-)
 # Focused offline regressions: all 49 text-search sources remain discoverable,
 # imports are lazy and one-shot, failures are isolated, and all source-operation
 # paths share the 4/6/8 concurrency ceiling including cancellation cleanup.
