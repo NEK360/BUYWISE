@@ -75,8 +75,7 @@ def _source_uses_browser(source_name: str) -> bool:
     # WB's DOM fallback is dynamic; other browser-capable tiers are registry facts.
     if source_name == "wildberries":
         return source_route(source_name) in {"dom", "api_then_dom"}
-    spec = BY_NAME.get(source_name)
-    return bool(spec and (spec.requires_cdp or spec.access in {"http_or_cdp", "graphql_or_cdp"}))
+    return source_route(source_name) in {"cdp", "http_then_cdp", "graphql_then_cdp"}
 
 
 @asynccontextmanager
@@ -225,6 +224,60 @@ replace_once(
 async def _call_card_tool_unlimited(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:""",
 )
 
+# The upstream basket test used DNS as its concurrency probe, but DNS is a
+# real single-page CDP source. Probe the HTTP-only Regard adapter instead so the
+# test continues to verify basket-item fan-out without contradicting Chrome's
+# one-page serialization contract.
+basket_tests = "packages/compare-connector/tests/test_basket.py"
+replace_once(
+    basket_tests,
+    '''    in_flight = 0
+    max_in_flight = 0
+    batch_full = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fake_dns(query: str, limit: int) -> list[MarketOffer]:
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        try:
+            if in_flight == 2:
+                batch_full.set()
+                release.set()
+            elif not release.is_set():
+                await asyncio.wait_for(release.wait(), timeout=2.0)
+            return [MarketOffer(source="dns", product_id=f"d-{query}", title=query, price_rub=1000.0)]
+        finally:
+            in_flight -= 1
+
+    async def fake_regard(query: str, limit: int) -> list[MarketOffer]:
+        return [MarketOffer(source="regard", product_id=f"r-{query}", title=query, price_rub=900.0)]''',
+    '''    in_flight = 0
+    max_in_flight = 0
+    batch_full = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fake_dns(query: str, limit: int) -> list[MarketOffer]:
+        # DNS is CDP-only and is intentionally serialized by the one-page Chrome gate.
+        return [MarketOffer(source="dns", product_id=f"d-{query}", title=query, price_rub=1000.0)]
+
+    async def fake_regard(query: str, limit: int) -> list[MarketOffer]:
+        # Regard is HTTP-only: use it to assert basket-item fan-out is still 2
+        # while the browser-backed DNS source remains single-session.
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        try:
+            if in_flight == 2:
+                batch_full.set()
+                release.set()
+            elif not release.is_set():
+                await asyncio.wait_for(release.wait(), timeout=2.0)
+            return [MarketOffer(source="regard", product_id=f"r-{query}", title=query, price_rub=900.0)]
+        finally:
+            in_flight -= 1''',
+)
+
 # Focused offline regressions: all 49 text-search sources remain discoverable,
 # imports are lazy and one-shot, failures are isolated, and all source-operation
 # paths share the 4/6/8 concurrency ceiling including cancellation cleanup.
@@ -311,6 +364,146 @@ async def test_browser_waiters_do_not_reserve_global_slots_or_starve_http_source
     await asyncio.gather(first, second, http)
     isolation._SOURCE_LIMITERS.pop(loop, None)
     isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_browser_waiter_releases_browser_gate_while_waiting_for_global_slot(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "1")
+    loop = asyncio.get_running_loop()
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+    isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
+
+    http_entered = asyncio.Event()
+    browser_entered = asyncio.Event()
+    next_browser_entered = asyncio.Event()
+    release_http = asyncio.Event()
+    release_next = asyncio.Event()
+
+    async def hold_http() -> None:
+        async with isolation.source_slot("regard"):
+            http_entered.set()
+            await release_http.wait()
+
+    async def wait_for_browser(entered: asyncio.Event, release: asyncio.Event) -> None:
+        async with isolation.source_slot("dns"):
+            entered.set()
+            await release.wait()
+
+    http = asyncio.create_task(hold_http())
+    try:
+        await asyncio.wait_for(http_entered.wait(), timeout=1.0)
+        waiting_browser = asyncio.create_task(wait_for_browser(browser_entered, asyncio.Event()))
+        await asyncio.sleep(0.03)
+        assert not browser_entered.is_set()
+        assert isolation._browser_source_limiter()._value == 0
+        assert isolation._source_limiter()._value == 0
+
+        waiting_browser.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting_browser
+
+        # Cancellation while waiting for the global slot must release the
+        # already-acquired browser slot as well.
+        assert isolation._browser_source_limiter()._value == 1
+        next_browser = asyncio.create_task(wait_for_browser(next_browser_entered, release_next))
+        release_http.set()
+        await asyncio.wait_for(next_browser_entered.wait(), timeout=1.0)
+        release_next.set()
+        await asyncio.gather(http, next_browser)
+    finally:
+        release_http.set()
+        for task in (http,):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(http, return_exceptions=True)
+        isolation._SOURCE_LIMITERS.pop(loop, None)
+        isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_browser_operation_releases_both_slots(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "2")
+    loop = asyncio.get_running_loop()
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+    isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
+
+    entered = asyncio.Event()
+    never_release = asyncio.Event()
+
+    async def blocked_browser() -> None:
+        async with isolation.source_slot("dns"):
+            entered.set()
+            await never_release.wait()
+
+    try:
+        task = asyncio.create_task(blocked_browser())
+        await asyncio.wait_for(entered.wait(), timeout=1.0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        http_entered = asyncio.Event()
+        browser_entered = asyncio.Event()
+        release_http = asyncio.Event()
+        release_browser = asyncio.Event()
+
+        async def hold_http() -> None:
+            async with isolation.source_slot("regard"):
+                http_entered.set()
+                await release_http.wait()
+
+        async def hold_browser() -> None:
+            async with isolation.source_slot("avito"):
+                browser_entered.set()
+                await release_browser.wait()
+
+        http = asyncio.create_task(hold_http())
+        browser = asyncio.create_task(hold_browser())
+        await asyncio.wait_for(asyncio.gather(http_entered.wait(), browser_entered.wait()), timeout=1.0)
+        release_http.set()
+        release_browser.set()
+        await asyncio.gather(http, browser)
+    finally:
+        isolation._SOURCE_LIMITERS.pop(loop, None)
+        isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
+
+
+@pytest.mark.asyncio
+async def test_browser_exception_releases_both_slots(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "2")
+    loop = asyncio.get_running_loop()
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+    isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
+
+    with pytest.raises(RuntimeError, match="synthetic browser failure"):
+        async with isolation.source_slot("dns"):
+            raise RuntimeError("synthetic browser failure")
+
+    http_entered = asyncio.Event()
+    browser_entered = asyncio.Event()
+    release_http = asyncio.Event()
+    release_browser = asyncio.Event()
+
+    async def hold_http() -> None:
+        async with isolation.source_slot("regard"):
+            http_entered.set()
+            await release_http.wait()
+
+    async def hold_browser() -> None:
+        async with isolation.source_slot("avito"):
+            browser_entered.set()
+            await release_browser.wait()
+
+    try:
+        http = asyncio.create_task(hold_http())
+        browser = asyncio.create_task(hold_browser())
+        await asyncio.wait_for(asyncio.gather(http_entered.wait(), browser_entered.wait()), timeout=1.0)
+        release_http.set()
+        release_browser.set()
+        await asyncio.gather(http, browser)
+    finally:
+        isolation._SOURCE_LIMITERS.pop(loop, None)
+        isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
 
 
 def test_all_49_text_search_sources_are_registered_without_imports(monkeypatch: pytest.MonkeyPatch) -> None:
