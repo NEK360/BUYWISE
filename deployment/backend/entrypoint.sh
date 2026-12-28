@@ -41,6 +41,7 @@ NGINX_TEMPLATE=/etc/buywise/nginx.conf.template
 BROWSER_RUNTIME_DIR="${BROWSER_RUNTIME_DIR:-/run/buywise}"
 XVFB_PID=""
 VNC_PID=""
+CHROME_PID=""
 WEBSOCKIFY_PID=""
 NGINX_PID=""
 MCP_PID=""
@@ -379,6 +380,37 @@ alive() {
   __alive_state="$(awk '$1 == "State:" { print $2; exit }' "/proc/$__alive_pid/status" 2>/dev/null)" || return 1
   [ -n "$__alive_state" ] && [ "$__alive_state" != "Z" ] && [ "$__alive_state" != "X" ]
 }
+browser_process_started() {
+  process_name="$1"
+  process_pid="$2"
+  printf '{"event":"browser.process.started","process":"%s","pid":%s,"headless":false}\\n' "$process_name" "$process_pid"
+}
+
+browser_process_exited() {
+  process_name="$1"
+  process_pid="$2"
+  reason="$3"
+  exit_code=unknown
+  if [ -n "$process_pid" ]; then
+    if alive "$process_pid"; then
+      exit_code=health_check_failed
+    else
+      exit_code=127
+      if wait "$process_pid"; then exit_code=0; else exit_code=$?; fi
+    fi
+  fi
+  printf '{"event":"browser.process.exited","process":"%s","pid":%s,"exit_code":"%s","reason":"%s"}\\n' \\
+    "$process_name" "${process_pid:-0}" "$exit_code" "$reason"
+}
+
+check_browser_children() {
+  if ! alive "$XVFB_PID"; then browser_process_exited xvfb "$XVFB_PID" process_exited; return 1; fi
+  if ! alive "$VNC_PID"; then browser_process_exited x11vnc "$VNC_PID" process_exited; return 1; fi
+  if ! alive "$WEBSOCKIFY_PID"; then browser_process_exited websockify "$WEBSOCKIFY_PID" process_exited; return 1; fi
+  if ! chrome_cdp_ready; then browser_process_exited chromium "$CHROME_PID" cdp_unavailable; return 1; fi
+  return 0
+}
+
 
 mcp_http_ready() {
   python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' 127.0.0.1 "$MCP_HTTP_PORT" 2>/dev/null
@@ -529,6 +561,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
         -nolisten tcp \
         -noreset >> "$XVFB_LOG" 2>&1 &
   XVFB_PID=$!
+  browser_process_started xvfb "$XVFB_PID"
   echo "buywise-backend: Xvfb process PID is $XVFB_PID"
   tries=0
   while [ "$tries" -lt 30 ]; do
@@ -569,8 +602,10 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   echo "buywise-backend: starting loopback-only VNC bridge as buywise-browser"
   launch_browser_session /usr/bin/x11vnc -display "$DISPLAY" -auth "$XAUTHORITY" -forever -shared -localhost -nopw -rfbport 5900 -quiet -noxdamage >> "$VNC_LOG" 2>&1 &
   VNC_PID=$!
+  browser_process_started x11vnc "$VNC_PID"
   launch_browser_session /usr/bin/websockify --heartbeat=30 127.0.0.1:6080 127.0.0.1:5900 >> "$WEBSOCKIFY_LOG" 2>&1 &
   WEBSOCKIFY_PID=$!
+  browser_process_started websockify "$WEBSOCKIFY_PID"
   sleep 1
   if ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID"; then
     echo "ERROR: private VNC/browser bridge failed to start" >&2
@@ -635,6 +670,8 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
     --user-data-dir="$BROWSER_PROFILE" \
     --window-size=1280,900 \
     about:blank >> "$BROWSER_LOG" 2>&1 &
+  CHROME_PID=$!
+  browser_process_started chromium "$CHROME_PID"
 
   tries=0
   while [ "$tries" -lt 45 ]; do
@@ -717,7 +754,7 @@ memory_snapshot
 if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
   memory_sample_elapsed=0
   while alive "$NGINX_PID" && mcp_http_ready; do
-    if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! chrome_cdp_ready; }; then
+    if [ "$BROWSER_ENABLED" = "true" ] && ! check_browser_children; then
       echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2
       stop_children 1
     fi
@@ -735,7 +772,7 @@ if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
 fi
 memory_sample_elapsed=0
 while alive "$NGINX_PID" && api_http_ready && mcp_http_ready; do
-  if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! chrome_cdp_ready; }; then
+  if [ "$BROWSER_ENABLED" = "true" ] && ! check_browser_children; then
     echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2
     stop_children 1
   fi
