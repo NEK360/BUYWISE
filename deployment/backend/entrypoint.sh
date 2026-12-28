@@ -478,16 +478,16 @@ stop_children() {
   # Chromium owns a dedicated session/process group. Stop every renderer too,
   # not just the top-level browser PID.
   signal_browser_user_processes SIGTERM || true
-  for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID"; do
+  for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID" "$CHROME_PID"; do
     if alive "$pid"; then kill -TERM "$pid" 2>/dev/null || true; fi
   done
 
   grace=0
-  while alive "$NGINX_PID" || alive "$API_PID" || alive "$MCP_PID" || alive "$WEBSOCKIFY_PID" || alive "$VNC_PID" || alive "$XVFB_PID" || browser_user_processes_alive; do
+  while alive "$NGINX_PID" || alive "$API_PID" || alive "$MCP_PID" || alive "$WEBSOCKIFY_PID" || alive "$VNC_PID" || alive "$XVFB_PID" || alive "$CHROME_PID" || browser_user_processes_alive; do
     grace=$((grace + 1))
     if [ "$grace" -ge 10 ]; then
       signal_browser_user_processes SIGKILL || true
-      for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID"; do
+      for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID" "$CHROME_PID"; do
         if alive "$pid"; then kill -KILL "$pid" 2>/dev/null || true; fi
       done
       break
@@ -495,7 +495,7 @@ stop_children() {
     sleep 1
   done
 
-  for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID"; do
+  for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID" "$CHROME_PID"; do
     if [ -n "$pid" ]; then wait "$pid" 2>/dev/null || true; fi
   done
   exit "$code"
