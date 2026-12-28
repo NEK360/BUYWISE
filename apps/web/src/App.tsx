@@ -11,6 +11,10 @@ import { ProductImage } from './ProductImage';
 import { CatLoader } from './CatLoader';
 import { productImageStateKey, sortOffersByPhotoAvailability, type ProductImageAvailability, type ProductImageAvailabilityMap } from './productImages';
 import { buildSearchApiRequest, buildSimilarProductQuery, searchCoverageView } from './searchApi';
+import {
+  clearActiveSearchJob, pollSearchJob, readActiveSearchJob, saveActiveSearchJob,
+  SearchJobPollingError, type SearchJobDto,
+} from './searchJobs';
 import { createCartPriceTracking, evaluatePriceCheck, getPriceTrackability, normalizeCartItemTracking, offerKey } from './priceTracking';
 import { applyResultFilters, groupResultOffers } from './results';
 import { buildDiscoveryFollowUpQueries, buildDiscoveryQueryPlan, DISCOVERY_REQUEST_INTERVAL_MS, MAX_DISCOVERY_QUERIES, rankDiscoveryOffers } from './discoveryFeed';
@@ -54,13 +58,6 @@ const modeOptions: Array<{ id: SearchMode; title: string; subtitle: string; icon
 interface FeatureAccessSnapshot { features?: { photo_search?: { available?: boolean; requiresSubscription?: boolean; purchaseAvailable?: boolean } } }
 interface SelectedImage { base64: string; mimeType: string; fileName: string }
 
-interface SearchJobDto {
-  id: string;
-  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
-  result: SearchResult | null;
-  error: { code: string; message: string } | null;
-}
-
 function normalizeJobResult(data: SearchResult, mode: SearchMode, value: string, jobId: string): SearchResult {
   if (!Array.isArray(data.offers)) throw new Error('Сервис вернул ответ без списка предложений.');
   return {
@@ -78,27 +75,21 @@ function normalizeJobResult(data: SearchResult, mode: SearchMode, value: string,
   };
 }
 
-async function pollSearchJob(jobId: string): Promise<SearchJobDto> {
-  for (let attempt = 0; attempt < 180; attempt += 1) {
-    const response = await apiFetch(`/api/search/jobs/${encodeURIComponent(jobId)}`);
-    const job = await readApiJson<SearchJobDto & { error?: string }>(response, 'Не удалось получить состояние поиска.');
-    if (!response.ok) throw new Error(job.error ?? 'Задача поиска больше недоступна.');
-    if (job.status === 'succeeded') {
-      if (!job.result) throw new Error('Сервис завершил поиск без результата.');
-      return job;
-    }
-    if (job.status === 'failed') throw new Error(job.error?.message ?? 'Не удалось выполнить поиск.');
-    if (job.status === 'cancelled') throw new Error('Поиск был отменён.');
-    await new Promise((resolve) => window.setTimeout(resolve, 1_000));
+async function pollExistingSearchJob(jobId: string): Promise<SearchJobDto<SearchResult>> {
+  try {
+    return await pollSearchJob<SearchResult>(jobId, { fetcher: apiFetch });
+  } catch (cause) {
+    if (cause instanceof SearchJobPollingError && !cause.retryable) clearActiveSearchJob();
+    throw cause;
   }
-  throw new Error('Поиск занимает больше обычного времени. Попробуйте проверить его позже.');
 }
 
 async function createSearchJob(
   mode: SearchMode,
   payload: Record<string, string | string[] | boolean>,
   legacyEndpoint: string,
-): Promise<SearchJobDto> {
+  queryHint: string,
+): Promise<SearchJobDto<SearchResult>> {
   const response = await apiFetch('/api/search/jobs', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -120,10 +111,15 @@ async function createSearchJob(
     return { id: '', status: 'succeeded', result: data, error: null };
   }
   if (!response.ok || !created.jobId) throw new Error(created.error ?? created.message ?? 'Не удалось запустить поиск.');
-  return pollSearchJob(created.jobId);
+  saveActiveSearchJob({ id: created.jobId, mode, query: queryHint.slice(0, 300), createdAt: new Date().toISOString() });
+  return pollExistingSearchJob(created.jobId);
 }
 
-async function continueSearchJob(jobId: string): Promise<SearchJobDto> {
+async function continueSearchJob(jobId: string, mode: SearchMode, queryHint: string): Promise<SearchJobDto<SearchResult>> {
+  const saved = readActiveSearchJob();
+  if (!saved || saved.id !== jobId) {
+    saveActiveSearchJob({ id: jobId, mode, query: queryHint.slice(0, 300), createdAt: new Date().toISOString() });
+  }
   const response = await apiFetch(`/api/search/jobs/${encodeURIComponent(jobId)}/continue`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -131,7 +127,7 @@ async function continueSearchJob(jobId: string): Promise<SearchJobDto> {
   });
   const accepted = await readApiJson<{ error?: string; message?: string }>(response, 'Не удалось продолжить поиск.');
   if (!response.ok) throw new Error(accepted.error ?? accepted.message ?? 'Сеанс проверки больше недоступен.');
-  return pollSearchJob(jobId);
+  return pollExistingSearchJob(jobId);
 }
 
 function App() {
@@ -148,6 +144,7 @@ function App() {
   const [photoPaywallOpen, setPhotoPaywallOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const resumedSearchJobRef = useRef(false);
   const [cart, setCart] = useState<CartItem[]>(() => loadCart().map((item) => item.quantity === 1 ? item : { ...item, quantity: 1 }));
   const [favorites, setFavorites] = useState<Offer[]>(loadFavorites);
   const [history, setHistory] = useState<SearchHistoryItem[]>(loadHistory);
@@ -224,6 +221,33 @@ function App() {
     }).catch((cause) => setSourceInventoryError(cause instanceof Error ? cause.message : 'Не удалось обновить список площадок.'));
   }, []);
   useEffect(() => {
+    if (IS_BUYWISE_PREVIEW_MODE || resumedSearchJobRef.current) return;
+    const pending = readActiveSearchJob();
+    if (!pending) return;
+    resumedSearchJobRef.current = true;
+    setMode(pending.mode);
+    setQuery(pending.query);
+    setLoading(true);
+    setError('');
+    void pollExistingSearchJob(pending.id).then((job) => {
+      const normalized = normalizeJobResult(job.result!, pending.mode, pending.query, job.id);
+      if (!normalized.sourceOutcomes.some((outcome) => outcome.requiresUserAction === true)) clearActiveSearchJob();
+      setResult(normalized);
+      setFilters(emptyFilters());
+      setView('home');
+      setHistory((current) => recordSearch({
+        id: `${Date.now()}-${pending.mode}`,
+        mode: pending.mode,
+        label: pending.mode === 'photo' ? (normalized.recognizedProduct?.title ?? 'Поиск по фото') : pending.query,
+        submitted: pending.createdAt,
+        checkedAt: normalized.checkedAt,
+        stores: normalized.sourceOutcomes.map((outcome) => outcome.source).filter(Boolean),
+      }, current));
+    }).catch((cause) => {
+      setError(searchFailureMessage(cause));
+    }).finally(() => setLoading(false));
+  }, []);
+  useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(''), 2400);
     return () => window.clearTimeout(timer);
@@ -295,8 +319,9 @@ function App() {
     setLoading(true); setError(''); setResult(null); setBasketResult(null);
     try {
       const request = buildSearchApiRequest({ mode: currentMode, value, imageBase64: image?.base64, imageMimeType: image?.mimeType, sources: selectedSources });
-      const job = await createSearchJob(currentMode, request.payload, request.endpoint);
+      const job = await createSearchJob(currentMode, request.payload, request.endpoint, value);
       const normalized = normalizeJobResult(job.result!, currentMode, value, job.id);
+      if (!normalized.sourceOutcomes.some((outcome) => outcome.requiresUserAction === true)) clearActiveSearchJob();
       setResult(normalized);
       setFilters(emptyFilters());
       const label = currentMode === 'photo' ? (normalized.recognizedProduct?.title ?? 'Поиск по фото') : value;
@@ -306,6 +331,7 @@ function App() {
       }, current));
       setView('home');
     } catch (cause) {
+      if (cause instanceof SearchJobPollingError && !cause.retryable) clearActiveSearchJob();
       setError(searchFailureMessage(cause));
       if (similarContext) { setResult(similarContext.previousResult); setSimilarSearch(null); }
     } finally { setLoading(false); }
@@ -316,12 +342,16 @@ function App() {
     setLoading(true);
     setError('');
     try {
-      const job = await continueSearchJob(jobId);
-      const normalized = normalizeJobResult(job.result!, result?.mode ?? mode, result?.query ?? query, job.id);
+      const currentMode = result?.mode ?? mode;
+      const currentQuery = result?.query ?? query;
+      const job = await continueSearchJob(jobId, currentMode, currentQuery);
+      const normalized = normalizeJobResult(job.result!, currentMode, currentQuery, job.id);
+      if (!normalized.sourceOutcomes.some((outcome) => outcome.requiresUserAction === true)) clearActiveSearchJob();
       setResult(normalized);
       setFilters(emptyFilters());
       setToast('Проверка пройдена. Поиск продолжен.');
     } catch (cause) {
+      if (cause instanceof SearchJobPollingError && !cause.retryable) clearActiveSearchJob();
       setError(searchFailureMessage(cause));
     } finally {
       setLoading(false);
