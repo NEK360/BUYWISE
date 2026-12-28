@@ -514,6 +514,11 @@ fi
 if [ "$BROWSER_ENABLED" = "true" ]; then
   XAUTHORITY=/home/buywise-browser/.Xauthority
   BROWSER_PROFILE=/home/buywise-browser/profile
+  BROWSER_START_MARKER=/home/buywise-browser/profile/.buywise-browser-started-at
+  PREVIOUS_BROWSER_STARTED_AT=""
+  if [ -r "$BROWSER_START_MARKER" ]; then
+    IFS= read -r PREVIOUS_BROWSER_STARTED_AT < "$BROWSER_START_MARKER" || true
+  fi
   BROWSER_LOG=/home/buywise-browser/chromium.log
   XVFB_LOG=/home/buywise-browser/xvfb.log
   VNC_LOG=/home/buywise-browser/x11vnc.log
@@ -671,7 +676,6 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
     --window-size=1280,900 \
     about:blank >> "$BROWSER_LOG" 2>&1 &
   CHROME_PID=$!
-  browser_process_started chromium "$CHROME_PID"
 
   tries=0
   while [ "$tries" -lt 45 ]; do
@@ -684,6 +688,17 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
     tail -n 100 "$BROWSER_LOG" >&2 || true
     stop_children 1
   fi
+
+  CURRENT_BROWSER_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if [ -n "$PREVIOUS_BROWSER_STARTED_AT" ]; then
+    printf '{"event":"browser.process.restarted","process":"chromium","pid":%s,"previous_started_at":"%s","started_at":"%s","headless":false}\\n' \\
+      "$CHROME_PID" "$PREVIOUS_BROWSER_STARTED_AT" "$CURRENT_BROWSER_STARTED_AT"
+  else
+    browser_process_started chromium "$CHROME_PID"
+  fi
+  printf '%s\\n' "$CURRENT_BROWSER_STARTED_AT" > "$BROWSER_START_MARKER"
+  chown "$BROWSER_UID:$BROWSER_GID" "$BROWSER_START_MARKER"
+  chmod 0600 "$BROWSER_START_MARKER"
 
   # This only verifies/attaches to the already-running browser. The connector
   # wrapper refuses to spawn Chromium itself, including after an unexpected exit.
