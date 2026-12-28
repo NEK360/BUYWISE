@@ -6,14 +6,20 @@ CONTAINER="buywise-browser-runtime-smoke"
 PORT="10000"
 STATS_LOG="$(mktemp)"
 MONITOR_PID=""
-PASSWORD="buywise-ci-browser-access-only"
+AUTH_PID=""
+MOCK_BROWSER_TICKET="buywise-ci-browser-ticket"
 MCP_TOKEN="buywise-ci-mcp-token-not-for-production"
 MCP_TENANT="buywise-ci-tenant"
+AUTH_PORT="13001"
 
 cleanup() {
   if [ -n "${MONITOR_PID:-}" ]; then
     kill "$MONITOR_PID" >/dev/null 2>&1 || true
     wait "$MONITOR_PID" >/dev/null 2>&1 || true
+  fi
+  if [ -n "${AUTH_PID:-}" ]; then
+    kill "$AUTH_PID" >/dev/null 2>&1 || true
+    wait "$AUTH_PID" >/dev/null 2>&1 || true
   fi
   if [ -s "$STATS_LOG" ]; then
     echo "Docker per-second runtime samples (memory usage; CPU):"
@@ -53,19 +59,56 @@ PY
 }
 trap cleanup EXIT
 
+# Production Browser Worker has no Node API in its cgroup. Mock only the
+# API's browser-ticket verification endpoint on the CI host; keep the browser
+# and MCP in the exact Worker-only process topology used by Render.
+python3 - "$MOCK_BROWSER_TICKET" "$AUTH_PORT" <<'PY' >/tmp/buywise-smoke-auth.log 2>&1 &
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlsplit
+import sys
+
+ticket, port = sys.argv[1], int(sys.argv[2])
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/healthz":
+            self.send_response(200)
+            self.end_headers()
+            return
+        bearer = self.headers.get("Authorization", "")
+        original = self.headers.get("X-Original-URI", "")
+        query = parse_qs(urlsplit(original).query)
+        allowed = bearer == f"Bearer {ticket}" or query.get("ticket", [None])[0] == ticket
+        self.send_response(204 if allowed else 401)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def log_message(self, *_args):
+        pass
+
+HTTPServer(("0.0.0.0", int(port)), Handler).serve_forever()
+PY
+AUTH_PID=$!
+for attempt in $(seq 1 30); do
+  if curl --silent --fail "http://127.0.0.1:${AUTH_PORT}/healthz" >/dev/null 2>&1; then break; fi
+  sleep 0.1
+done
+
 docker build -f Dockerfile.backend -t "$IMAGE" .
 docker run -d \
   --name "$CONTAINER" \
+  --add-host=host.docker.internal:host-gateway \
   --memory=512m --memory-swap=512m --cpus=0.1 \
   -p "127.0.0.1:${PORT}:${PORT}" \
   -e "PORT=${PORT}" \
-  -e "MCP_HTTP_AUTH_TOKEN=${MCP_TOKEN}" \
-  -e "MCP_HTTP_TENANT_ID=${MCP_TENANT}" \
+  -e "MCP_HTTP_AUTH_TOKEN=$MCP_TOKEN" \
+  -e "MCP_HTTP_TENANT_ID=$MCP_TENANT" \
   -e "TRUST_PROXY=true" \
   -e "WEB_ORIGINS=https://buywise-web-774i.onrender.com" \
   -e "BROWSER_ENABLED=true" \
+  -e "BROWSER_WORKER_ONLY=true" \
+  -e "BROWSER_AUTH_URL=http://host.docker.internal:${AUTH_PORT}/api/internal/browser-auth" \
   -e "CHROME_RENDERER_PROCESS_LIMIT=1" \
-  -e "BROWSER_ACCESS_PASSWORD=${PASSWORD}" \
   -e "MARKETPLACE_SOURCES=wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,plati,ggsel,wmcentre,funpay,playerok" \
   "$IMAGE" >/dev/null
 
@@ -190,25 +233,32 @@ docker exec "$CONTAINER" sh -c '
     grep "^oom_kill " /sys/fs/cgroup/memory.events || true
   fi
 '
-echo "Checking that the noVNC route rejects anonymous access..."
+echo "Checking Worker-only browser ticket gate and noVNC route..."
+ticket_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:${PORT}/browser/access?ticket=$MOCK_BROWSER_TICKET")"
+echo "Valid browser ticket response: HTTP ${ticket_status}"
+if [ "$ticket_status" != "302" ]; then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Expected HTTP 302 from the Worker-only browser access ticket route" >&2
+  exit 1
+fi
 unauth_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:${PORT}/browser/vnc.html?host=127.0.0.1&port=${PORT}&path=browser/websockify&autoconnect=1")"
 echo "Anonymous noVNC response: HTTP ${unauth_status}"
 if [ "$unauth_status" != "401" ]; then
   docker logs "$CONTAINER" >&2 || true
-  echo "Expected HTTP 401 from the protected noVNC route without credentials" >&2
+  echo "Expected HTTP 401 from the Worker-only noVNC route without a ticket cookie" >&2
   exit 1
 fi
-
-echo "Checking that the noVNC route accepts the configured browser password..."
-auth_status="$(curl --silent --output /dev/null --write-out '%{http_code}' --user "buywise:${PASSWORD}" "http://127.0.0.1:${PORT}/browser/vnc.html?host=127.0.0.1&port=${PORT}&path=browser/websockify&autoconnect=1")"
-echo "Authenticated noVNC response: HTTP ${auth_status}"
+auth_status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+  -H "Cookie: buywise_browser_access=$MOCK_BROWSER_TICKET" \
+  "http://127.0.0.1:${PORT}/browser/vnc.html?host=127.0.0.1&port=${PORT}&path=browser/websockify&autoconnect=1")"
+echo "Ticket-authenticated noVNC response: HTTP ${auth_status}"
 if [ "$auth_status" != "200" ]; then
   docker logs "$CONTAINER" >&2 || true
-  echo "Expected HTTP 200 from the protected noVNC route with valid credentials" >&2
+  echo "Expected HTTP 200 from the Worker-only noVNC route with a valid ticket cookie" >&2
   exit 1
 fi
 
-echo "Checking loopback CDP and browser/API process isolation..."
+echo "Checking loopback CDP and Browser Worker process isolation..."
 if ! docker exec "$CONTAINER" python3 - <<'PY'
 import json
 import os
@@ -224,8 +274,7 @@ print("Loopback CDP is ready:", payload.get("Browser", "unknown"))
 
 browser_uid = pwd.getpwnam("buywise-browser").pw_uid
 mcp_uid = pwd.getpwnam("buywise").pw_uid
-api_uid = pwd.getpwnam("buywise-api").pw_uid
-assert len({browser_uid, mcp_uid, api_uid}) == 3, "browser, MCP and API must run under different Linux UIDs"
+assert browser_uid != mcp_uid, "browser and MCP must run under different Linux UIDs"
 
 def processes():
     for item in os.listdir("/proc"):
@@ -255,11 +304,6 @@ chrome = require_browser_process(b"--remote-debugging-port=9222")
 xvfb = require_browser_process(b"Xvfb")
 vnc = require_browser_process(b"x11vnc")
 websockify = require_browser_process(b"websockify")
-api = next(
-    entry for entry in all_processes
-    if entry[1] == api_uid
-    and any(b"apps/api/dist/index.js" in arg for arg in entry[2])
-)
 mcp = next(
     entry for entry in all_processes
     if entry[1] == mcp_uid
@@ -276,28 +320,22 @@ browser_env = open(f"{chrome[3]}/environ", "rb").read().split(b"\0")
 assert not any(item.startswith(b"MCP_HTTP_AUTH_TOKEN=") for item in browser_env)
 assert not any(item.startswith(b"MCP_HTTP_TENANT_ID=") for item in browser_env)
 assert not any(item.startswith(b"BROWSER_ACCESS_PASSWORD=") for item in browser_env)
-assert api[1] == api_uid and mcp[1] == mcp_uid
+assert mcp[1] == mcp_uid
+assert not any(any(b"apps/api/dist/index.js" in arg for arg in item[2]) for item in all_processes), "Worker-only container must not run Node API"
 
 profile = "/home/buywise-browser/profile"
 authority = "/home/buywise-browser/.Xauthority"
 home_mode = stat.S_IMODE(os.stat("/home/buywise-browser").st_mode)
 profile_stat = os.stat(profile)
 authority_stat = os.stat(authority)
-api_home = "/home/buywise-api"
-handoff_key = f"{api_home}/.browser-handoff.key"
-api_home_stat = os.stat(api_home)
-handoff_key_stat = os.stat(handoff_key)
-assert api_home_stat.st_uid == api_uid and stat.S_IMODE(api_home_stat.st_mode) == 0o700
-assert handoff_key_stat.st_uid == api_uid and stat.S_IMODE(handoff_key_stat.st_mode) == 0o400
 mcp_env = open(f"{mcp[3]}/environ", "rb").read().split(b"\0")
 assert not any(item.startswith(b"BROWSER_HANDOFF_TOKEN_SECRET=") for item in mcp_env)
-authority_stat = os.stat(authority)
 assert home_mode == 0o700
 assert stat.S_IMODE(profile_stat.st_mode) == 0o700
 assert profile_stat.st_uid == browser_uid
 assert stat.S_IMODE(authority_stat.st_mode) == 0o600
 assert authority_stat.st_uid == browser_uid
-print("Isolation OK: browser UID differs from API/MCP; no API secrets in browser env; profile and X11 cookie are private.")
+print("Isolation OK: Worker-only MCP and browser use separate UIDs; no ticket-signing secret in MCP; profile and X11 cookie are private.")
 PY
 then
   docker logs "$CONTAINER" >&2 || true
@@ -313,10 +351,10 @@ esac
 oom_killed="$(docker inspect -f '{{.State.OOMKilled}}' "$CONTAINER")"
 if [ "$oom_killed" != "false" ]; then
   docker logs "$CONTAINER" >&2 || true
-  echo "Browser/API container was OOM-killed" >&2
+  echo "Browser Worker container was OOM-killed" >&2
   exit 1
 fi
-docker stats --no-stream --format 'BUYWISE browser/API memory: {{.MemUsage}}; CPU: {{.CPUPerc}}' "$CONTAINER"
+docker stats --no-stream --format 'BUYWISE Browser Worker memory: {{.MemUsage}}; CPU: {{.CPUPerc}}' "$CONTAINER"
 # Prove the supervisor handles SIGTERM cleanly; do not rely on force removal.
 if [ -n "${MONITOR_PID:-}" ]; then
   kill "$MONITOR_PID" >/dev/null 2>&1 || true
