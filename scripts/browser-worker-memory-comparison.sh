@@ -76,7 +76,8 @@ done
 run_one() {
   local mode="$1" image="$2" rep="$3"
   local name="buywise-ram-$mode-$rep"
-  local port="$((14100 + (mode == "optimized" ? 10 : 0) + rep))"
+  local port
+  if [ "$mode" = "optimized" ]; then port="$((14110 + rep))"; else port="$((14100 + rep))"; fi
   local log="$LOG_DIR/$mode-$rep.log"
   local stats="$LOG_DIR/$mode-$rep-stats.csv"
   local start_ms ready_ms startup_ms
@@ -317,7 +318,6 @@ PY
   final="$(docker inspect -f '{{.State.OOMKilled}};{{.State.ExitCode}};{{.RestartCount}}' "$name")"
   echo "CONTAINER_STATE_BEFORE_STOP $state" | tee -a "$log"
   echo "CONTAINER_STATE_AFTER_STOP $final" | tee -a "$log"
-  cp "$stats" "$LOG_DIR/$mode-$rep-stats.csv"
   if [ "$state" != "false;0;true" ] || [ "$final" != "false;0;0" ]; then FAILED=1; fi
   if ! grep -q '^BUYWISE_RAM_RESULT ' "$log"; then FAILED=1; fi
   if [ "$(grep -c '^BUYWISE_RAM_RESULT ' "$log" || true)" -gt 1 ]; then FAILED=1; fi
