@@ -10,7 +10,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
 import { MarketplaceClient, McpBusyError } from './mcp.js';
 import { registerImageProxy } from './image-proxy.js';
-import { SearchPipeline } from './search/pipeline.js';
+import { SearchPipeline, type SearchTraceContext } from './search/pipeline.js';
 import { diagnosticSource } from './search/diagnostics.js';
 import { installSafeErrorHandler, SafeFastifyLogController, safeErrorSerializer, safeErrorType, safeRequestSerializer } from './safe-error-handler.js';
 import { JobStore, runSearchJob } from './search/jobs.js';
@@ -93,6 +93,41 @@ const marketplace = new MarketplaceClient();
 const vision = createVisionProviderFromEnv();
 const pipeline = new SearchPipeline(marketplace, vision);
 const jobStore = new JobStore();
+
+function logSearchJobTerminal(jobId: string, requestId: string, startedAt: number): void {
+  const job = jobStore.get(jobId);
+  const durationMs = Math.max(0, Date.now() - startedAt);
+  if (!job) {
+    app.log.warn({ event: 'search.job.failed', jobId, requestId, durationMs, errorCode: 'job_not_found_after_execution' }, 'search.job.failed');
+    return;
+  }
+  if (job.status === 'succeeded' && job.result) {
+    const outcomes = job.result.sourceOutcomes ?? [];
+    const successfulResponses = outcomes.filter((outcome) => ['ok', 'success', 'no_offers'].includes(outcome.status)).length;
+    app.log.info({
+      event: 'search.job.completed', jobId, requestId, durationMs,
+      offerCount: job.result.offers.length, queriedSourceCount: job.result.sourcesQueried.length,
+      successfulResponses, failedResponses: Math.max(0, outcomes.length - successfulResponses),
+      complete: job.result.complete, coverageStatus: job.result.coverageStatus ?? null,
+    }, 'search.job.completed');
+    return;
+  }
+  app.log.error({
+    event: 'search.job.failed', jobId, requestId, durationMs,
+    errorCode: job.error?.code ?? (job.status === 'cancelled' ? 'search_cancelled' : 'search_failed'),
+    status: job.status,
+  }, 'search.job.failed');
+}
+
+function createSearchTrace(requestId: string, jobId: string): SearchTraceContext {
+  return {
+    requestId,
+    jobId,
+    onEvent: (event, fields) => {
+      app.log.info({ ...fields, event }, event);
+    },
+  };
+}
 
 const BROWSER_ACCESS_COOKIE = 'buywise_browser_access';
 const BROWSER_ACCESS_TTL_MS = 5 * 60 * 1000;
@@ -644,13 +679,20 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
 
     const release = releaseSearch;
     const job = jobStore.create(searchRequest.mode, searchRequest);
-    runSearchJob(jobStore, job.id, async (signal, setStage) => {
+    const requestId = request.id;
+    const startedAt = Date.now();
+    const trace = createSearchTrace(requestId, job.id);
+    app.log.info({
+      event: 'search.job.started', jobId: job.id, requestId, mode: searchRequest.mode,
+      hasSelectedSources: Boolean(searchRequest.sources?.length), selectedSourceCount: searchRequest.sources?.length ?? 0,
+    }, 'search.job.started');
+    void runSearchJob(jobStore, job.id, async (signal, setStage) => {
       try {
-        return await pipeline.execute(searchRequest, signal, setStage, job.id);
+        return await pipeline.execute(searchRequest, signal, setStage, job.id, trace);
       } finally {
         release();
       }
-    });
+    }).then(() => logSearchJobTerminal(job.id, requestId, startedAt));
     handedOff = true;
     return reply.code(202).send({
       jobId: job.id,
