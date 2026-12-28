@@ -1,0 +1,412 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BASE_DIR="${1:?usage: $0 BASE_DIR OPTIMIZED_DIR}"
+OPT_DIR="${2:?usage: $0 BASE_DIR OPTIMIZED_DIR}"
+BASE_SHA="$(git -C "$BASE_DIR" rev-parse HEAD)"
+OPT_SHA="$(git -C "$OPT_DIR" rev-parse HEAD)"
+RUN_TAG="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
+BASE_IMAGE="buywise-ram-baseline:$RUN_TAG"
+OPT_IMAGE="buywise-ram-optimized:$RUN_TAG"
+LOG_DIR="${RUNNER_TEMP:-/tmp}/buywise-ram-comparison-$RUN_TAG"
+AUTH_PORT=13008
+AUTH_TOKEN="buywise-ci-ram-benchmark-ticket"
+MCP_TOKEN="buywise-ci-ram-benchmark-mcp-token"
+MCP_TENANT="buywise-ci-ram-benchmark-tenant"
+SOURCES="wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,plati,ggsel,wmcentre,funpay,playerok"
+QUERY="кроссовки"
+SOURCE_LIMIT=4
+SOURCE_TIMEOUT=20
+MEMORY_LIMIT=2g
+CPU_LIMIT=1.0
+RENDERER_LIMIT=1
+AUTH_PID=""
+MONITOR_PID=""
+FAILED=0
+
+mkdir -p "$LOG_DIR"
+printf 'BASE_SHA=%s\nOPTIMIZED_SHA=%s\nQUERY=%s\nSOURCES=%s\nSOURCE_LIMIT=%s\nSOURCE_TIMEOUT=%s\nMEMORY_LIMIT=%s\nCPU_LIMIT=%s\nRENDERER_LIMIT=%s\n' \
+  "$BASE_SHA" "$OPT_SHA" "$QUERY" "$SOURCES" "$SOURCE_LIMIT" "$SOURCE_TIMEOUT" "$MEMORY_LIMIT" "$CPU_LIMIT" "$RENDERER_LIMIT" | tee "$LOG_DIR/experiment.txt"
+
+cleanup() {
+  if [ -n "$MONITOR_PID" ]; then kill "$MONITOR_PID" >/dev/null 2>&1 || true; wait "$MONITOR_PID" >/dev/null 2>&1 || true; fi
+  if [ -n "$AUTH_PID" ]; then kill "$AUTH_PID" >/dev/null 2>&1 || true; wait "$AUTH_PID" >/dev/null 2>&1 || true; fi
+  docker rm -f buywise-ram-baseline-r1 buywise-ram-baseline-r2 buywise-ram-baseline-r3 buywise-ram-optimized-r1 buywise-ram-optimized-r2 buywise-ram-optimized-r3 >/dev/null 2>&1 || true
+  docker image rm "$BASE_IMAGE" "$OPT_IMAGE" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+# This auth endpoint is a CI fixture only; the worker's actual browser/CDP,
+# Xvfb, headed Chromium and CAPTCHA path remain enabled.
+python3 - "$AUTH_TOKEN" "$AUTH_PORT" <<'PY' >"$LOG_DIR/auth-server.log" 2>&1 &
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlsplit
+import sys
+ticket, port = sys.argv[1], int(sys.argv[2])
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/healthz":
+            self.send_response(200); self.end_headers(); return
+        bearer = self.headers.get("Authorization", "")
+        original = self.headers.get("X-Original-URI", "")
+        query = parse_qs(urlsplit(original).query)
+        allowed = bearer == f"Bearer {ticket}" or query.get("ticket", [None])[0] == ticket
+        self.send_response(204 if allowed else 401)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+    def log_message(self, *_args): pass
+HTTPServer(("0.0.0.0", port), Handler).serve_forever()
+PY
+AUTH_PID=$!
+for _ in $(seq 1 50); do
+  curl --silent --fail "http://127.0.0.1:$AUTH_PORT/healthz" >/dev/null 2>&1 && break
+  sleep 0.1
+done
+curl --silent --fail "http://127.0.0.1:$AUTH_PORT/healthz" >/dev/null
+
+echo "BUILD baseline $BASE_SHA" | tee -a "$LOG_DIR/experiment.txt"
+docker build --pull=false -f "$BASE_DIR/Dockerfile.backend" -t "$BASE_IMAGE" "$BASE_DIR" 2>&1 | tee "$LOG_DIR/build-baseline.log"
+echo "BUILD optimized $OPT_SHA" | tee -a "$LOG_DIR/experiment.txt"
+docker build --pull=false -f "$OPT_DIR/Dockerfile.backend" -t "$OPT_IMAGE" "$OPT_DIR" 2>&1 | tee "$LOG_DIR/build-optimized.log"
+
+for image in "$BASE_IMAGE" "$OPT_IMAGE"; do
+  docker run --rm --entrypoint /bin/sh "$image" -c 'python3 --version; chromium --version' | tee -a "$LOG_DIR/runtime-versions.txt"
+done
+
+run_one() {
+  local mode="$1" image="$2" rep="$3"
+  local name="buywise-ram-$mode-$rep"
+  local port="$((14100 + (mode == "optimized" ? 10 : 0) + rep))"
+  local log="$LOG_DIR/$mode-$rep.log"
+  local stats="$LOG_DIR/$mode-$rep-stats.csv"
+  local start_ms ready_ms startup_ms
+  : >"$stats"
+  start_ms="$(date +%s%3N)"
+
+  docker run -d \
+    --name "$name" \
+    --add-host=host.docker.internal:host-gateway \
+    --memory="$MEMORY_LIMIT" --memory-swap="$MEMORY_LIMIT" --cpus="$CPU_LIMIT" \
+    -p "127.0.0.1:$port:10000" \
+    -e PORT=10000 \
+    -e MCP_HTTP_AUTH_TOKEN="$MCP_TOKEN" \
+    -e MCP_HTTP_TENANT_ID="$MCP_TENANT" \
+    -e TRUST_PROXY=true \
+    -e WEB_ORIGINS=https://benchmark.invalid \
+    -e BROWSER_ENABLED=true \
+    -e BROWSER_WORKER_ONLY=true \
+    -e BROWSER_AUTH_URL="http://host.docker.internal:$AUTH_PORT/api/internal/browser-auth" \
+    -e CHROME_HEADLESS=0 \
+    -e CHROME_RENDERER_PROCESS_LIMIT="$RENDERER_LIMIT" \
+    -e CHROME_ISOLATE_CONTEXTS=true \
+    -e CHROME_SINGLE_BROWSER_SESSION=true \
+    -e BUYWISE_MAX_CONCURRENT_SOURCES="$SOURCE_LIMIT" \
+    -e COMPARE_SOURCE_TIMEOUT="$SOURCE_TIMEOUT" \
+    -e MARKETPLACE_SOURCES="$SOURCES" \
+    "$image" >/dev/null
+
+  (
+    while [ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null || true)" = "true" ]; do
+      current="$(docker exec "$name" sh -c 'cat /sys/fs/cgroup/memory.current' 2>/dev/null || echo 0)"
+      cpu="$(docker stats --no-stream --format '{{.CPUPerc}}' "$name" 2>/dev/null || echo 0%)"
+      printf '%s;%s;%s\n' "$(date +%s.%N)" "$current" "$cpu" >>"$stats"
+      sleep 1
+    done
+  ) &
+  MONITOR_PID=$!
+
+  local ready=false
+  for _ in $(seq 1 180); do
+    if curl --silent --fail "http://127.0.0.1:$port/healthz" >/dev/null 2>&1; then ready=true; break; fi
+    if [ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null || true)" != "true" ]; then break; fi
+    sleep 1
+  done
+  ready_ms="$(date +%s%3N)"
+  startup_ms="$((ready_ms - start_ms))"
+  if [ "$ready" != "true" ]; then
+    docker logs "$name" >"$LOG_DIR/$mode-$rep-container.log" 2>&1 || true
+    echo "FAIL $mode rep=$rep did not become ready" | tee "$log"
+    FAILED=1
+    docker rm -f "$name" >/dev/null 2>&1 || true
+    kill "$MONITOR_PID" >/dev/null 2>&1 || true
+    wait "$MONITOR_PID" >/dev/null 2>&1 || true
+    MONITOR_PID=""
+    return
+  fi
+
+  docker exec "$name" python3 -c 'import json,urllib.request; print("CHROMIUM_CDP", json.load(urllib.request.urlopen("http://127.0.0.1:9222/json/version",timeout=5)).get("Browser","unknown"))' | tee "$log"
+  echo "CONTAINER_STARTUP_MS $startup_ms" | tee -a "$log"
+  echo "RUNTIME_CONFIG cpu=$CPU_LIMIT memory=$MEMORY_LIMIT renderer=$RENDERER_LIMIT source_limit=$SOURCE_LIMIT source_timeout=$SOURCE_TIMEOUT" | tee -a "$log"
+
+  docker exec -i \
+    -e MCP_HTTP_AUTH_TOKEN="$MCP_TOKEN" \
+    -e MCP_HTTP_TENANT_ID="$MCP_TENANT" \
+    -e BENCHMARK_QUERY="$QUERY" \
+    -e BENCHMARK_SOURCES="$SOURCES" \
+    -e BENCHMARK_STARTUP_MS="$startup_ms" \
+    "$name" /opt/mcp/.venv/bin/python - <<'PY' | tee -a "$log"
+import asyncio, json, os, time
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+
+def mapping(value):
+    if hasattr(value, "model_dump"):
+        value = value.model_dump(mode="json")
+    return value if isinstance(value, dict) else {}
+
+def process_rss():
+    py, chrome, renderer, chrome_count, renderer_count = 0, 0, 0, 0, 0
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            cmd = open(f"/proc/{entry}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace").strip()
+            comm = open(f"/proc/{entry}/comm", encoding="utf-8").read().strip().lower()
+            status = open(f"/proc/{entry}/status", encoding="utf-8").read()
+            line = next((x for x in status.splitlines() if x.startswith("VmRSS:")), "")
+            rss = int(line.split()[1]) * 1024 if line else 0
+        except (OSError, ValueError, StopIteration):
+            continue
+        if ("python" in comm or "/opt/mcp/.venv/bin/python" in cmd) and not cmd.endswith(" -"):
+            py += rss
+        if "chrom" in comm or "chrome" in cmd.lower():
+            chrome += rss
+            chrome_count += 1
+            if "--type=renderer" in cmd:
+                renderer += rss
+                renderer_count += 1
+    return {
+        "python_rss_bytes": py,
+        "chromium_rss_bytes": chrome,
+        "renderer_rss_bytes": renderer,
+        "chromium_processes": chrome_count,
+        "renderer_processes": renderer_count,
+    }
+
+def cgroup_snapshot():
+    def read(path):
+        try:
+            return open(path, encoding="utf-8").read().strip()
+        except OSError:
+            return None
+    events = read("/sys/fs/cgroup/memory.events") or ""
+    oom = {}
+    for line in events.splitlines():
+        bits = line.split()
+        if len(bits) == 2:
+            oom[bits[0]] = int(bits[1])
+    return {
+        "memory_current_bytes": int(read("/sys/fs/cgroup/memory.current") or 0),
+        "memory_peak_bytes": int(read("/sys/fs/cgroup/memory.peak") or 0),
+        "memory_limit_bytes": read("/sys/fs/cgroup/memory.max"),
+        "oom_events": oom,
+        **process_rss(),
+    }
+
+async def main():
+    sources = os.environ["BENCHMARK_SOURCES"].split(",")
+    assert len(sources) == 49 and len(set(sources)) == 49, (len(sources), len(set(sources)))
+    headers = {
+        "Authorization": "Bearer " + os.environ["MCP_HTTP_AUTH_TOKEN"],
+        "X-MCP-Tenant": os.environ["MCP_HTTP_TENANT_ID"],
+    }
+    transport = StreamableHttpTransport("http://127.0.0.1:8000/mcp", headers=headers)
+    timeline = {"container_startup_ms": int(os.environ["BENCHMARK_STARTUP_MS"])}
+    result_records = {}
+    async with Client(transport, mode="auto", timeout=900) as client:
+        tools = {t.name for t in await client.list_tools()}
+        assert {"compare_prices", "compare_sources"} <= tools
+        before = mapping((await client.call_tool("compare_sources", {})).structured_content)
+        if not before:
+            before = mapping((await client.call_tool("compare_sources", {})).data)
+        timeline["cold_end_ts"] = time.time()
+        result_records["cold_inventory"] = {
+            "registered_count": len(before.get("registered", [])),
+            "installed_count": len(before.get("installed", [])),
+            "not_loaded_count": len(before.get("not_loaded", [])),
+            "loaded_count": len(before.get("loaded", before.get("installed", []))),
+            "failed_count": len(before.get("failed", [])),
+            "not_installed_count": len(before.get("not_installed", [])),
+        }
+        result_records["cold_metrics"] = cgroup_snapshot()
+
+        async def run_search(label):
+            started = time.time()
+            timeline[label + "_started_ts"] = started
+            call = await asyncio.wait_for(
+                client.call_tool(
+                    "compare_prices",
+                    {"query": os.environ["BENCHMARK_QUERY"], "sources": sources, "per_source_limit": 1},
+                    raise_on_error=False,
+                ),
+                timeout=900,
+            )
+            finished = time.time()
+            timeline[label + "_finished_ts"] = finished
+            payload = mapping(call.structured_content or call.data)
+            outcomes = [mapping(x) for x in payload.get("source_outcomes", [])]
+            statuses = {}
+            for item in outcomes:
+                key = str(item.get("status", "unknown"))
+                statuses[key] = statuses.get(key, 0) + 1
+            record = {
+                "tool_error": bool(call.is_error),
+                "tool_error_message": str(call.content[0].text if call.is_error and call.content else "")[:350],
+                "duration_ms": round((finished - started) * 1000),
+                "query": os.environ["BENCHMARK_QUERY"],
+                "requested_sources_count": len(sources),
+                "sources_queried_count": len(payload.get("sources_queried", [])),
+                "sources_queried": payload.get("sources_queried", []),
+                "source_outcomes_count": len(outcomes),
+                "outcome_status_counts": statuses,
+                "offers_count": len(payload.get("offers", [])),
+                "complete": payload.get("complete"),
+                "missing_sources": payload.get("missing_sources", []),
+                "timeouts": sum(1 for x in outcomes if x.get("status") == "timeout"),
+                "errors": sum(1 for x in outcomes if x.get("status") not in {"ok", "timeout"}),
+            }
+            inventory = mapping((await client.call_tool("compare_sources", {})).structured_content)
+            if not inventory:
+                inventory = mapping((await client.call_tool("compare_sources", {})).data)
+            record["loaded_modules_after_search"] = len(inventory.get("loaded", inventory.get("installed", [])))
+            record["failed_modules_after_search"] = len(inventory.get("failed", []))
+            record["not_loaded_after_search"] = len(inventory.get("not_loaded", []))
+            record["metrics"] = cgroup_snapshot()
+            result_records[label] = record
+
+        await run_search("first_full_search")
+        await run_search("repeat_full_search")
+
+    result = {
+        "timeline": timeline,
+        "results": result_records,
+        "final_metrics": cgroup_snapshot(),
+    }
+    print("BUYWISE_RAM_RESULT " + json.dumps(result, ensure_ascii=False))
+asyncio.run(main())
+PY
+
+  # Capture final source/renderer RSS outside the temporary MCP client process.
+  docker exec "$name" /opt/mcp/.venv/bin/python - <<'PY' | tee -a "$log"
+import json, os
+py=chrome=renderer=chrome_count=renderer_count=0
+for entry in os.listdir("/proc"):
+    if not entry.isdigit(): continue
+    try:
+        cmd=open(f"/proc/{entry}/cmdline","rb").read().replace(b"\0",b" ").decode(errors="replace").strip()
+        comm=open(f"/proc/{entry}/comm",encoding="utf-8").read().strip().lower()
+        status=open(f"/proc/{entry}/status",encoding="utf-8").read()
+        line=next((x for x in status.splitlines() if x.startswith("VmRSS:")),"")
+        rss=int(line.split()[1])*1024 if line else 0
+    except (OSError,ValueError,StopIteration): continue
+    if ("python" in comm or "/opt/mcp/.venv/bin/python" in cmd) and not cmd.endswith(" -"): py+=rss
+    if "chrom" in comm or "chrome" in cmd.lower():
+        chrome+=rss; chrome_count+=1
+        if "--type=renderer" in cmd: renderer+=rss; renderer_count+=1
+print("FINAL_PROCESS_RSS "+json.dumps({"python_rss_bytes":py,"chromium_rss_bytes":chrome,"renderer_rss_bytes":renderer,"chromium_processes":chrome_count,"renderer_processes":renderer_count}))
+PY
+  docker exec "$name" sh -c 'echo "FINAL_CGROUP current=$(cat /sys/fs/cgroup/memory.current) peak=$(cat /sys/fs/cgroup/memory.peak) limit=$(cat /sys/fs/cgroup/memory.max)"; cat /sys/fs/cgroup/memory.events' | tee -a "$log"
+
+  kill "$MONITOR_PID" >/dev/null 2>&1 || true
+  wait "$MONITOR_PID" >/dev/null 2>&1 || true
+  MONITOR_PID=""
+
+  docker logs "$name" >"$LOG_DIR/$mode-$rep-container.log" 2>&1 || true
+  state="$(docker inspect -f '{{.State.OOMKilled}};{{.RestartCount}};{{.State.Running}}' "$name")"
+  docker stop --time 20 "$name" >/dev/null
+  final="$(docker inspect -f '{{.State.OOMKilled}};{{.State.ExitCode}};{{.RestartCount}}' "$name")"
+  echo "CONTAINER_STATE_BEFORE_STOP $state" | tee -a "$log"
+  echo "CONTAINER_STATE_AFTER_STOP $final" | tee -a "$log"
+  cp "$stats" "$LOG_DIR/$mode-$rep-stats.csv"
+  if [ "$state" != "false;0;true" ] || [ "$final" != "false;0;0" ]; then FAILED=1; fi
+  if ! grep -q '^BUYWISE_RAM_RESULT ' "$log"; then FAILED=1; fi
+  if [ "$(grep -c '^BUYWISE_RAM_RESULT ' "$log" || true)" -gt 1 ]; then FAILED=1; fi
+  docker rm "$name" >/dev/null
+}
+
+for rep in 1 2 3; do run_one baseline "$BASE_IMAGE" "$rep"; done
+for rep in 1 2 3; do run_one optimized "$OPT_IMAGE" "$rep"; done
+
+# Create one machine-readable bundle from each replicate's result line, sampled
+# cgroup/CPU trace, runtime state and pinned source SHAs.
+python3 - "$LOG_DIR" "$BASE_SHA" "$OPT_SHA" <<'PY'
+import csv, json, os, re, statistics, sys
+root, base_sha, opt_sha = sys.argv[1:]
+summary = {
+    "baseline_sha": base_sha,
+    "optimized_sha": opt_sha,
+    "conditions": {
+        "python": "same Docker runner image; version recorded in runtime-versions.txt",
+        "chromium": "same Docker runner image; version recorded in runtime-versions.txt",
+        "docker_runner": "ubuntu-latest, sequential container runs",
+        "memory_limit": "2g",
+        "cpu_limit": 1.0,
+        "renderer_limit": 1,
+        "source_concurrency": 4,
+        "source_timeout_seconds": 20,
+        "marketplace_sources": 49,
+        "query": "кроссовки",
+        "repetitions_per_variant": 3,
+        "sequence": "three baseline containers, then three optimized containers; one full search and one repeated search per container",
+    },
+    "runtime_versions": open(os.path.join(root, "runtime-versions.txt"), encoding="utf-8").read().splitlines(),
+    "replicates": [],
+}
+for variant in ("baseline", "optimized"):
+    for rep in (1, 2, 3):
+        prefix = os.path.join(root, f"{variant}-{rep}")
+        log = open(prefix + ".log", encoding="utf-8").read()
+        match = re.search(r"^BUYWISE_RAM_RESULT (.+)$", log, re.M)
+        if not match:
+            summary["replicates"].append({"variant":variant,"replicate":rep,"parse_error":"missing result marker"})
+            continue
+        record = json.loads(match.group(1))
+        record.update(variant=variant, replicate=rep)
+        startup = re.search(r"CONTAINER_STARTUP_MS (\d+)", log)
+        record["startup_ms"] = int(startup.group(1)) if startup else None
+        rss = re.search(r"FINAL_PROCESS_RSS (\{.+\})", log)
+        record["final_process_rss"] = json.loads(rss.group(1)) if rss else None
+        cgroup = re.search(r"FINAL_CGROUP current=(\d+) peak=(\d+) limit=(\d+)", log)
+        record["final_cgroup"] = {
+            "memory_current_bytes":int(cgroup.group(1)),
+            "memory_peak_bytes":int(cgroup.group(2)),
+            "memory_limit_bytes":int(cgroup.group(3)),
+        } if cgroup else None
+        state = re.search(r"CONTAINER_STATE_AFTER_STOP ([^\n]+)", log)
+        record["container_state_after_stop"] = state.group(1) if state else None
+
+        samples=[]
+        stats_path=prefix+"-stats.csv"
+        if os.path.exists(stats_path):
+            for row in csv.reader(open(stats_path,encoding="utf-8"),delimiter=";"):
+                if len(row) != 3: continue
+                try: samples.append((float(row[0]),int(row[1]),float(row[2].rstrip("%"))))
+                except ValueError: pass
+        timeline=record.get("timeline",{})
+        def stage_stats(start,end):
+            part=[x for x in samples if (start is None or x[0]>=start) and (end is None or x[0]<=end)]
+            return {
+                "samples":len(part),
+                "average_cgroup_current_mib":round(statistics.mean(x[1] for x in part)/1024**2,1) if part else None,
+                "peak_cgroup_current_mib":round(max(x[1] for x in part)/1024**2,1) if part else None,
+                "cpu_average_percent":round(statistics.mean(x[2] for x in part),2) if part else None,
+                "cpu_peak_percent":round(max(x[2] for x in part),2) if part else None,
+            }
+        record["stage_samples"]={
+            "cold_start":stage_stats(samples[0][0] if samples else None,timeline.get("cold_end_ts")),
+            "first_full_search":stage_stats(timeline.get("first_full_search_started_ts"),timeline.get("first_full_search_finished_ts")),
+            "repeat_full_search":stage_stats(timeline.get("repeat_full_search_started_ts"),timeline.get("repeat_full_search_finished_ts")),
+        }
+        summary["replicates"].append(record)
+with open(os.path.join(root,"summary.json"),"w",encoding="utf-8") as f:
+    json.dump(summary,f,ensure_ascii=False,indent=2)
+print(json.dumps({"replicates":len(summary["replicates"]),"summary":os.path.join(root,"summary.json")},ensure_ascii=False))
+PY
+
+cat "$LOG_DIR/summary.json"
+echo "ARTIFACT_DIR=$LOG_DIR"
+if [ "$FAILED" != "0" ]; then
+  echo "At least one replicate failed to start, complete its MCP run, or stop cleanly." >&2
+  exit 1
+fi
+echo "All six sequential 49-source replicates completed; inspect per-source failures and RAM results before drawing conclusions."
