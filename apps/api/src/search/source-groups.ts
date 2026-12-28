@@ -200,6 +200,10 @@ function outcomeStatus(value: unknown): string {
   return typeof item?.status === 'string' ? item.status.trim().toLowerCase() : 'error';
 }
 
+function sourceResponded(status: string): boolean {
+  return status === 'ok' || status === 'success' || status === 'no_offers';
+}
+
 function mergeOutcomeRows(rows: unknown[][]): unknown[] {
   const bySource = new Map<string, unknown>();
   for (const row of rows) {
@@ -542,7 +546,7 @@ export async function compareInSourceGroups(
     attempts.push({ size: sources.length, depth, split: shouldSplit, omitted, received: rows.length });
     if (!shouldSplit) {
       const outcomeRows = Array.isArray(payload.source_outcomes) ? payload.source_outcomes : [];
-      const failedResponses = outcomeRows.filter((row) => outcomeStatus(row) !== 'ok' && outcomeStatus(row) !== 'success').length;
+      const failedResponses = outcomeRows.filter((row) => !sourceResponded(outcomeStatus(row))).length;
       emitSearchGroupEvent(trace, 'search.group.completed', {
         groupId, depth, sourceCount: sources.length, sources, durationMs: Date.now() - groupStartedAt,
         successfulResponses: sources.length - failedResponses, failedResponses,
@@ -557,7 +561,7 @@ export async function compareInSourceGroups(
     const children = await Promise.all([fetchGroup(left, depth + 1), fetchGroup(right, depth + 1)]);
     const childLeaves = [...children[0], ...children[1]];
     const childOutcomes = childLeaves.flatMap((leaf) => Array.isArray(leaf.payload.source_outcomes) ? leaf.payload.source_outcomes : []);
-    const failedResponses = childOutcomes.filter((row) => outcomeStatus(row) !== 'ok' && outcomeStatus(row) !== 'success').length;
+    const failedResponses = childOutcomes.filter((row) => !sourceResponded(outcomeStatus(row))).length;
     emitSearchGroupEvent(trace, 'search.group.completed', {
       groupId, depth, sourceCount: sources.length, sources, durationMs: Date.now() - groupStartedAt,
       successfulResponses: Math.max(0, sources.length - failedResponses), failedResponses,
@@ -643,7 +647,7 @@ export async function compareInSourceGroups(
   if (counterMismatch) warnings.push('source_counter_mismatch: upstream offer counters did not match received cards');
   const outcomes = mergeOutcomeRows([...outcomeRows, missingOutcomeRows]);
   const sourceOutcomes = outcomes as Array<Record<string, unknown>>;
-  const anyFailed = sourceOutcomes.some((outcome) => outcomeStatus(outcome) !== 'ok');
+  const anyFailed = sourceOutcomes.some((outcome) => !sourceResponded(outcomeStatus(outcome)));
   const sourceErrors = sourceCoverageMismatch || counterMismatch || anyFailed || leafPayloads.some((payload, index) => payload.complete !== true && leafGroups[index]?.omitted === 0);
   const terminalTruncated = leafGroups.some((leaf) => leaf.omitted > 0);
   const total = leafPayloads.reduce((sum, payload) => safeAdd(sum, asCount(payload.total_offers ?? payload.totalOffers) ?? offerRows(payload).length), 0);
