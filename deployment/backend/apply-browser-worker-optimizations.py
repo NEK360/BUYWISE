@@ -93,7 +93,7 @@ server = "packages/compare-connector/src/compare_connector/server.py"
 replace_once(
     server,
     "import sys\nfrom collections import OrderedDict\nfrom collections.abc import Iterable\n",
-    "import sys\nimport threading\nfrom collections import OrderedDict\nfrom collections.abc import Iterable, Iterator, Mapping\n",
+    "import sys\nimport threading\nfrom collections import OrderedDict\nfrom collections.abc import Iterable, Iterator, MutableMapping\n",
 )
 replace_once(
     server,
@@ -104,8 +104,8 @@ replace_function(
     server,
     "def _available_sources() -> dict[str, Any]:",
     "\ndef _require_selected(",
-    '''class _LazySourceRegistry(Mapping[str, Any]):
-    """Selected source modules, imported once on first use rather than at startup."""
+    '''class _LazySourceRegistry(MutableMapping[str, Any]):
+    """Dict-compatible source registry with thread-safe lazy module imports."""
 
     def __init__(self, module_paths: dict[str, str]) -> None:
         self._module_paths = dict(module_paths)
@@ -114,16 +114,19 @@ replace_function(
         self._lock = threading.RLock()
 
     def __getitem__(self, name: str) -> Any:
-        if not isinstance(name, str) or name not in self._module_paths:
+        if not isinstance(name, str):
             raise KeyError(name)
         with self._lock:
-            loaded = self._loaded.get(name)
-            if loaded is not None:
-                return loaded
+            # Explicitly assigned values take precedence. This preserves the
+            # old mutable SOURCES mapping contract used by adapters and tests.
+            if name in self._loaded:
+                return self._loaded[name]
+            module_path = self._module_paths.get(name)
+            if module_path is None:
+                raise KeyError(name)
             failure = self._failed.get(name)
             if failure is not None:
                 raise ImportError(f"source {name!r} previously failed to load: {failure}")
-            module_path = self._module_paths[name]
             try:
                 module = importlib.import_module(module_path)
             except Exception as exc:
@@ -133,6 +136,24 @@ replace_function(
                 raise
             self._loaded[name] = module
             return module
+
+    def __setitem__(self, name: str, value: Any) -> None:
+        if not isinstance(name, str):
+            raise TypeError("source registry keys must be strings")
+        with self._lock:
+            # A blank path is safe because the assigned object is already
+            # cached and __getitem__ returns it before consulting the path.
+            self._module_paths.setdefault(name, "")
+            self._failed.pop(name, None)
+            self._loaded[name] = value
+
+    def __delitem__(self, name: str) -> None:
+        with self._lock:
+            if name not in self._module_paths and name not in self._loaded and name not in self._failed:
+                raise KeyError(name)
+            self._module_paths.pop(name, None)
+            self._loaded.pop(name, None)
+            self._failed.pop(name, None)
 
     def __contains__(self, name: object) -> bool:
         if not isinstance(name, str):
@@ -278,6 +299,55 @@ def test_only_first_requested_source_imports_and_module_is_cached(monkeypatch: p
     assert registry["wildberries"] is module
     assert registry.get("wildberries") is module
     assert calls == ["wildberries_connector.server"]
+    assert registry.loaded_names == frozenset({"wildberries"})
+
+
+def test_registry_supports_dict_style_item_assignment_and_deletion() -> None:
+    registry = server._LazySourceRegistry({"wildberries": "wildberries_connector.server"})
+    replacement = object()
+
+    registry["wildberries"] = replacement
+    registry["test-only-source"] = replacement
+    assert registry["wildberries"] is replacement
+    assert registry["test-only-source"] is replacement
+    assert set(registry) == {"wildberries", "test-only-source"}
+
+    del registry["test-only-source"]
+    assert "test-only-source" not in registry
+    with pytest.raises(KeyError):
+        _ = registry["test-only-source"]
+
+
+def test_concurrent_first_access_imports_a_source_exactly_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    import time
+
+    module = object()
+    import_count = 0
+    count_lock = threading.Lock()
+    start = threading.Barrier(12)
+
+    def fake_import(module_path: str, package: str | None = None):
+        nonlocal import_count
+        assert module_path == "wildberries_connector.server"
+        with count_lock:
+            import_count += 1
+        time.sleep(0.03)
+        return module
+
+    monkeypatch.setattr(server.importlib, "import_module", fake_import)
+    registry = server._LazySourceRegistry({"wildberries": "wildberries_connector.server"})
+
+    def load():
+        start.wait(timeout=2)
+        return registry["wildberries"]
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        loaded = list(pool.map(lambda _index: load(), range(12)))
+
+    assert all(value is module for value in loaded)
+    assert import_count == 1
     assert registry.loaded_names == frozenset({"wildberries"})
 
 
