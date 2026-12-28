@@ -732,9 +732,9 @@ async def test_search_and_card_verification_share_the_global_source_limit(
     monkeypatch.setattr(
         server,
         "SOURCES",
-        {"wildberries": SimpleNamespace(wildberries_card=card_tool)},
+        {"wildberries": SimpleNamespace(wb_card=card_tool)},
     )
-    monkeypatch.setattr(server, "_CARD_TOOL_NAMES", {"wildberries": "wildberries_card"})
+    monkeypatch.setattr(server, "_CARD_TOOL_NAMES", {"wildberries": "wb_card"})
 
     search_names = [f"synthetic-source-{i}" for i in range(configured_limit + 2)]
     search_task = asyncio.create_task(isolation.gather_sources(search_names, search_runner))
@@ -797,9 +797,9 @@ async def test_cancelled_source_fanout_drains_tasks_and_releases_global_slots(
     monkeypatch.setattr(
         server,
         "SOURCES",
-        {"wildberries": SimpleNamespace(wildberries_card=immediate_card)},
+        {"wildberries": SimpleNamespace(wb_card=immediate_card)},
     )
-    monkeypatch.setattr(server, "_CARD_TOOL_NAMES", {"wildberries": "wildberries_card"})
+    monkeypatch.setattr(server, "_CARD_TOOL_NAMES", {"wildberries": "wb_card"})
     payload, requested_id = await server._call_card_tool("wildberries", "123")
     assert payload == {"items": []}
     assert requested_id == "123"
@@ -871,7 +871,7 @@ async def test_cancelled_browser_waiter_does_not_leak_queue_or_block_http(monkey
     await asyncio.wait_for(first_entered.wait(), timeout=1.0)
     waiter = asyncio.create_task(hold_browser("dns", waiter_entered, asyncio.Event()))
     await asyncio.sleep(0.03)
-    assert not waiter_entered.is_set(), "the second browser task must wait for the single Chrome page"
+    assert not waiter_entered.is_set(), "the fourth browser task must wait for browser admission"
 
     async def http_operation() -> None:
         async with isolation.source_slot("regard"):
