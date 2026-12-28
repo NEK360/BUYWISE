@@ -217,8 +217,8 @@ async def main():
         )
         print("MCP_OK tools/list and compare_sources; searchable_sources=49")
 
-        query = "iPhone 16 128GB"
-        for source in ("wildberries", "yandex_market", "dns"):
+        query = "смартфоны"
+        for source in ("wildberries", "ozon", "yandex_market"):
             try:
                 result = await asyncio.wait_for(
                     client.call_tool(
@@ -231,7 +231,8 @@ async def main():
                 if result.is_error:
                     print("LIVE_SOURCE_RESULT " + json.dumps({
                         "source": source,
-                        "status": "tool_error",
+                        "query": query,
+                        "status": "top_level_mcp_error",
                         "error": str(result.content[0].text if result.content else "unknown")[:240],
                     }, ensure_ascii=False))
                     continue
@@ -239,10 +240,28 @@ async def main():
                 payload = as_mapping(result.structured_content or result.data)
                 outcomes = payload.get("source_outcomes", [])
                 outcome = outcomes[0] if outcomes else {}
+                offers = payload.get("offers", [])
+                image_urls = []
+                for offer_row in offers if isinstance(offers, list) else []:
+                    if not isinstance(offer_row, dict):
+                        continue
+                    for key in ("image_url", "imageUrl", "image", "photo_url", "thumbnail_url", "picture"):
+                        value = offer_row.get(key)
+                        if isinstance(value, str) and value.startswith(("http://", "https://")):
+                            image_urls.append(value)
+                    images = offer_row.get("images")
+                    if isinstance(images, list):
+                        image_urls.extend(value for value in images if isinstance(value, str) and value.startswith(("http://", "https://")))
+                from urllib.parse import urlsplit
+                image_domains = sorted({urlsplit(value).hostname or "unknown" for value in image_urls})
                 print("LIVE_SOURCE_RESULT " + json.dumps({
                     "source": source,
+                    "query": query,
+                    "sources_queried": payload.get("sources_queried", []),
                     "status": outcome.get("status", "response_without_outcome"),
-                    "offers_returned": outcome.get("offers_returned"),
+                    "offers_returned": outcome.get("offers_returned", len(offers) if isinstance(offers, list) else 0),
+                    "image_url_count": len(image_urls),
+                    "image_domains": image_domains,
                     "elapsed_ms": outcome.get("elapsed_ms"),
                     "error_code": outcome.get("error_code"),
                     "detail": str(outcome.get("detail", ""))[:180],
@@ -250,9 +269,10 @@ async def main():
             except asyncio.TimeoutError:
                 print("LIVE_SOURCE_RESULT " + json.dumps({
                     "source": source,
+                    "query": query,
                     "status": "client_timeout",
                     "timeout_s": 90,
-                }))
+                }, ensure_ascii=False))
 
 asyncio.run(main())
 PY
