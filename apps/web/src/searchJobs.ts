@@ -126,17 +126,24 @@ export async function pollSearchJob<T = unknown>(
         headers: { Accept: 'application/json' },
         signal: options.signal,
       });
-      let body: (SearchJobDto<T> & { error?: string; message?: string; code?: string }) | null = null;
-      try { body = await response.json() as typeof body; } catch { /* handled below by status */ }
+      let body: Record<string, unknown> | null = null;
+      try {
+        const parsed: unknown = await response.json();
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          body = parsed as Record<string, unknown>;
+        }
+      } catch { /* handled below by status */ }
 
       const retryableStatus = response.status === 408 || response.status === 425
         || response.status === 429 || response.status >= 500;
       if (!response.ok && !retryableStatus) {
-        const code = body?.code ?? (response.status === 404 ? 'job_not_found' : 'job_poll_rejected');
-        throw new SearchJobPollingError(
-          body?.error ?? body?.message ?? 'Задача поиска больше недоступна.',
-          jobId, code, false,
-        );
+        const code = typeof body?.code === 'string'
+          ? body.code
+          : response.status === 404 ? 'job_not_found' : 'job_poll_rejected';
+        const message = typeof body?.error === 'string' ? body.error
+          : typeof body?.message === 'string' ? body.message
+            : 'Задача поиска больше недоступна.';
+        throw new SearchJobPollingError(message, jobId, code, false);
       }
       if (!response.ok) {
         failureCount += 1;
@@ -149,11 +156,16 @@ export async function pollSearchJob<T = unknown>(
         throw new SearchJobPollingError('Сервер вернул некорректное состояние задачи поиска.', jobId, 'invalid_job_status', false);
       }
       if (body.status === 'succeeded') {
-        if (!body.result) throw new SearchJobPollingError('Сервис завершил поиск без результата.', jobId, 'empty_job_result', false);
-        return body;
+        if (body.result === null || body.result === undefined) {
+          throw new SearchJobPollingError('Сервис завершил поиск без результата.', jobId, 'empty_job_result', false);
+        }
+        return body as unknown as SearchJobDto<T>;
       }
       if (body.status === 'failed') {
-        throw new SearchJobPollingError(body.error?.message ?? 'Не удалось выполнить поиск.', jobId, body.error?.code ?? 'search_failed', false);
+        const jobError = body.error && typeof body.error === 'object' ? body.error as Record<string, unknown> : null;
+        const message = typeof jobError?.message === 'string' ? jobError.message : 'Не удалось выполнить поиск.';
+        const code = typeof jobError?.code === 'string' ? jobError.code : 'search_failed';
+        throw new SearchJobPollingError(message, jobId, code, false);
       }
       if (body.status === 'cancelled') {
         throw new SearchJobPollingError('Поиск был отменён.', jobId, 'search_cancelled', false);
