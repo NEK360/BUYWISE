@@ -170,6 +170,30 @@ def as_mapping(value):
         value = value["result"]
     return value if isinstance(value, dict) else {}
 
+def probe_images(urls):
+    from urllib.parse import urlsplit
+    from urllib.request import Request, urlopen
+    probes = []
+    for value in list(dict.fromkeys(urls))[:3]:
+        host = urlsplit(value).hostname or "unknown"
+        try:
+            request = Request(value, headers={"Range": "bytes=0-0", "Accept": "image/*"})
+            with urlopen(request, timeout=5) as response:
+                first_byte = response.read(1)
+                probes.append({
+                    "host": host,
+                    "status": response.status,
+                    "content_type": response.headers.get("Content-Type", ""),
+                    "first_byte_received": bool(first_byte),
+                })
+        except Exception as error:
+            probes.append({
+                "host": host,
+                "status": getattr(error, "code", None) or "fetch_failed",
+                "error_type": type(error).__name__,
+            })
+    return probes
+
 
 async def main():
     headers = {
@@ -253,7 +277,9 @@ async def main():
                     if isinstance(images, list):
                         image_urls.extend(value for value in images if isinstance(value, str) and value.startswith(("http://", "https://")))
                 from urllib.parse import urlsplit
+                image_urls = list(dict.fromkeys(image_urls))
                 image_domains = sorted({urlsplit(value).hostname or "unknown" for value in image_urls})
+                image_probes = probe_images(image_urls)
                 print("LIVE_SOURCE_RESULT " + json.dumps({
                     "source": source,
                     "query": query,
@@ -262,6 +288,7 @@ async def main():
                     "offers_returned": outcome.get("offers_returned", len(offers) if isinstance(offers, list) else 0),
                     "image_url_count": len(image_urls),
                     "image_domains": image_domains,
+                    "image_probes": image_probes,
                     "elapsed_ms": outcome.get("elapsed_ms"),
                     "error_code": outcome.get("error_code"),
                     "detail": str(outcome.get("detail", ""))[:180],
