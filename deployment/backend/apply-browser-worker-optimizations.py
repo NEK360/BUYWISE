@@ -873,28 +873,37 @@ def test_one_failed_import_is_cached_and_does_not_block_sibling_sources(monkeypa
     assert registry.source_state(healthy_name)["status"] == "loaded"
 
 
-def test_registry_caches_module_body_initialization_exception(monkeypatch: pytest.MonkeyPatch) -> None:
-    broken_name = "ozon"
-    broken_path = BY_NAME[broken_name].module
+def test_registry_caches_exception_raised_by_module_body(tmp_path: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    module_name = "_buywise_source_init_failure"
+    module_file = tmp_path / f"{module_name}.py"
+    module_file.write_text("raise RuntimeError('module body initialization exploded')\\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    metadata = dict(source_registry.BY_NAME)
+    metadata["ozon"] = SimpleNamespace(module=module_name)
+    monkeypatch.setattr(source_registry, "BY_NAME", metadata)
+
+    real_import = source_registry.importlib.import_module
     calls: list[str] = []
-
-    def fail_during_module_init(module_path: str, package: str | None = None):
+    def tracked_import(module_path: str, package: str | None = None):
         calls.append(module_path)
-        raise RuntimeError("module-level initialization exploded")
+        return real_import(module_path, package)
 
-    monkeypatch.setattr(source_registry.importlib, "import_module", fail_during_module_init)
-    registry = source_registry.LazySourceRegistry({broken_name: broken_path})
-    with pytest.raises(RuntimeError, match="module-level initialization exploded") as first:
-        registry[broken_name]
-    assert first.value.source_name == broken_name
-    assert first.value.module_path == broken_path
+    monkeypatch.setattr(source_registry.importlib, "import_module", tracked_import)
+    registry = source_registry.LazySourceRegistry({"ozon": module_name})
+    with pytest.raises(RuntimeError, match="module body initialization exploded") as first:
+        registry["ozon"]
+    assert first.value.source_name == "ozon"
+    assert first.value.module_path == module_name
+    assert module_name not in sys.modules
+
     with pytest.raises(source_registry.CachedSourceImportError) as second:
-        registry[broken_name]
+        registry["ozon"]
     assert second.value.original_exception_type == "RuntimeError"
-    assert "module-level initialization exploded" in second.value.original_message
-    assert registry.source_state(broken_name)["status"] == "failed"
-    assert calls == [broken_path]
-
+    assert "module body initialization exploded" in second.value.original_message
+    assert registry.source_state("ozon")["status"] == "failed"
+    assert calls == [module_name]
 
 def test_registry_state_transitions_and_failed_source_does_not_hide_sibling(monkeypatch: pytest.MonkeyPatch) -> None:
     good_name, bad_name = "yandex_market", "wildberries"
