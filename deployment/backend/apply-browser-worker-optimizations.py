@@ -1148,7 +1148,7 @@ def test_resolve_compare_sources_keeps_registered_lazy_and_failed_sources_active
 
     def broken_import(module_path: str, package: str | None = None):
         raise ModuleNotFoundError("fixture dependency unavailable")
-    monkeypatch.setattr(source_registry.importlib, "import_module", broken_import)
+    monkeypatch.setattr(source_registry, "_DEFAULT_IMPORTER", broken_import)
     with pytest.raises(ModuleNotFoundError):
         registry[name]
     active, missing = server._resolve_compare_sources([name], None)
@@ -1167,7 +1167,7 @@ async def test_card_dispatch_propagates_registered_source_import_error(monkeypat
     def broken_import(module_path: str, package: str | None = None):
         calls.append(module_path)
         raise ModuleNotFoundError("card dependency is missing")
-    monkeypatch.setattr(source_registry.importlib, "import_module", broken_import)
+    monkeypatch.setattr(source_registry, "_DEFAULT_IMPORTER", broken_import)
     monkeypatch.setattr(server, "SOURCES", source_registry.LazySourceRegistry({name: path}))
     monkeypatch.setattr(server, "_CARD_TOOL_NAMES", {name: "wb_card"})
     with pytest.raises(ModuleNotFoundError, match="card dependency is missing") as error:
