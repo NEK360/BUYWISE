@@ -873,7 +873,7 @@ def test_one_failed_import_is_cached_and_does_not_block_sibling_sources(monkeypa
     assert registry.source_state(healthy_name)["status"] == "loaded"
 
 
-def test_registry_caches_exception_raised_by_module_body(tmp_path: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_registry_caches_exception_raised_by_module_body(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     import sys
 
     module_name = "_buywise_source_init_failure"
@@ -904,6 +904,7 @@ def test_registry_caches_exception_raised_by_module_body(tmp_path: pytest.TempPa
     assert "module body initialization exploded" in second.value.original_message
     assert registry.source_state("ozon")["status"] == "failed"
     assert calls == [module_name]
+
 
 def test_registry_state_transitions_and_failed_source_does_not_hide_sibling(monkeypatch: pytest.MonkeyPatch) -> None:
     good_name, bad_name = "yandex_market", "wildberries"
