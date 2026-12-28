@@ -130,12 +130,14 @@ async function withTransportRecovery<T>(
 function groupFailureStatus(code: string): string {
   if (code === 'mcp_call_timeout') return 'timeout';
   if (code === 'mcp_transport_down') return 'transport_down';
+  if (code === 'mcp_dns_error') return 'dns_error';
   return 'error';
 }
 
 function groupFailureMessage(code: string): string {
   if (code === 'mcp_call_timeout') return 'MCP call exceeded its internal timeout';
   if (code === 'mcp_transport_down') return 'MCP transport disconnected while the group was running';
+  if (code === 'mcp_dns_error') return 'MCP endpoint hostname could not be resolved';
   return 'comparison group request failed';
 }
 const sourceOf = (value: unknown): string => {
@@ -594,13 +596,17 @@ export async function compareInSourceGroups(
       ? 'mcp_call_timeout'
       : codes.every((value) => value === 'mcp_transport_down')
         ? 'mcp_transport_down'
-        : 'marketplace_unavailable';
-    const status = code === 'mcp_call_timeout' ? 504 : 502;
+        : codes.every((value) => value === 'mcp_dns_error')
+          ? 'mcp_dns_error'
+          : 'marketplace_unavailable';
+    const status = code === 'mcp_call_timeout' ? 504 : code === 'mcp_transport_down' ? 503 : 502;
     const message = code === 'mcp_call_timeout'
       ? 'Сервис сравнения не завершил внутренний вызов вовремя. Повторите поиск позже.'
       : code === 'mcp_transport_down'
         ? 'Соединение с сервисом сравнения потеряно. Поиск не был завершён.'
-        : 'Не удалось получить ответ от сервиса сравнения. Попробуйте ещё раз позже.';
+        : code === 'mcp_dns_error'
+          ? 'Не удалось разрешить DNS-имя сервиса сравнения.'
+          : 'Не удалось получить ответ от сервиса сравнения. Попробуйте ещё раз позже.';
     throw new SearchPipelineError(status, code, message);
   }
   const leafPayloads = leafGroups.map((leaf) => leaf.payload);
