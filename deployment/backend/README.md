@@ -98,10 +98,15 @@ MCP_HTTP_AUTH_TOKEN, MCP_HTTP_TENANT_ID, WEB_ORIGINS задаются владе
       -e WEB_ORIGINS=https://example-frontend-origin \
       buywise-backend
 
-Полная браузерная проверка в CI запускает образ с ограничениями 512 MB RAM и
-0.1 CPU, затем проверяет health API, Basic Auth на noVNC, локальный CDP,
-разные UID браузера и API/MCP, отсутствие секретов в окружении браузера,
-приватность профиля/X11 cookie и отсутствие внешних портов CDP/VNC.
+Проверка Browser Worker в CI запускает production-профиль `BROWSER_WORKER_ONLY=true`
+с ограничениями 512 MiB RAM и 0.1 CPU (без Node API в том же cgroup). MCP
+проверяется через HTTP auth/tenant, `compare_sources` должен вернуть 49
+текстовых источников, затем выполняются ограниченные live-запросы к WB,
+Яндекс Маркету и DNS. Ticket-auth для noVNC проходит через отдельный mock API
+на runner, после чего проверяются 401 без cookie, 200 с валидным ticket,
+loopback CDP, разные UID браузера/MCP, отсутствие Node API и ticket-signing
+секрета в Worker, приватность профиля/X11 cookie, отсутствие внешних портов
+CDP/VNC и корректное завершение контейнера.
 
 Мониторинг памяти Browser Worker:
 
