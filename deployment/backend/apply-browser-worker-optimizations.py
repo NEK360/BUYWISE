@@ -36,9 +36,8 @@ def replace_function(path: str, start: str, end: str, replacement: str) -> None:
     target.write_text(content[:a] + replacement + content[b:], encoding="utf-8")
 
 
-# 1) Keep the process-wide semaphore as the single gate for every source call.
-# compare_prices fan-out already uses gather_sources(); card verification and
-# decision inspection share the same gate through source_slot().
+# 1) Keep one global source budget, but acquire a separate single-page browser
+# gate before the global semaphore. Browser waiters must not starve HTTP sources.
 isolation = "packages/compare-connector/src/compare_connector/isolation.py"
 replace_once(
     isolation,
@@ -60,15 +59,40 @@ replace_once(
     "\ndef parse_optional_timeout(",
     '''
 
-@asynccontextmanager
-async def source_slot():
-    """Reserve the process-wide source budget for a single source operation.
+_BROWSER_SOURCE_LIMITERS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
 
-    Search fan-out and direct card verification must use the same event-loop
-    semaphore; otherwise parallel verification calls can bypass the search cap.
+
+def _browser_source_limiter() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    limiter = _BROWSER_SOURCE_LIMITERS.get(loop)
+    if limiter is None:
+        limiter = asyncio.Semaphore(1)
+        _BROWSER_SOURCE_LIMITERS[loop] = limiter
+    return limiter
+
+
+def _source_uses_browser(source_name: str) -> bool:
+    # WB's DOM fallback is dynamic; other browser-capable tiers are registry facts.
+    if source_name == "wildberries":
+        return source_route(source_name) in {"dom", "api_then_dom"}
+    spec = BY_NAME.get(source_name)
+    return bool(spec and (spec.requires_cdp or spec.access in {"http_or_cdp", "graphql_or_cdp"}))
+
+
+@asynccontextmanager
+async def source_slot(source_name: str | None = None):
+    """Acquire the one-page Chrome gate first, then the global source budget.
+
+    The visible Chrome page is serialized by CHROME_SINGLE_BROWSER_SESSION.
+    Waiting browser jobs must not reserve global slots while waiting for it.
     """
-    async with _source_limiter():
-        yield
+    if source_name is not None and _source_uses_browser(source_name):
+        async with _browser_source_limiter():
+            async with _source_limiter():
+                yield
+    else:
+        async with _source_limiter():
+            yield
 
 
 def source_concurrency_limit() -> int:
@@ -81,6 +105,12 @@ def parse_optional_timeout(''',
 
 replace_once(
     isolation,
+    "from mcp_core.sources import BY_NAME, FOREIGN_CURRENCY_SOURCES",
+    "from mcp_core.sources import BY_NAME, FOREIGN_CURRENCY_SOURCES, source_route",
+)
+
+replace_once(
+    isolation,
     '''    if limiter is None:
         limiter = asyncio.Semaphore(_configured_source_concurrency())
         _SOURCE_LIMITERS[loop] = limiter''',
@@ -89,6 +119,16 @@ replace_once(
         limiter = asyncio.Semaphore(configured)
         _SOURCE_LIMITERS[loop] = limiter
         log_event("compare.source_concurrency_configured", max_concurrent_sources=configured)''',
+)
+
+replace_once(
+    isolation,
+    '''    async def _invoke(source_name: str) -> tuple[SourceOutcome, list[MarketOffer]]:
+        async with _source_limiter():
+            return await runner(source_name)''',
+    '''    async def _invoke(source_name: str) -> tuple[SourceOutcome, list[MarketOffer]]:
+        async with source_slot(source_name):
+            return await runner(source_name)''',
 )
 
 # 2) Replace eager import of all selected source modules with a thread-safe,
@@ -161,7 +201,7 @@ replace_once(
             result = await tool(imt_id=imt_id, limit=_REVIEW_LIMIT)
         else:
             result = await tool(sku_or_path=product_id_or_url, limit=_REVIEW_LIMIT)''',
-    '''        async with compare.source_slot():
+    '''        async with compare.source_slot(name):
             if name == "wildberries":
                 # wb_card exposes the SKU, not the root ID indexing the shared feedback pool.
                 root = await module.wb_root_info(nm_id=int(numeric_id))
@@ -179,7 +219,7 @@ replace_once(
     server,
     "async def _call_card_tool(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:",
     """async def _call_card_tool(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:
-    async with source_slot(): return await _call_card_tool_unlimited(name, product_id_or_url, include_reviews=include_reviews)
+    async with source_slot(name): return await _call_card_tool_unlimited(name, product_id_or_url, include_reviews=include_reviews)
 
 
 async def _call_card_tool_unlimited(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:""",
@@ -211,6 +251,66 @@ def test_default_source_concurrency_is_four_and_env_can_override(monkeypatch: py
     assert isolation.source_concurrency_limit() == 4
     monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "8")
     assert isolation.source_concurrency_limit() == 8
+
+
+def test_browser_source_classification_uses_declared_access_and_wb_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert isolation._source_uses_browser("avito")
+    assert isolation._source_uses_browser("dns")
+    assert isolation._source_uses_browser("ozon")
+    assert isolation._source_uses_browser("lamoda")
+    assert not isolation._source_uses_browser("yandex_market")
+    assert not isolation._source_uses_browser("compday")
+
+    monkeypatch.setenv("WB_TRANSPORT", "api")
+    monkeypatch.setenv("WB_DOM_FALLBACK", "1")
+    assert isolation._source_uses_browser("wildberries")
+    monkeypatch.setenv("WB_DOM_FALLBACK", "0")
+    assert not isolation._source_uses_browser("wildberries")
+
+
+@pytest.mark.asyncio
+async def test_browser_waiters_do_not_reserve_global_slots_or_starve_http_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "2")
+    monkeypatch.delenv("WB_TRANSPORT", raising=False)
+    monkeypatch.delenv("WB_DOM_FALLBACK", raising=False)
+    loop = asyncio.get_running_loop()
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+    isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
+
+    browser_first_entered = asyncio.Event()
+    browser_second_entered = asyncio.Event()
+    http_entered = asyncio.Event()
+    release_browser_first = asyncio.Event()
+    release_browser_second = asyncio.Event()
+    release_http = asyncio.Event()
+
+    async def browser_operation(name: str, entered: asyncio.Event, release: asyncio.Event) -> None:
+        async with isolation.source_slot(name):
+            entered.set()
+            await release.wait()
+
+    async def http_operation() -> None:
+        async with isolation.source_slot("yandex_market"):
+            http_entered.set()
+            await release_http.wait()
+
+    first = asyncio.create_task(browser_operation("avito", browser_first_entered, release_browser_first))
+    await asyncio.wait_for(browser_first_entered.wait(), timeout=1.0)
+    second = asyncio.create_task(browser_operation("dns", browser_second_entered, release_browser_second))
+    await asyncio.sleep(0.03)
+    assert not browser_second_entered.is_set(), "the second browser operation must wait for the single Chrome page"
+
+    http = asyncio.create_task(http_operation())
+    await asyncio.wait_for(http_entered.wait(), timeout=1.0)
+    assert not browser_second_entered.is_set(), "browser waiters must not take global source slots from HTTP-only sources"
+
+    release_browser_first.set()
+    release_http.set()
+    await asyncio.wait_for(browser_second_entered.wait(), timeout=1.0)
+    release_browser_second.set()
+    await asyncio.gather(first, second, http)
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+    isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
 
 
 def test_all_49_text_search_sources_are_registered_without_imports(monkeypatch: pytest.MonkeyPatch) -> None:
