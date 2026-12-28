@@ -985,7 +985,13 @@ async def test_compare_sources_reports_lazy_and_failed_states_without_importing(
             raise ModuleNotFoundError("test-only dependency missing")
         return object()
 
-    monkeypatch.setattr(source_registry.importlib, "import_module", selective_import)
+    # Isolate the registry's importer instead of mutating the process-wide
+    # importlib module: FastMCP Client needs the real importlib while connecting.
+    monkeypatch.setattr(
+        source_registry,
+        "importlib",
+        SimpleNamespace(import_module=selective_import),
+    )
     registry = source_registry.LazySourceRegistry(paths)
     monkeypatch.setattr(server, "SOURCES", registry)
     async with Client(server.mcp) as client:
