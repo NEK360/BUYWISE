@@ -61,6 +61,9 @@ else:
 PY
   fi
   rm -f "$STATS_LOG" "$ACTIVE_SEARCH_LOG"
+  if docker inspect "$CONTAINER" >/dev/null 2>&1; then
+    echo "WORKER_FINAL_STATE $(docker inspect -f '{{.State.OOMKilled}};{{.State.ExitCode}};{{.RestartCount}};{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)"
+  fi
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   docker image rm "$IMAGE" >/dev/null 2>&1 || true
 }
@@ -571,7 +574,8 @@ printf '%s\n' "$crash_logs" | grep '"event":"browser.process.exited","process":"
 # The stopped Worker process tree must terminate its in-flight MCP operation.
 active_search_stopped=false
 for attempt in $(seq 1 20); do
-  if ! kill -0 "$ACTIVE_SEARCH_PID" 2>/dev/null; then active_search_stopped=true; break; fi
+  active_state="$(ps -o stat= -p "$ACTIVE_SEARCH_PID" 2>/dev/null | tr -d ' ' || true)"
+  if [ -z "$active_state" ] || [ "$active_state" = "Z" ] || [ "$active_state" = "Z+" ]; then active_search_stopped=true; break; fi
   sleep 1
 done
 if [ "$active_search_stopped" != "true" ]; then
