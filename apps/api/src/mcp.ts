@@ -237,6 +237,7 @@ export class MarketplaceClient {
         return client;
       } catch (error) {
         await client.close().catch(() => undefined);
+        await transport.close().catch(() => undefined);
         throw error;
       } finally {
         this.connectPromise = null;
@@ -248,9 +249,10 @@ export class MarketplaceClient {
   async listTools(): Promise<string[]> {
     let client: Client;
     try {
+      // connection() owns failed-client/transport cleanup. Avoid an unscoped
+      // reset here: another concurrent waiter may already have reconnected.
       client = await this.connection();
     } catch (error) {
-      await this.resetConnection();
       throw error;
     }
     try {
@@ -271,7 +273,6 @@ export class MarketplaceClient {
         client = await this.connection();
       } catch (error) {
         if (signal?.aborted) throw abortError(signal);
-        await this.resetConnection();
         throw new McpCallError(classifyMcpCallFailure(error), name, timeoutMs);
       }
       let raw: unknown;
