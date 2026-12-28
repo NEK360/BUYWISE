@@ -211,8 +211,11 @@ function mergeOutcomeRows(rows: unknown[][]): unknown[] {
       const source = sourceOf(value);
       if (!source) continue;
       const previous = bySource.get(source);
-      // A failure from any duplicate report is never hidden by an `ok` sibling.
-      if (!previous || (outcomeStatus(previous) === 'ok' && outcomeStatus(value) !== 'ok')) bySource.set(source, value);
+      // A failure from any duplicate report must not be hidden by an
+      // `ok` or `no_offers` sibling; a completed no-offer is still a response.
+      if (!previous || (sourceResponded(outcomeStatus(previous)) && !sourceResponded(outcomeStatus(value)))) {
+        bySource.set(source, value);
+      }
     }
   }
   return [...bySource.values()];
