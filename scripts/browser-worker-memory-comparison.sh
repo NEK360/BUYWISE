@@ -225,12 +225,15 @@ async def main():
         if not before:
             before = mapping((await client.call_tool("compare_sources", {})).data)
         timeline["cold_end_ts"] = time.time()
+        legacy_inventory = before.get("installed", [])
         result_records["cold_inventory"] = {
-            "registered_count": len(before.get("registered", [])),
-            "installed_count": len(before.get("installed", [])),
+            # Base uses eager imports and has no separate registered/loaded fields.
+            # Fallback to its installed list so the two versions are comparable.
+            "registered_count": len(before.get("registered", legacy_inventory)),
             "not_loaded_count": len(before.get("not_loaded", [])),
-            "loaded_count": len(before.get("loaded", before.get("installed", []))),
+            "loaded_count": len(before.get("loaded", legacy_inventory)),
             "failed_count": len(before.get("failed", [])),
+            "searchable_count": len(before.get("searchable", [])),
             "not_installed_count": len(before.get("not_installed", [])),
         }
         result_records["cold_metrics"] = cgroup_snapshot()
@@ -273,9 +276,12 @@ async def main():
             inventory = mapping((await client.call_tool("compare_sources", {})).structured_content)
             if not inventory:
                 inventory = mapping((await client.call_tool("compare_sources", {})).data)
-            record["loaded_modules_after_search"] = len(inventory.get("loaded", inventory.get("installed", [])))
+            legacy_inventory = inventory.get("installed", [])
+            record["loaded_modules_after_search"] = len(inventory.get("loaded", legacy_inventory))
+            record["registered_modules_after_search"] = len(inventory.get("registered", legacy_inventory))
             record["failed_modules_after_search"] = len(inventory.get("failed", []))
             record["not_loaded_after_search"] = len(inventory.get("not_loaded", []))
+            record["searchable_modules_after_search"] = len(inventory.get("searchable", []))
             record["metrics"] = cgroup_snapshot()
             result_records[label] = record
 
