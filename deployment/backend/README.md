@@ -103,6 +103,13 @@ MCP_HTTP_AUTH_TOKEN, MCP_HTTP_TENANT_ID, WEB_ORIGINS задаются владе
 разные UID браузера и API/MCP, отсутствие секретов в окружении браузера,
 приватность профиля/X11 cookie и отсутствие внешних портов CDP/VNC.
 
+Мониторинг памяти Browser Worker:
+
+- Entrypoint пишет JSON-событие `buywise.memory_snapshot` после запуска и затем раз в 60 секунд.
+- `cgroup_current_bytes`, `cgroup_peak_bytes`, `cgroup_limit_bytes` и `cgroup_oom_kill_count` относятся ко всему контейнеру; это основные поля для проверки приближения к OOM.
+- `process_rss` содержит число процессов и сумму RSS в KiB отдельно для Chromium, Python/MCP, Node, Xvfb/VNC/websockify, Nginx и остальных процессов. Сумма RSS не равна потреблению контейнера и может учитывать общие страницы памяти более одного раза.
+- Для вывода о пике используйте cgroup high-water mark или метрики Render, а не только отдельный RSS одного процесса. Обычные startup/idle snapshots не являются нагрузочным тестом.
+
 При локальном запуске без BROWSER_ENABLED=true браузерный runtime отключён.
 Включать экспериментальный no-sandbox runtime следует только на хосте, где
 контейнерный supervisor может создавать пользователей и сбрасывать UID.
