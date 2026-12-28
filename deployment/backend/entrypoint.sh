@@ -399,7 +399,7 @@ browser_process_exited() {
       if wait "$process_pid"; then exit_code=0; else exit_code=$?; fi
     fi
   fi
-  printf '{"event":"browser.process.exited","process":"%s","pid":%s,"exit_code":"%s","reason":"%s"}\n' \\
+  printf '{"event":"browser.process.exited","process":"%s","pid":%s,"exit_code":"%s","reason":"%s"}\n' \
     "$process_name" "${process_pid:-0}" "$exit_code" "$reason"
 }
 
@@ -676,6 +676,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
     --window-size=1280,900 \
     about:blank >> "$BROWSER_LOG" 2>&1 &
   CHROME_PID=$!
+  browser_process_started chromium "$CHROME_PID"
 
   tries=0
   while [ "$tries" -lt 45 ]; do
@@ -685,18 +686,21 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   done
   if [ "$tries" -ge 45 ]; then
     echo "ERROR: isolated Chrome CDP did not become ready on loopback" >&2
+    if alive "$CHROME_PID"; then
+      browser_process_exited chromium "$CHROME_PID" startup_cdp_timeout
+    else
+      browser_process_exited chromium "$CHROME_PID" process_exited_before_cdp_ready
+    fi
     tail -n 100 "$BROWSER_LOG" >&2 || true
     stop_children 1
   fi
 
   CURRENT_BROWSER_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   if [ -n "$PREVIOUS_BROWSER_STARTED_AT" ]; then
-    printf '{"event":"browser.process.restarted","process":"chromium","pid":%s,"previous_started_at":"%s","started_at":"%s","headless":false}\n' \\
+    printf '{"event":"browser.process.restarted","process":"chromium","pid":%s,"previous_started_at":"%s","started_at":"%s","headless":false}\n' \
       "$CHROME_PID" "$PREVIOUS_BROWSER_STARTED_AT" "$CURRENT_BROWSER_STARTED_AT"
-  else
-    browser_process_started chromium "$CHROME_PID"
   fi
-  printf '%s\\n' "$CURRENT_BROWSER_STARTED_AT" > "$BROWSER_START_MARKER"
+  printf '%s\n' "$CURRENT_BROWSER_STARTED_AT" > "$BROWSER_START_MARKER"
   chown "$BROWSER_UID:$BROWSER_GID" "$BROWSER_START_MARKER"
   chmod 0600 "$BROWSER_START_MARKER"
 
