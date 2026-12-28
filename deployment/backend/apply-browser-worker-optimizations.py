@@ -1003,7 +1003,10 @@ async def test_compare_sources_reports_lazy_and_failed_states_without_importing(
     assert calls == []
     with pytest.raises(ModuleNotFoundError):
         registry[bad_name]
+    # The failed adapter is attempted exactly once; a sibling is still importable.
+    assert calls == [paths[bad_name]]
     assert registry[good_name] is not None
+    assert calls == [paths[bad_name], paths[good_name]]
     async with Client(server.mcp) as client:
         after = (await client.call_tool("compare_sources", {})).data
     assert after["not_loaded"] == []
@@ -1011,7 +1014,12 @@ async def test_compare_sources_reports_lazy_and_failed_states_without_importing(
     assert after["installed"] == [good_name]
     assert after["source_errors"][bad_name]["error_type"] == "ModuleNotFoundError"
     assert paths[bad_name] == after["source_errors"][bad_name]["module"]
-    assert calls == [paths[bad_name]]
+    # Repeated access must return cached diagnostics and must not retry import.
+    with pytest.raises(source_registry.CachedSourceImportError) as repeated:
+        registry[bad_name]
+    assert repeated.value.original_exception_type == "ModuleNotFoundError"
+    assert repeated.value.original_message == "test-only dependency missing"
+    assert calls == [paths[bad_name], paths[good_name]]
 
 
 def test_resolve_compare_sources_keeps_registered_lazy_and_failed_sources_active(monkeypatch: pytest.MonkeyPatch) -> None:
