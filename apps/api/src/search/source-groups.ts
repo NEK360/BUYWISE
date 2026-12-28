@@ -549,12 +549,26 @@ export async function compareInSourceGroups(
     const payload = asObject(response) ?? {};
     if (!Array.isArray(payload.offers) || !Array.isArray(payload.source_outcomes)
       || typeof payload.complete !== 'boolean' || !Array.isArray(payload.warnings)) {
+      const errorCode = 'invalid_mcp_response';
+      const message = 'Сервис сравнения вернул ответ неподдерживаемого формата.';
+      const failedPayload: JsonObject = {
+        offers: [],
+        source_outcomes: sources.map((source) => ({
+          source, status: 'error', error_code: errorCode, detail: message, message, offers_returned: 0,
+        })),
+        sources_queried: sources,
+        sources_ok: [],
+        complete: false,
+        total_offers: 0,
+        warnings: ['source_group_invalid_response: one marketplace group returned an invalid response'],
+      };
+      attempts.push({ size: sources.length, depth, split: false, omitted: 0, received: 0, failed: true });
       emitSearchGroupEvent(trace, 'search.group.failed', {
         groupId, depth, sourceCount: sources.length, sources, durationMs: Date.now() - groupStartedAt,
         successfulResponses: 0, failedResponses: sources.length, offersReturned: 0,
-        errorCode: 'invalid_mcp_response', transportRetries,
+        errorCode, transportRetries,
       });
-      throw new SearchPipelineError(502, 'invalid_mcp_response', 'Сервис сравнения вернул ответ неподдерживаемого формата. Результаты не показаны как пустая выдача.');
+      return [{ payload: failedPayload, sources, depth, omitted: 0, failed: true, errorCode }];
     }
     const omitted = omittedCount(payload);
     const rows = offerRows(payload);
