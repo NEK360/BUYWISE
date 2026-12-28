@@ -141,6 +141,9 @@ replace_once(
 replace_once(
     isolation,
     '''    async def _invoke(source_name: str) -> tuple[SourceOutcome, list[MarketOffer]]:
+        async with _source_limiter():
+            return await runner(source_name)''',
+    '''    async def _invoke(source_name: str) -> tuple[SourceOutcome, list[MarketOffer]]:
         async with source_slot(source_name, operation="search"):
             return await runner(source_name)''',
 )
