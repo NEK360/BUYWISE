@@ -781,7 +781,28 @@ async def get_context() -> AsyncIterator[BrowserContext]:
         if not contexts:
             raise RuntimeError(f\"No browser contexts on CDP {CDP_URL}. Is Chrome running with --remote-debugging-port?\")
         yield contexts[0]""",
-    """@asynccontextmanager
+    """async def _close_browser_context(context: BrowserContext) -> None:
+    """Close an owned context even when its caller has been cancelled."""
+    close_task = asyncio.create_task(
+        asyncio.wait_for(context.close(), timeout=_TAB_OP_TIMEOUT_S),
+        name="buywise:close-browser-context",
+    )
+    cancelled = False
+    while True:
+        try:
+            await asyncio.shield(close_task)
+            break
+        except asyncio.CancelledError:
+            if close_task.cancelled():
+                raise
+            cancelled = True
+        except Exception:
+            break
+    if cancelled:
+        raise asyncio.CancelledError
+
+
+@asynccontextmanager
 async def get_context() -> AsyncIterator[BrowserContext]:
     \"\"\"Yield a fresh non-persistent context for one owned page/session.\"\"\"
     async with get_browser() as browser:
@@ -791,7 +812,7 @@ async def get_context() -> AsyncIterator[BrowserContext]:
             try:
                 yield context
             finally:
-                await context.close()
+                await _close_browser_context(context)
             return
         contexts = browser.contexts
         if not contexts:
@@ -918,6 +939,117 @@ async def test_preview_get_context_creates_and_closes_a_fresh_context(monkeypatc
         assert second is not first
         assert not second.closed
     assert second.closed
+
+
+@pytest.mark.asyncio
+async def test_preview_context_closes_after_source_exception(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeContext:
+        closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    class FakeBrowser:
+        def __init__(self) -> None:
+            self.contexts = [object()]
+            self.created: list[FakeContext] = []
+
+        async def new_context(self) -> FakeContext:
+            context = FakeContext()
+            self.created.append(context)
+            return context
+
+    browser = FakeBrowser()
+
+    @asynccontextmanager
+    async def fake_get_browser():
+        yield browser
+
+    monkeypatch.setattr(chrome_cdp, "get_browser", fake_get_browser)
+    monkeypatch.setenv("CHROME_ISOLATE_CONTEXTS", "true")
+
+    with pytest.raises(RuntimeError, match="source failed"):
+        async with chrome_cdp.get_context():
+            raise RuntimeError("source failed")
+    assert browser.created[0].closed
+
+
+@pytest.mark.asyncio
+async def test_preview_context_closes_after_cancellation(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeContext:
+        closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    class FakeBrowser:
+        def __init__(self) -> None:
+            self.contexts = [object()]
+            self.created: list[FakeContext] = []
+
+        async def new_context(self) -> FakeContext:
+            context = FakeContext()
+            self.created.append(context)
+            return context
+
+    browser = FakeBrowser()
+    entered = asyncio.Event()
+    never = asyncio.Event()
+
+    @asynccontextmanager
+    async def fake_get_browser():
+        yield browser
+
+    monkeypatch.setattr(chrome_cdp, "get_browser", fake_get_browser)
+    monkeypatch.setenv("CHROME_ISOLATE_CONTEXTS", "true")
+
+    async def consume() -> None:
+        async with chrome_cdp.get_context():
+            entered.set()
+            await never.wait()
+
+    task = asyncio.create_task(consume())
+    await asyncio.wait_for(entered.wait(), timeout=1.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert browser.created[0].closed
+
+
+@pytest.mark.asyncio
+async def test_preview_context_closes_after_navigation_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeContext:
+        closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    class FakeBrowser:
+        def __init__(self) -> None:
+            self.contexts = [object()]
+            self.created: list[FakeContext] = []
+
+        async def new_context(self) -> FakeContext:
+            context = FakeContext()
+            self.created.append(context)
+            return context
+
+    browser = FakeBrowser()
+
+    @asynccontextmanager
+    async def fake_get_browser():
+        yield browser
+
+    monkeypatch.setattr(chrome_cdp, "get_browser", fake_get_browser)
+    monkeypatch.setenv("CHROME_ISOLATE_CONTEXTS", "true")
+
+    async def consume() -> None:
+        async with chrome_cdp.get_context():
+            await asyncio.sleep(10)
+
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(consume(), timeout=0.02)
+    assert browser.created[0].closed
 
 
 @pytest.mark.asyncio
