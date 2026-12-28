@@ -5,6 +5,9 @@ IMAGE="buywise-browser-runtime-smoke"
 CONTAINER="buywise-browser-runtime-smoke"
 PORT="10000"
 STATS_LOG="$(mktemp)"
+ACTIVE_SEARCH_LOG="$(mktemp)"
+ACTIVE_SEARCH_PID=""
+OLD_CHROMIUM_PID=""
 MONITOR_PID=""
 AUTH_PID=""
 MOCK_BROWSER_TICKET="buywise-ci-browser-ticket"
@@ -20,6 +23,7 @@ cleanup() {
     kill "$MONITOR_PID" >/dev/null 2>&1 || true
     wait "$MONITOR_PID" >/dev/null 2>&1 || true
   fi
+  if [ -n "$ACTIVE_SEARCH_PID" ]; then kill "$ACTIVE_SEARCH_PID" >/dev/null 2>&1 || true; wait "$ACTIVE_SEARCH_PID" >/dev/null 2>&1 || true; fi
   if [ -n "${AUTH_PID:-}" ]; then
     kill "$AUTH_PID" >/dev/null 2>&1 || true
     wait "$AUTH_PID" >/dev/null 2>&1 || true
@@ -56,7 +60,7 @@ else:
     print("DOCKER_STATS_SUMMARY unavailable")
 PY
   fi
-  rm -f "$STATS_LOG"
+  rm -f "$STATS_LOG" "$ACTIVE_SEARCH_LOG"
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   docker image rm "$IMAGE" >/dev/null 2>&1 || true
 }
@@ -428,6 +432,91 @@ case "$published_ports" in
   *9222*|*5900*|*6080*) echo "Private browser ports were published: $published_ports" >&2; exit 1 ;;
 esac
 
+# Start a real 49-source compare_prices request and crash Chromium only after
+# the MCP process has logged its start event and the client is still pending.
+echo "Starting active full 49-source smartphone search before Chromium crash..."
+docker exec -i \
+  -e "MCP_HTTP_AUTH_TOKEN=$MCP_TOKEN" \
+  -e "MCP_HTTP_TENANT_ID=$MCP_TENANT" \
+  "$CONTAINER" /opt/mcp/.venv/bin/python - <<'PY' >"$ACTIVE_SEARCH_LOG" 2>&1 &
+import asyncio, json, os
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+SOURCES = "wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,plati,ggsel,wmcentre,funpay,playerok".split(",")
+async def main():
+    headers = {"Authorization": "Bearer " + os.environ["MCP_HTTP_AUTH_TOKEN"], "X-MCP-Tenant": os.environ["MCP_HTTP_TENANT_ID"]}
+    transport = StreamableHttpTransport("http://127.0.0.1:8000/mcp", headers=headers)
+    async with Client(transport, mode="auto", timeout=650) as client:
+        print("ACTIVE_SEARCH_CLIENT_READY", flush=True)
+        result = await asyncio.wait_for(client.call_tool(
+            "compare_prices",
+            {"query": "смартфоны", "sources": SOURCES, "per_source_limit": 3},
+            raise_on_error=False,
+        ), timeout=640)
+        payload = result.structured_content or result.data
+        print("ACTIVE_SEARCH_RESULT " + json.dumps({
+            "is_error": result.is_error,
+            "sources_queried": len(payload.get("sources_queried", [])) if isinstance(payload, dict) else 0,
+        }, ensure_ascii=False), flush=True)
+try:
+    asyncio.run(main())
+except BaseException as error:
+    print("ACTIVE_SEARCH_EXCEPTION " + json.dumps({
+        "type": type(error).__name__, "message": str(error)[:250]
+    }, ensure_ascii=False), flush=True)
+PY
+ACTIVE_SEARCH_PID=$!
+
+search_started=false
+for attempt in $(seq 1 90); do
+  if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)" != "true" ]; then
+    docker logs "$CONTAINER" >&2 || true
+    cat "$ACTIVE_SEARCH_LOG" >&2 || true
+    echo "Worker exited before active compare_prices started" >&2
+    exit 1
+  fi
+  current_logs="$(docker logs "$CONTAINER" 2>&1 || true)"
+  if printf '%s\n' "$current_logs" | grep -F '"event": "compare_prices.start"' | grep -F '"query": "смартфоны"' >/dev/null; then
+    search_started=true
+    break
+  fi
+  if grep -E 'ACTIVE_SEARCH_(RESULT|EXCEPTION)' "$ACTIVE_SEARCH_LOG" >/dev/null 2>&1; then
+    cat "$ACTIVE_SEARCH_LOG" >&2
+    echo "Search completed or failed before the active crash window" >&2
+    exit 1
+  fi
+  sleep 1
+done
+if [ "$search_started" != "true" ]; then
+  docker logs "$CONTAINER" >&2 || true
+  cat "$ACTIVE_SEARCH_LOG" >&2 || true
+  echo "Did not observe compare_prices.start for the active smartphone search" >&2
+  exit 1
+fi
+sleep 3
+if ! kill -0 "$ACTIVE_SEARCH_PID" 2>/dev/null || grep -F "ACTIVE_SEARCH_RESULT " "$ACTIVE_SEARCH_LOG" >/dev/null 2>&1; then
+  cat "$ACTIVE_SEARCH_LOG" >&2 || true
+  echo "Search completed before the controlled Chromium crash" >&2
+  exit 1
+fi
+OLD_CHROMIUM_PID="$(docker exec "$CONTAINER" python3 - <<'PY'
+import os
+targets = []
+for entry in os.listdir("/proc"):
+    if not entry.isdigit():
+        continue
+    try:
+        cmd = open(f"/proc/{entry}/cmdline", "rb").read().replace(b"\0", b" ")
+        if b"--remote-debugging-port=9222" in cmd and b"--type=" not in cmd:
+            targets.append(int(entry))
+    except OSError:
+        continue
+assert len(targets) == 1, f"expected one Chromium parent during active search, got {targets}"
+print(targets[0])
+PY
+)"
+echo "ACTIVE_SEARCH_CONFIRMED chromium_parent_pid=$OLD_CHROMIUM_PID"
+
 # Controlled Chromium crash/recovery: kill only the supervised browser parent,
 # require the existing supervisor to stop the unhealthy container, then start the
 # same container again and prove that one fresh headed browser serves the 49-source registry.
@@ -478,6 +567,26 @@ printf '%s\n' "$crash_logs" | grep '"event":"browser.process.exited","process":"
   echo "Supervisor did not identify the exited Chromium process" >&2
   exit 1
 }
+
+# The stopped Worker process tree must terminate its in-flight MCP operation.
+active_search_stopped=false
+for attempt in $(seq 1 20); do
+  if ! kill -0 "$ACTIVE_SEARCH_PID" 2>/dev/null; then active_search_stopped=true; break; fi
+  sleep 1
+done
+if [ "$active_search_stopped" != "true" ]; then
+  cat "$ACTIVE_SEARCH_LOG" >&2 || true
+  echo "Active MCP search client remained blocked after Worker exit" >&2
+  exit 1
+fi
+wait "$ACTIVE_SEARCH_PID" >/dev/null 2>&1 || true
+ACTIVE_SEARCH_PID=""
+if grep -F "ACTIVE_SEARCH_RESULT " "$ACTIVE_SEARCH_LOG" >/dev/null 2>&1; then
+  cat "$ACTIVE_SEARCH_LOG" >&2 || true
+  echo "Active full search unexpectedly completed after Chromium crash" >&2
+  exit 1
+fi
+echo "ACTIVE_SEARCH_ABORTED_WITH_WORKER_EXIT; in-container MCP/browser tasks terminated with the old process tree."
 
 echo "Restarting the same Worker container after its supervised browser exit..."
 docker start "$CONTAINER" >/dev/null
