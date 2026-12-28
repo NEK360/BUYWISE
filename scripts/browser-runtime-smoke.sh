@@ -4,11 +4,50 @@ set -euo pipefail
 IMAGE="buywise-browser-runtime-smoke"
 CONTAINER="buywise-browser-runtime-smoke"
 PORT="10000"
+STATS_LOG="$(mktemp)"
+MONITOR_PID=""
 PASSWORD="buywise-ci-browser-access-only"
 MCP_TOKEN="buywise-ci-mcp-token-not-for-production"
 MCP_TENANT="buywise-ci-tenant"
 
 cleanup() {
+  if [ -n "${MONITOR_PID:-}" ]; then
+    kill "$MONITOR_PID" >/dev/null 2>&1 || true
+    wait "$MONITOR_PID" >/dev/null 2>&1 || true
+  fi
+  if [ -s "$STATS_LOG" ]; then
+    echo "Docker per-second runtime samples (memory usage; CPU):"
+    cat "$STATS_LOG"
+    python3 - "$STATS_LOG" <<'PY'
+import re
+import sys
+
+def to_bytes(value, unit):
+    scale = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
+    return float(value) * scale[unit]
+
+samples = []
+for line in open(sys.argv[1], encoding="utf-8"):
+    memory = re.search(r"([0-9.]+)\s*(B|KiB|MiB|GiB)\s*/", line)
+    cpu = re.search(r"([0-9.]+)%", line)
+    if memory and cpu:
+        samples.append((to_bytes(memory.group(1), memory.group(2)), float(cpu.group(1))))
+if samples:
+    memory = [row[0] for row in samples]
+    cpu = [row[1] for row in samples]
+    print(
+        "DOCKER_STATS_SUMMARY "
+        f"samples={len(samples)} "
+        f"ram_first_mib={memory[0] / 1024**2:.1f} "
+        f"ram_peak_mib={max(memory) / 1024**2:.1f} "
+        f"cpu_avg_pct={sum(cpu) / len(cpu):.2f} "
+        f"cpu_peak_pct={max(cpu):.2f}"
+    )
+else:
+    print("DOCKER_STATS_SUMMARY unavailable")
+PY
+  fi
+  rm -f "$STATS_LOG"
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   docker image rm "$IMAGE" >/dev/null 2>&1 || true
 }
@@ -47,6 +86,20 @@ if [ "$ready" != "true" ]; then
   echo "API health check did not become ready" >&2
   exit 1
 fi
+
+echo "Sampling container RAM/CPU once per second during MCP and live-source operations..."
+(
+  while [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)" = "true" ]; do
+    docker stats --no-stream --format '{{.MemUsage}};{{.CPUPerc}}' "$CONTAINER" >> "$STATS_LOG" 2>/dev/null || break
+    sleep 1
+  done
+) &
+MONITOR_PID=$!
+docker exec "$CONTAINER" sh -c '
+  for file in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.max; do
+    if [ -r "$file" ]; then printf "%s=" "$file"; cat "$file"; fi
+  done
+'
 
 echo "Checking authenticated MCP HTTP, all registered sources, and limited live search smoke..."
 docker exec -i \
