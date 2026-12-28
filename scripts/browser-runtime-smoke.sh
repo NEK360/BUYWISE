@@ -232,7 +232,7 @@ def processes():
             continue
         try:
             root = f"/proc/{item}"
-            argv = open(f"{root}/cmdline", "rb").read().split(b"\\0")
+            argv = open(f"{root}/cmdline", "rb").read().split(b"\0")
             argv = [part for part in argv if part]
             status = open(f"{root}/status", encoding="utf-8").read()
             uid_line = next(line for line in status.splitlines() if line.startswith("Uid:"))
@@ -271,7 +271,7 @@ for process in (xvfb, vnc, websockify):
     assert process[1] == browser_uid, "Xvfb, x11vnc and websockify must run as the browser UID"
 sandbox_helper = os.stat("/usr/lib/chromium/chrome-sandbox")
 assert not (sandbox_helper.st_mode & stat.S_ISUID), "unused setuid Chromium helper must not retain elevated privileges"
-browser_env = open(f"{chrome[3]}/environ", "rb").read().split(b"\\0")
+browser_env = open(f"{chrome[3]}/environ", "rb").read().split(b"\0")
 assert not any(item.startswith(b"MCP_HTTP_AUTH_TOKEN=") for item in browser_env)
 assert not any(item.startswith(b"MCP_HTTP_TENANT_ID=") for item in browser_env)
 assert not any(item.startswith(b"BROWSER_ACCESS_PASSWORD=") for item in browser_env)
@@ -288,7 +288,7 @@ api_home_stat = os.stat(api_home)
 handoff_key_stat = os.stat(handoff_key)
 assert api_home_stat.st_uid == api_uid and stat.S_IMODE(api_home_stat.st_mode) == 0o700
 assert handoff_key_stat.st_uid == api_uid and stat.S_IMODE(handoff_key_stat.st_mode) == 0o400
-mcp_env = open(f"{mcp[3]}/environ", "rb").read().split(b"\\0")
+mcp_env = open(f"{mcp[3]}/environ", "rb").read().split(b"\0")
 assert not any(item.startswith(b"BROWSER_HANDOFF_TOKEN_SECRET=") for item in mcp_env)
 authority_stat = os.stat(authority)
 assert home_mode == 0o700
