@@ -7,6 +7,7 @@ on:
       - "patches/upstream-currency-provenance.patch"
       - "patches/upstream-currency-provenance.base-sha"
       - "deployment/backend/apply-preview-browser-handoff.py"
+      - "deployment/backend/apply-browser-worker-optimizations.py"
       - ".github/workflows/stage10-upstream.yml"
       - "scripts/stage10_7_mcp_stdio_server.py"
       - "apps/api/src/**"
@@ -20,6 +21,7 @@ on:
       - "patches/upstream-currency-provenance.patch"
       - "patches/upstream-currency-provenance.base-sha"
       - "deployment/backend/apply-preview-browser-handoff.py"
+      - "deployment/backend/apply-browser-worker-optimizations.py"
       - ".github/workflows/stage10-upstream.yml"
       - "scripts/stage10_7_mcp_stdio_server.py"
       - "apps/api/src/**"
@@ -57,7 +59,7 @@ jobs:
             echo "Invalid upstream base SHA: $expected" >&2
             exit 1
           fi
-          required="029ae5c9ee89e912b6865bd3b3e9a661e89f9b97"
+          required="ea295dab487cdc222bf057e0c08094810056dc77"
           gitlink="$(git ls-tree HEAD -- vendor/ru-marketplace-mcp | awk '$1 == "160000" {print $3}')"
           if [[ "$expected" != "$required" || "$gitlink" != "$required" ]]; then
             echo "Pinned upstream revision mismatch (file=$expected gitlink=$gitlink required=$required)" >&2
@@ -107,6 +109,8 @@ jobs:
           fi
           git -C upstream diff --check
           python "$GITHUB_WORKSPACE/deployment/backend/apply-preview-browser-handoff.py" "$GITHUB_WORKSPACE/upstream"
+          python "$GITHUB_WORKSPACE/deployment/backend/apply-browser-worker-optimizations.py" "$GITHUB_WORKSPACE/upstream"
+          git -C upstream diff --check
           printf '%s\n' "$changes"
           echo "Applied unchanged Stage 10.4 patch $actual_patch_sha to upstream $actual"
 
