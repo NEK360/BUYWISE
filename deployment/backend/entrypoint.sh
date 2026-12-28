@@ -168,6 +168,11 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   export CHROME_STEALTH=0
   export CHROME_CDP_HOST=127.0.0.1
   export CHROME_CDP_PORT="${CHROME_CDP_PORT:-9222}"
+  CHROME_RENDERER_PROCESS_LIMIT="${CHROME_RENDERER_PROCESS_LIMIT:-2}"
+  case "$CHROME_RENDERER_PROCESS_LIMIT" in
+    1|2|3|4) ;;
+    *) echo "ERROR: CHROME_RENDERER_PROCESS_LIMIT must be one of 1, 2, 3 or 4" >&2; exit 1 ;;
+  esac
   export CHROME_SCRAPING_PROFILE=/home/buywise-browser/profile
   export CHROME_BINARY="${CHROME_BINARY:-/usr/local/bin/buywise-chromium}"
   export DISPLAY="${DISPLAY:-:99}"
@@ -623,7 +628,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
     --disable-sync \
     --no-first-run \
     --no-default-browser-check \
-    --renderer-process-limit=2 \
+    --renderer-process-limit="$CHROME_RENDERER_PROCESS_LIMIT" \
     --disable-features=Translate,BackForwardCache \
     --remote-debugging-address=127.0.0.1 \
     --remote-debugging-port="$CHROME_CDP_PORT" \
