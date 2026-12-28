@@ -926,13 +926,19 @@ async def test_search_card_and_review_paths_reuse_browser_gate_without_deadlock(
         calls.append("reviews")
         return SimpleNamespace(model_dump=lambda **_kwargs: {"feedbacks": []})
 
-    monkeypatch.setattr(server, "SOURCES", {"wildberries": SimpleNamespace(wildberries_card=card_tool)})
-    monkeypatch.setattr(server, "_CARD_TOOL_NAMES", {"wildberries": "wildberries_card"})
-    monkeypatch.setattr(
-        decision_server.compare,
+    # Patch the globals used by the actual function objects, not a package
+    # re-export that may be a different module facade in the test import graph.
+    card_globals = server._call_card_tool_unlimited.__globals__
+    monkeypatch.setitem(card_globals, "SOURCES", {"wildberries": SimpleNamespace(wildberries_card=card_tool)})
+    monkeypatch.setitem(card_globals, "_CARD_TOOL_NAMES", {"wildberries": "wildberries_card"})
+    review_globals = decision_server._review_sample.__globals__
+    review_server = review_globals["compare"]
+    monkeypatch.setitem(
+        review_server.__dict__,
         "SOURCES",
         {"wildberries": SimpleNamespace(wb_root_info=root_info, wb_reviews=reviews)},
     )
+    assert card_globals["SOURCES"]["wildberries"].wildberries_card is card_tool
 
     await asyncio.wait_for(isolation.gather_sources(["wildberries"], search_runner), timeout=1.0)
     card, requested_id = await asyncio.wait_for(server._call_card_tool("wildberries", "123"), timeout=1.0)
