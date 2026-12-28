@@ -154,18 +154,18 @@ replace_once(
 server = "packages/compare-connector/src/compare_connector/server.py"
 replace_once(
     server,
-    "import sys\nfrom collections import OrderedDict\nfrom collections.abc import Iterable\n",
+    "import importlib\nimport sys\nfrom collections import OrderedDict\nfrom collections.abc import Iterable\n",
     "import sys\nfrom collections import OrderedDict\nfrom collections.abc import Iterable, Mapping\n",
 )
 replace_once(
     server,
     "import datetime\nimport importlib\nimport json",
-    "import datetime\nimport json",
+    "import datetime\nimport importlib\nimport json",
 )
 replace_once(
     server,
     "from compare_connector.isolation import gather_sources, parse_optional_timeout, run_isolated_source",
-    "from compare_connector.isolation import gather_sources, parse_optional_timeout, run_isolated_source, source_slot\nfrom compare_connector.source_registry import LazySourceRegistry",
+    "from compare_connector.isolation import gather_sources, parse_optional_timeout, run_isolated_source, source_slot\nfrom compare_connector.source_registry import LazySourceRegistry, set_default_importer\nfrom compare_connector.source_inventory import build_compare_sources_report\n\nSOURCE_IMPORTER = importlib.import_module\nset_default_importer(SOURCE_IMPORTER)
 )
 replace_function(
     server,
@@ -173,7 +173,7 @@ replace_function(
     "\ndef _require_selected(",
     '''def _available_sources() -> LazySourceRegistry:
     chosen = selected()
-    return LazySourceRegistry(n for n in COMPARE_SOURCES if chosen is None or n in chosen)
+    return LazySourceRegistry((n for n in COMPARE_SOURCES if chosen is None or n in chosen), importer=SOURCE_IMPORTER)
 
 ''',
 )
@@ -182,14 +182,20 @@ registry_module = ROOT / "packages/compare-connector/src/compare_connector/sourc
 registry_module.write_text(
     '''from __future__ import annotations
 
-import importlib
 import threading
-from collections.abc import Iterable, Iterator, MutableMapping
+from collections.abc import Callable, Iterable, Iterator, MutableMapping
 from typing import Any
 
 from mcp_core.logging import log_event
 from mcp_core.redact import redact_error_text as _redact
 from mcp_core.sources import BY_NAME
+
+_DEFAULT_IMPORTER: Callable[[str], Any] | None = None
+
+
+def set_default_importer(importer: Callable[[str], Any]) -> None:
+    global _DEFAULT_IMPORTER
+    _DEFAULT_IMPORTER = importer
 
 
 class CachedSourceImportError(ImportError):
@@ -209,8 +215,11 @@ class CachedSourceImportError(ImportError):
 class LazySourceRegistry(MutableMapping[str, Any]):
     """Thread-safe lazy mapping. Mapping membership means registered, not imported."""
 
-    def __init__(self, names: Iterable[str] | dict[str, str]) -> None:
+    def __init__(self, names: Iterable[str] | dict[str, str], importer: Callable[[str], Any] | None = None) -> None:
         self._module_paths = dict(names) if isinstance(names, dict) else {name: BY_NAME[name].module for name in names}
+        self._importer = importer or _DEFAULT_IMPORTER
+        if self._importer is None:
+            raise TypeError("LazySourceRegistry requires an importer configured by the compare_connector aggregator")
         self._loaded: dict[str, Any] = {}
         # Store only immutable diagnostics, not exception tracebacks (which retain frames).
         self._failed: dict[str, dict[str, str]] = {}
@@ -246,7 +255,7 @@ class LazySourceRegistry(MutableMapping[str, Any]):
                 raise CachedSourceImportError(name, module_path, error_type, error_message) from None
 
             try:
-                module = importlib.import_module(module_path)
+                module = self._importer(module_path)
             except Exception as exc:
                 error_type = type(exc).__name__
                 error_message = _redact(str(exc))[:500] or "(no exception message)"
@@ -362,6 +371,97 @@ class LazySourceRegistry(MutableMapping[str, Any]):
     encoding="utf-8",
 )
 
+inventory_module = ROOT / "packages/compare-connector/src/compare_connector/source_inventory.py"
+inventory_module.write_text(
+    '''from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from .source_registry import LazySourceRegistry
+
+
+def build_compare_sources_report(
+    *,
+    sources: Mapping[str, Any],
+    chosen: set[str] | None,
+    card_tool_names: Mapping[str, Any],
+    searchable_names: list[str],
+    search_impls: Mapping[str, Any],
+    category_presets: Mapping[str, list[str]],
+    comparison_sources: list[str],
+    source_metadata: Mapping[str, Any],
+    notes_builder: Callable[[list[str], set[str]], Any],
+    source_timeout_s: float,
+    server_version: str,
+    server_started_at: str,
+    process_id: int,
+) -> dict[str, Any]:
+    """Build the public inventory response from lazy or materialized sources."""
+    if isinstance(sources, LazySourceRegistry):
+        all_states = sources.source_states()
+    elif isinstance(sources, Mapping):
+        all_states = [
+            {
+                "source": name,
+                "registered": True,
+                "status": "loaded",
+                "module": getattr(module, "__name__", None),
+                "error_type": None,
+                "error": None,
+            }
+            for name, module in sources.items()
+        ]
+    else:
+        raise TypeError("SOURCES must be a LazySourceRegistry or materialized Mapping")
+
+    states = [state for state in all_states if chosen is None or state["source"] in chosen]
+    registered = sorted(state["source"] for state in states if state["registered"])
+    loaded = sorted(state["source"] for state in states if state["status"] == "loaded")
+    not_loaded = sorted(state["source"] for state in states if state["status"] == "not_loaded")
+    failed = sorted(state["source"] for state in states if state["status"] == "failed")
+    source_errors = {
+        state["source"]: {
+            "module": state["module"],
+            "error_type": state["error_type"],
+            "message": state["error"],
+        }
+        for state in states if state["status"] == "failed"
+    }
+    deselected = set(card_tool_names) - chosen if chosen is not None else set()
+    registered_set = set(registered)
+    searchable = [
+        name for name in searchable_names
+        if name in registered_set and name not in failed
+    ]
+    not_installed = sorted(set(search_impls) - registered_set - deselected)
+
+    return {
+        "installed": loaded,
+        "registered": registered,
+        "not_loaded": not_loaded,
+        "loaded": loaded,
+        "failed": failed,
+        "source_errors": source_errors,
+        "source_status": states,
+        "searchable": searchable,
+        "not_installed": not_installed,
+        "deselected": sorted(deselected),
+        "categories": {name: list(source_metadata[name].categories) for name in comparison_sources},
+        "presets": {
+            f"@{category}": [name for name in members if name in searchable]
+            for category, members in category_presets.items()
+        },
+        "notes": notes_builder(loaded, deselected),
+        "source_timeout_s": source_timeout_s,
+        "server_version": server_version,
+        "server_started_at": server_started_at,
+        "process_id": process_id,
+    }
+''',
+    encoding="utf-8",
+)
+
 source_selection_tests = "packages/compare-connector/tests/test_source_selection.py"
 replace_once(
     source_selection_tests,
@@ -435,7 +535,27 @@ replace_function(
     server,
     "async def compare_sources(ctx: Context | None = None) -> dict[str, Any]:",
     "\ndef _client_capabilities",
-    "async def compare_sources(ctx: Context | None = None) -> dict[str, Any]:\n    \"\"\"Report registration and lazy-load state without importing source modules.\n\n    installed retains its upstream meaning: modules successfully imported and available\n    in this process. registered and not_loaded expose lazy modules without claiming\n    they have been verified; failed lists registered modules with their import\n    diagnostics in source_errors.\n\n    Full field list and error codes: `guide://compare/compare_sources`.\n    \"\"\"\n    log_event(\"compare_sources.start\")\n    chosen = selected()\n    states = [\n        state for state in _compare_source_states()\n        if chosen is None or state[\"source\"] in chosen\n    ]\n    registered = sorted(state[\"source\"] for state in states if state[\"registered\"])\n    loaded = sorted(state[\"source\"] for state in states if state[\"status\"] == \"loaded\")\n    not_loaded = sorted(state[\"source\"] for state in states if state[\"status\"] == \"not_loaded\")\n    failed = sorted(state[\"source\"] for state in states if state[\"status\"] == \"failed\")\n    source_errors = {\n        state[\"source\"]: {\n            \"module\": state[\"module\"],\n            \"error_type\": state[\"error_type\"],\n            \"message\": state[\"error\"],\n        }\n        for state in states if state[\"status\"] == \"failed\"\n    }\n    deselected = set(_CARD_TOOL_NAMES) - chosen if chosen is not None else set()\n    registered_set = set(registered)\n    searchable = [\n        name for name in SEARCHABLE\n        if name in registered_set and name not in failed\n    ]\n    not_installed = sorted(set(_SEARCH_IMPLS) - registered_set - deselected)\n\n    return {\n        \"installed\": loaded,\n        \"registered\": registered,\n        \"not_loaded\": not_loaded,\n        \"loaded\": loaded,\n        \"failed\": failed,\n        \"source_errors\": source_errors,\n        \"source_status\": states,\n        \"searchable\": searchable,\n        \"not_installed\": not_installed,\n        \"deselected\": sorted(deselected),\n        \"categories\": {name: list(BY_NAME[name].categories) for name in COMPARE_SOURCES},\n        \"presets\": {\n            f\"@{category}\": [name for name in members if name in searchable]\n            for category, members in CATEGORY_PRESETS.items()\n        },\n        \"notes\": build_source_notes(loaded, deselected),\n        \"source_timeout_s\": SOURCE_TIMEOUT_S,\n        \"server_version\": SERVER_VERSION,\n        \"server_started_at\": SERVER_STARTED_AT,\n        \"process_id\": os.getpid(),\n    }\n\n\ndef _compare_source_states() -> list[dict[str, Any]]:\n    \"\"\"Read lazy states without imports, or treat a materialized Mapping as loaded.\"\"\"\n    if isinstance(SOURCES, LazySourceRegistry):\n        return SOURCES.source_states()\n    if isinstance(SOURCES, Mapping):\n        return [\n            {\n                \"source\": name,\n                \"registered\": True,\n                \"status\": \"loaded\",\n                \"module\": getattr(module, \"__name__\", None),\n                \"error_type\": None,\n                \"error\": None,\n            }\n            for name, module in SOURCES.items()\n        ]\n    raise TypeError(\"SOURCES must be a LazySourceRegistry or materialized Mapping\")",
+    """async def compare_sources(ctx: Context | None = None) -> dict[str, Any]:
+    \"\"\"Report registered, loaded and failed connector sources without importing lazy modules.
+
+    Full field list and error codes: `guide://compare/compare_sources`.
+    \"\"\"
+    log_event("compare_sources.start")
+    return build_compare_sources_report(
+        sources=SOURCES,
+        chosen=selected(),
+        card_tool_names=_CARD_TOOL_NAMES,
+        searchable_names=SEARCHABLE,
+        search_impls=_SEARCH_IMPLS,
+        category_presets=CATEGORY_PRESETS,
+        comparison_sources=COMPARE_SOURCES,
+        source_metadata=BY_NAME,
+        notes_builder=build_source_notes,
+        source_timeout_s=SOURCE_TIMEOUT_S,
+        server_version=SERVER_VERSION,
+        server_started_at=SERVER_STARTED_AT,
+        process_id=os.getpid(),
+    )""",
 )
 
 # 3) Keep the upstream guide and its serialized schema aligned with compare_sources.
@@ -746,14 +866,14 @@ def test_all_49_text_search_sources_are_registered_without_imports(monkeypatch: 
 
     source_modules = {BY_NAME[name].module for name in names}
     imported: list[str] = []
-    real_import = source_registry.importlib.import_module
+    real_import = server.SOURCE_IMPORTER
 
     def record_import(module_path: str, package: str | None = None):
         if module_path in source_modules:
             imported.append(module_path)
         return real_import(module_path, package)
 
-    monkeypatch.setattr(source_registry.importlib, "import_module", record_import)
+    monkeypatch.setattr(server, "SOURCE_IMPORTER", record_import)
     registry = server._available_sources()
 
     assert len(registry) == 49
@@ -784,7 +904,7 @@ def test_only_first_requested_source_imports_and_module_is_cached(monkeypatch: p
         calls.append(module_path)
         return module
 
-    monkeypatch.setattr(source_registry.importlib, "import_module", fake_import)
+    monkeypatch.setattr(source_registry, "_DEFAULT_IMPORTER", fake_import)
     registry = source_registry.LazySourceRegistry({"wildberries": BY_NAME["wildberries"].module})
 
     assert "wildberries" in registry
@@ -832,7 +952,7 @@ def test_concurrent_first_access_imports_a_source_exactly_once(monkeypatch: pyte
         time.sleep(0.03)
         return module
 
-    monkeypatch.setattr(source_registry.importlib, "import_module", fake_import)
+    monkeypatch.setattr(source_registry, "_DEFAULT_IMPORTER", fake_import)
     registry = source_registry.LazySourceRegistry({"wildberries": BY_NAME["wildberries"].module})
 
     def load():
@@ -860,7 +980,7 @@ def test_one_failed_import_is_cached_and_does_not_block_sibling_sources(monkeypa
             raise ModuleNotFoundError("optional dependency is absent")
         return healthy
 
-    monkeypatch.setattr(source_registry.importlib, "import_module", fake_import)
+    monkeypatch.setattr(source_registry, "_DEFAULT_IMPORTER", fake_import)
     registry = source_registry.LazySourceRegistry(
         {
             broken_name: broken_path,
@@ -898,13 +1018,13 @@ def test_registry_caches_exception_raised_by_module_body(tmp_path, monkeypatch: 
     metadata["ozon"] = SimpleNamespace(module=module_name)
     monkeypatch.setattr(source_registry, "BY_NAME", metadata)
 
-    real_import = source_registry.importlib.import_module
+    real_import = server.SOURCE_IMPORTER
     calls: list[str] = []
     def tracked_import(module_path: str, package: str | None = None):
         calls.append(module_path)
         return real_import(module_path, package)
 
-    monkeypatch.setattr(source_registry.importlib, "import_module", tracked_import)
+    monkeypatch.setattr(source_registry, "_DEFAULT_IMPORTER", tracked_import)
     registry = source_registry.LazySourceRegistry({"ozon": module_name})
     with pytest.raises(RuntimeError, match="module body initialization exploded") as first:
         registry["ozon"]
@@ -932,7 +1052,7 @@ def test_registry_state_transitions_and_failed_source_does_not_hide_sibling(monk
             raise ImportError("synthetic adapter dependency missing")
         return good_module
 
-    monkeypatch.setattr(source_registry.importlib, "import_module", selective_import)
+    monkeypatch.setattr(source_registry, "_DEFAULT_IMPORTER", selective_import)
     registry = source_registry.LazySourceRegistry(paths)
     assert registry.source_state(good_name)["status"] == "not_loaded"
     assert registry.source_state(bad_name)["status"] == "not_loaded"
@@ -985,13 +1105,8 @@ async def test_compare_sources_reports_lazy_and_failed_states_without_importing(
             raise ModuleNotFoundError("test-only dependency missing")
         return object()
 
-    # Isolate the registry's importer instead of mutating the process-wide
-    # importlib module: FastMCP Client needs the real importlib while connecting.
-    monkeypatch.setattr(
-        source_registry,
-        "importlib",
-        SimpleNamespace(import_module=selective_import),
-    )
+    # Isolate the registry importer: FastMCP Client retains the real import system.
+    monkeypatch.setattr(source_registry, "_DEFAULT_IMPORTER", selective_import)
     registry = source_registry.LazySourceRegistry(paths)
     monkeypatch.setattr(server, "SOURCES", registry)
     async with Client(server.mcp) as client:
