@@ -782,7 +782,7 @@ async def get_context() -> AsyncIterator[BrowserContext]:
             raise RuntimeError(f\"No browser contexts on CDP {CDP_URL}. Is Chrome running with --remote-debugging-port?\")
         yield contexts[0]""",
     """async def _close_browser_context(context: BrowserContext) -> None:
-    """Close an owned context even when its caller has been cancelled."""
+    # Finish this owned context close before propagating caller cancellation.
     close_task = asyncio.create_task(
         asyncio.wait_for(context.close(), timeout=_TAB_OP_TIMEOUT_S),
         name="buywise:close-browser-context",
