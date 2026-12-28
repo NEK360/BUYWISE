@@ -154,7 +154,7 @@ replace_once(
 server = "packages/compare-connector/src/compare_connector/server.py"
 replace_once(
     server,
-    "import sys\nfrom collections import OrderedDict\nfrom collections.abc import Iterable, Mapping\n",
+    "import sys\nfrom collections import OrderedDict\nfrom collections.abc import Iterable\n",
     "import sys\nfrom collections import OrderedDict\nfrom collections.abc import Iterable, Mapping\n",
 )
 replace_once(
