@@ -69,9 +69,13 @@ docker build --pull=false -f "$BASE_DIR/Dockerfile.backend" -t "$BASE_IMAGE" "$B
 echo "BUILD optimized $OPT_SHA" | tee -a "$LOG_DIR/experiment.txt"
 docker build --pull=false -f "$OPT_DIR/Dockerfile.backend" -t "$OPT_IMAGE" "$OPT_DIR" 2>&1 | tee "$LOG_DIR/build-optimized.log"
 
-for image in "$BASE_IMAGE" "$OPT_IMAGE"; do
-  docker run --rm --entrypoint /bin/sh "$image" -c 'python3 --version; chromium --version' | tee -a "$LOG_DIR/runtime-versions.txt"
-done
+BASE_RUNTIME="$(docker run --rm --entrypoint /bin/sh "$BASE_IMAGE" -c 'python3 --version; chromium --version')"
+OPT_RUNTIME="$(docker run --rm --entrypoint /bin/sh "$OPT_IMAGE" -c 'python3 --version; chromium --version')"
+printf 'BASELINE\\n%s\\nOPTIMIZED\\n%s\\n' "$BASE_RUNTIME" "$OPT_RUNTIME" | tee "$LOG_DIR/runtime-versions.txt"
+if [ "$BASE_RUNTIME" != "$OPT_RUNTIME" ]; then
+  echo "ERROR: baseline and optimized Python/Chromium versions differ; this is not a matched experiment" >&2
+  exit 1
+fi
 
 run_one() {
   local mode="$1" image="$2" rep="$3"
