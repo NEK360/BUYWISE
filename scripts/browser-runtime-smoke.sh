@@ -183,9 +183,35 @@ async def main():
 
         inventory_result = await client.call_tool("compare_sources", {})
         assert not inventory_result.is_error, inventory_result
-        inventory = as_mapping(inventory_result.structured_content or inventory_result.data)
+        raw_inventory = inventory_result.structured_content or inventory_result.data
+        inventory = as_mapping(raw_inventory)
         searchable = inventory.get("searchable", [])
-        assert len(searchable) == 49, f"expected 49 searchable sources, found {len(searchable)}"
+        diagnostic = {
+            "marketplace_sources_env_count": len([x for x in os.environ.get("MARKETPLACE_SOURCES", "").split(",") if x.strip()]),
+            "structured_content_type": type(inventory_result.structured_content).__name__,
+            "data_type": type(inventory_result.data).__name__,
+            "inventory_keys": sorted(inventory),
+            "installed_count": len(inventory.get("installed", [])),
+            "registered_count": len(inventory.get("registered", [])),
+            "not_loaded_count": len(inventory.get("not_loaded", [])),
+            "loaded_count": len(inventory.get("loaded", [])),
+            "failed_count": len(inventory.get("failed", [])),
+            "searchable_count": len(searchable),
+            "not_installed_count": len(inventory.get("not_installed", [])),
+            "failed_names": inventory.get("failed", [])[:10],
+            "registered_names": inventory.get("registered", [])[:10],
+            "searchable_names": searchable[:10],
+            "result_text_prefix": str(inventory_result.content[0].text if inventory_result.content else "")[:800],
+        }
+        print("COMPARE_SOURCES_DIAGNOSTIC " + json.dumps(diagnostic, ensure_ascii=False))
+        assert len(inventory.get("registered", [])) == 49, (
+            "expected 49 registered sources; compare_sources contract mismatch: "
+            + json.dumps(diagnostic, ensure_ascii=False)
+        )
+        assert len(searchable) == 49, (
+            "expected 49 searchable sources; compare_sources contract mismatch: "
+            + json.dumps(diagnostic, ensure_ascii=False)
+        )
         print("MCP_OK tools/list and compare_sources; searchable_sources=49")
 
         query = "iPhone 16 128GB"
