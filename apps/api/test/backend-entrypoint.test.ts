@@ -27,6 +27,8 @@ test('Render backend entrypoint forces WB API-only env into MCP and stops both c
   assert.ok(script.includes('setpriv --reuid="$BROWSER_UID" --regid="$BROWSER_GID" --clear-groups'));
   assert.match(script, /env -i/);
   assert.match(script, /--no-sandbox/);
+  assert.match(script, /CHROME_RENDERER_PROCESS_LIMIT="\$\{CHROME_RENDERER_PROCESS_LIMIT:-2\}"/);
+  assert.match(script, /--renderer-process-limit="\$CHROME_RENDERER_PROCESS_LIMIT"/);
   assert.match(script, /setpriv --reuid="\$BROWSER_UID".*--no-new-privs/s);
   assert.match(script, /\/usr\/bin\/Xvfb "\$DISPLAY"/);
   assert.match(script, /Xvfb readiness poll/);
