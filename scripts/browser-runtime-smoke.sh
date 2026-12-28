@@ -48,6 +48,94 @@ if [ "$ready" != "true" ]; then
   exit 1
 fi
 
+echo "Checking authenticated MCP HTTP, all registered sources, and limited live search smoke..."
+docker exec -i \
+  -e "MCP_HTTP_AUTH_TOKEN=\${MCP_TOKEN}" \
+  -e "MCP_HTTP_TENANT_ID=\${MCP_TENANT}" \
+  "$CONTAINER" /opt/mcp/.venv/bin/python - <<'PY'
+import asyncio
+import json
+import os
+
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+
+
+def as_mapping(value):
+    if hasattr(value, "model_dump"):
+        value = value.model_dump(mode="json")
+    return value if isinstance(value, dict) else {}
+
+
+async def main():
+    headers = {
+        "Authorization": "Bearer " + os.environ["MCP_HTTP_AUTH_TOKEN"],
+        "X-MCP-Tenant": os.environ["MCP_HTTP_TENANT_ID"],
+    }
+    transport = StreamableHttpTransport(
+        "http://127.0.0.1:8000/mcp",
+        headers=headers,
+    )
+    async with Client(transport, mode="auto", timeout=45) as client:
+        tools = {tool.name for tool in await client.list_tools()}
+        assert "compare_sources" in tools and "compare_prices" in tools, tools
+
+        inventory_result = await client.call_tool("compare_sources", {})
+        assert not inventory_result.is_error, inventory_result
+        inventory = as_mapping(inventory_result.structured_content or inventory_result.data)
+        searchable = inventory.get("searchable", [])
+        assert len(searchable) == 49, f"expected 49 searchable sources, found {len(searchable)}"
+        print("MCP_OK tools/list and compare_sources; searchable_sources=49")
+
+        query = "iPhone 16 128GB"
+        for source in ("wildberries", "yandex_market", "dns"):
+            try:
+                result = await asyncio.wait_for(
+                    client.call_tool(
+                        "compare_prices",
+                        {"query": query, "sources": [source], "per_source_limit": 1},
+                        raise_on_error=False,
+                    ),
+                    timeout=90,
+                )
+                if result.is_error:
+                    print("LIVE_SOURCE_RESULT " + json.dumps({
+                        "source": source,
+                        "status": "tool_error",
+                        "error": str(result.content[0].text if result.content else "unknown")[:240],
+                    }, ensure_ascii=False))
+                    continue
+
+                payload = as_mapping(result.structured_content or result.data)
+                outcomes = payload.get("source_outcomes", [])
+                outcome = outcomes[0] if outcomes else {}
+                print("LIVE_SOURCE_RESULT " + json.dumps({
+                    "source": source,
+                    "status": outcome.get("status", "response_without_outcome"),
+                    "offers_returned": outcome.get("offers_returned"),
+                    "elapsed_ms": outcome.get("elapsed_ms"),
+                    "error_code": outcome.get("error_code"),
+                    "detail": str(outcome.get("detail", ""))[:180],
+                }, ensure_ascii=False))
+            except asyncio.TimeoutError:
+                print("LIVE_SOURCE_RESULT " + json.dumps({
+                    "source": source,
+                    "status": "client_timeout",
+                    "timeout_s": 90,
+                }))
+
+asyncio.run(main())
+PY
+
+echo "Browser Worker cgroup memory after MCP/live-search smoke:"
+docker exec "$CONTAINER" sh -c '
+  for file in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.max; do
+    if [ -r "$file" ]; then printf "%s=" "$file"; cat "$file"; fi
+  done
+  if [ -r /sys/fs/cgroup/memory.events ]; then
+    awk "$1 == \\"oom_kill\\" { print \\"oom_kill=\\" $2 }" /sys/fs/cgroup/memory.events
+  fi
+'
 echo "Checking that the noVNC route rejects anonymous access..."
 unauth_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:${PORT}/browser/vnc.html?host=127.0.0.1&port=${PORT}&path=browser/websockify&autoconnect=1")"
 echo "Anonymous noVNC response: HTTP ${unauth_status}"
