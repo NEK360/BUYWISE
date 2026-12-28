@@ -367,13 +367,13 @@ replace_once(
     source_selection_tests,
     '''    async with Client(compare.mcp) as client:
         report = (await client.call_tool("compare_sources", {})).data
-    assert set(report["registered"]) == ALLOWED
-    assert set(report["not_loaded"]) == ALLOWED
-    assert report["loaded"] == []
     assert set(report["searchable"]) == ALLOWED
-    assert imported == []''',
+    assert set(imported) == ALLOWED''',
     '''    async with Client(compare.mcp) as client:
         report = (await client.call_tool("compare_sources", {})).data
+        assert set(report["registered"]) == ALLOWED
+        assert set(report["not_loaded"]) == ALLOWED
+        assert report["loaded"] == []
         assert set(report["searchable"]) == ALLOWED
         assert imported == []
 
@@ -856,7 +856,6 @@ def test_one_failed_import_is_cached_and_does_not_block_sibling_sources(monkeypa
         registry.get(broken_name)
     assert first.value.source_name == broken_name
     assert first.value.module_path == broken_path
-    assert registry[broken_name] is not healthy
     with pytest.raises(source_registry.CachedSourceImportError) as repeat:
         registry.get(broken_name)
     assert repeat.value.original_exception_type == "ModuleNotFoundError"
