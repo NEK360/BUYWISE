@@ -115,22 +115,25 @@ Chromium, Xvfb, x11vnc и websockify. Она записывает live-исхо�
 пиковую память cgroup, OOM-kill и выборки RAM/CPU. Текущий дефолт лимита
 источников — 4; `BUYWISE_MAX_CONCURRENT_SOURCES` может его переопределить.
 
-Очередь browser admission классифицирует 49 текстовых источников через
-центральный `mcp_core.sources.source_route()`, а не по наличию Playwright
-импорта в модуле: HTTP-only источники не занимают browser slot; CDP-only и
-hybrid/fallback источники занимают admission slot до получения общего
-source semaphore. Wildberries учитывает `WB_TRANSPORT` и
-`WB_DOM_FALLBACK`. Ёмкость admission равна минимуму из
-`NavigationBudget.max_concurrent` (по умолчанию 3) и
-`BUYWISE_MAX_CONCURRENT_SOURCES - 1` (не ниже 1), чтобы оставлять один
-глобальный слот для HTTP-only работы.
+Очередь browser admission классифицирует каждую операцию с учётом
+центрального `mcp_core.sources.source_route()` и транспорта конкретного пути,
+а не по наличию Playwright импорта в модуле. Поэтому один connector может иметь
+разную классификацию для поиска и карточки: Yandex Eda search использует
+HTTPS POST и не занимает browser slot, а Yandex Eda card получает данные через
+Chrome CDP и занимает его. DNS search и card — CDP-only. WB search/card учитывают
+`WB_TRANSPORT` и `WB_DOM_FALLBACK`; WB review endpoint остаётся HTTP-only.
+HTTP-only операции не занимают browser slot; CDP-only и hybrid/fallback пути
+занимают admission slot до получения общего source semaphore.
 
-Admission queue не сериализует все операции в одну вкладку: `open_page()`
-создаёт принадлежащую запросу вкладку, а `NavigationBudget` ограничивает
-сами CDP-навигации глобально и отдельно на каждый host. Коннекторы могут
-дополнительно сериализовать собственные операции: DNS, например, использует
-`dns_connector.server._cdp_lock` вокруг `render_json()`. Отмена и исключение
-освобождают admission и общий source slots через async context managers.
+Ёмкость admission равна минимуму из `NavigationBudget.max_concurrent`
+(по умолчанию 3) и `BUYWISE_MAX_CONCURRENT_SOURCES - 1` (не ниже 1), чтобы
+оставлять один глобальный слот для HTTP-only работы. Это admission limit, а не
+лимит страниц: `open_page()` создаёт принадлежащую запросу вкладку,
+`NavigationBudget` ограничивает CDP-навигации глобально и отдельно на каждый
+host. Коннекторы дополнительно сериализуют собственные операции: DNS, например,
+использует `dns_connector.server._cdp_lock` вокруг `render_json()`. Отмена и
+исключение освобождают admission и общий source slots через async context
+managers.
 Отсутствие OOM не означает, что магазины не вернули 403, rate-limit,
 тайм-аут или parser drift.
 
