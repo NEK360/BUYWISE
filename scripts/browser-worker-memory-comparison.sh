@@ -157,26 +157,41 @@ from fastmcp.client.transports import StreamableHttpTransport
 def mapping(value):
     if hasattr(value, "model_dump"):
         value = value.model_dump(mode="json")
+    # FastMCP may expose untyped return data as structuredContent={"result": ...}.
+    # Accept both the structured wrapper and ClientResult.data, which is already unwrapped.
+    if isinstance(value, dict) and set(value) == {"result"}:
+        value = value["result"]
     return value if isinstance(value, dict) else {}
 
 def process_rss():
     py, chrome, renderer, chrome_count, renderer_count = 0, 0, 0, 0, 0
+    process_scan_errors = 0
     for entry in os.listdir("/proc"):
         if not entry.isdigit():
             continue
         try:
             cmd = open(f"/proc/{entry}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace").strip()
             comm = open(f"/proc/{entry}/comm", encoding="utf-8").read().strip().lower()
-            executable = os.readlink(f"/proc/{entry}/exe").lower()
             status = open(f"/proc/{entry}/status", encoding="utf-8").read()
             line = next((x for x in status.splitlines() if x.startswith("VmRSS:")), "")
             rss = int(line.split()[1]) * 1024 if line else 0
         except (OSError, ValueError, StopIteration):
+            process_scan_errors += 1
             continue
-        # MCP is launched via the 'compare-mcp' console script, so its comm/cmdline
-        # need not contain 'python'. The kernel executable symlink identifies the
-        # actual Python interpreter regardless of the console-script argv[0].
-        is_python = os.path.basename(executable).startswith("python")
+
+        # Do not make RSS visibility depend on /proc/<pid>/exe: Linux intentionally
+        # restricts that symlink across UIDs even when /proc/<pid>/status is readable.
+        executable = ""
+        try:
+            executable = os.path.basename(os.readlink(f"/proc/{entry}/exe")).lower()
+        except OSError:
+            pass
+        is_python = (
+            executable.startswith("python")
+            or comm.startswith("python")
+            or comm == "compare-mcp"
+            or "compare-mcp" in cmd.lower()
+        )
         if is_python and not cmd.endswith(" -"):
             py += rss
         if "chrom" in comm or "chrome" in cmd.lower():
@@ -191,6 +206,7 @@ def process_rss():
         "renderer_rss_bytes": renderer,
         "chromium_processes": chrome_count,
         "renderer_processes": renderer_count,
+        "process_scan_errors": process_scan_errors,
     }
 
 def cgroup_snapshot():
@@ -289,6 +305,19 @@ async def main():
             record["searchable_modules_after_search"] = len(inventory.get("searchable", []))
             record["metrics"] = cgroup_snapshot()
             result_records[label] = record
+            queried = set(record["sources_queried"])
+            if record["tool_error"]:
+                raise RuntimeError(f"{label} top-level MCP call failed: {record['tool_error_message']}")
+            if (
+                record["sources_queried_count"] != len(sources)
+                or record["source_outcomes_count"] != len(sources)
+                or queried != set(sources)
+            ):
+                raise RuntimeError(
+                    f"{label} did not execute the exact full source set: "
+                    f"queried={record['sources_queried_count']}, outcomes={record['source_outcomes_count']}, "
+                    f"missing={sorted(set(sources) - queried)}, extra={sorted(queried - set(sources))}"
+                )
 
         await run_search("first_full_search")
         await run_search("repeat_full_search")
@@ -307,24 +336,28 @@ PY
   # Capture final source/renderer RSS outside the temporary MCP client process.
   docker exec "$name" /opt/mcp/.venv/bin/python - <<'PY' | tee -a "$log"
 import json, os
-py=chrome=renderer=chrome_count=renderer_count=0
+py=chrome=renderer=chrome_count=renderer_count=scan_errors=0
 for entry in os.listdir("/proc"):
     if not entry.isdigit(): continue
     try:
         cmd=open(f"/proc/{entry}/cmdline","rb").read().replace(b"\0",b" ").decode(errors="replace").strip()
         comm=open(f"/proc/{entry}/comm",encoding="utf-8").read().strip().lower()
-        executable=os.readlink(f"/proc/{entry}/exe").lower()
         status=open(f"/proc/{entry}/status",encoding="utf-8").read()
         line=next((x for x in status.splitlines() if x.startswith("VmRSS:")),"")
         rss=int(line.split()[1])*1024 if line else 0
-    except (OSError,ValueError,StopIteration): continue
-    is_python=os.path.basename(executable).startswith("python")
+    except (OSError,ValueError,StopIteration):
+        scan_errors+=1
+        continue
+    try: executable=os.path.basename(os.readlink(f"/proc/{entry}/exe")).lower()
+    except OSError: executable=""
+    is_python=executable.startswith("python") or comm.startswith("python") or comm=="compare-mcp" or "compare-mcp" in cmd.lower()
     if is_python and not cmd.endswith(" -"): py+=rss
     if "chrom" in comm or "chrome" in cmd.lower():
         chrome+=rss; chrome_count+=1
         if "--type=renderer" in cmd: renderer+=rss; renderer_count+=1
-print("FINAL_PROCESS_RSS "+json.dumps({"python_rss_bytes":py,"chromium_rss_bytes":chrome,"renderer_rss_bytes":renderer,"chromium_processes":chrome_count,"renderer_processes":renderer_count}))
+print("FINAL_PROCESS_RSS "+json.dumps({"python_rss_bytes":py,"chromium_rss_bytes":chrome,"renderer_rss_bytes":renderer,"chromium_processes":chrome_count,"renderer_processes":renderer_count,"process_scan_errors":scan_errors}))
 PY
+
   docker exec "$name" sh -c 'echo "FINAL_CGROUP current=$(cat /sys/fs/cgroup/memory.current) peak=$(cat /sys/fs/cgroup/memory.peak) limit=$(cat /sys/fs/cgroup/memory.max)"; cat /sys/fs/cgroup/memory.events' | tee -a "$log"
 
   kill "$MONITOR_PID" >/dev/null 2>&1 || true
