@@ -400,7 +400,8 @@ async def test_cancelled_browser_waiter_releases_browser_gate_while_waiting_for_
         with pytest.raises(asyncio.CancelledError):
             await waiter
 
-        browser_releases[0].set()
+        for release in browser_releases:
+            release.set()
         http_release.set()
         await asyncio.gather(*active, http)
 
