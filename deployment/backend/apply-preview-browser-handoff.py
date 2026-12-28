@@ -782,25 +782,65 @@ async def get_context() -> AsyncIterator[BrowserContext]:
             raise RuntimeError(f\"No browser contexts on CDP {CDP_URL}. Is Chrome running with --remote-debugging-port?\")
         yield contexts[0]""",
     """async def _close_browser_context(context: BrowserContext) -> None:
-    # Finish this owned context close before propagating caller cancellation.
-    close_task = asyncio.create_task(
-        asyncio.wait_for(context.close(), timeout=_TAB_OP_TIMEOUT_S),
-        name="buywise:close-browser-context",
-    )
-    cancelled = False
-    while True:
-        try:
-            await asyncio.shield(close_task)
+    """Close one owned context without allowing cleanup to hold the request forever."""
+    close_task = asyncio.create_task(context.close(), name="buywise:close-browser-context")
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _TAB_OP_TIMEOUT_S
+    cancellation_requested = False
+    timed_out = False
+
+    # asyncio.wait does not cancel the child when this caller is cancelled.
+    # Continue the bounded cleanup window, then propagate caller cancellation.
+    while not close_task.done():
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            timed_out = True
             break
+        try:
+            await asyncio.wait({close_task}, timeout=remaining)
         except asyncio.CancelledError:
-            if close_task.cancelled():
+            cancellation_requested = True
+
+    if timed_out and not close_task.done():
+        close_task.cancel()
+        cancel_deadline = loop.time() + min(0.25, _TAB_OP_TIMEOUT_S)
+        while not close_task.done():
+            remaining = cancel_deadline - loop.time()
+            if remaining <= 0:
+                break
+            try:
+                await asyncio.wait({close_task}, timeout=remaining)
+            except asyncio.CancelledError:
+                cancellation_requested = True
+
+    if close_task.done():
+        try:
+            close_task.result()
+        except asyncio.CancelledError:
+            if not timed_out:
                 log_event("mcp.browser.context_close_cancelled", timeout_s=_TAB_OP_TIMEOUT_S)
-                raise
-            cancelled = True
         except Exception as exc:
             log_event("mcp.browser.context_close_failed", error=redact_error_text(str(exc))[:160])
-            break
-    if cancelled:
+    else:
+        # A third-party close coroutine may suppress cancellation. Do not await
+        # it indefinitely; observe any eventual result and report the timeout.
+        def _consume_late_close_result(task: asyncio.Task[Any]) -> None:
+            try:
+                task.result()
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                log_event("mcp.browser.context_close_failed", error=redact_error_text(str(exc))[:160])
+
+        close_task.add_done_callback(_consume_late_close_result)
+
+    if timed_out:
+        log_event(
+            "mcp.browser.context_close_timeout",
+            timeout_s=_TAB_OP_TIMEOUT_S,
+            cancellation_completed=close_task.done(),
+        )
+    if cancellation_requested:
         raise asyncio.CancelledError
 
 
@@ -1022,6 +1062,87 @@ async def test_preview_context_closes_after_cancellation(monkeypatch: pytest.Mon
     with pytest.raises(asyncio.CancelledError):
         await task
     assert browser.created[0].closed
+
+
+@pytest.mark.asyncio
+async def test_context_close_deadline_does_not_wait_for_a_cancellation_suppressing_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(chrome_cdp, "_TAB_OP_TIMEOUT_S", 0.02)
+
+    class FakeContext:
+        closed = False
+
+        def __init__(self) -> None:
+            self.release = asyncio.Event()
+            self.started = asyncio.Event()
+            self.finished = asyncio.Event()
+
+        async def close(self) -> None:
+            self.started.set()
+            try:
+                await self.release.wait()
+            except asyncio.CancelledError:
+                # Model a third-party close coroutine that suppresses cancellation.
+                await self.release.wait()
+            self.closed = True
+            self.finished.set()
+
+    class FakeBrowser:
+        def __init__(self) -> None:
+            self.contexts = [object()]
+            self.created: list[FakeContext] = []
+
+        async def new_context(self) -> FakeContext:
+            context = FakeContext()
+            self.created.append(context)
+            return context
+
+    browser = FakeBrowser()
+
+    @asynccontextmanager
+    async def fake_get_browser():
+        yield browser
+
+    monkeypatch.setattr(chrome_cdp, "get_browser", fake_get_browser)
+    monkeypatch.setenv("CHROME_ISOLATE_CONTEXTS", "true")
+
+    async with chrome_cdp.get_context():
+        pass
+
+    context = browser.created[0]
+    await asyncio.wait_for(context.started.wait(), timeout=0.1)
+    assert not context.finished.is_set(), "the close task should still be stuck after its cancellation was suppressed"
+
+    context.release.set()
+    await asyncio.wait_for(context.finished.wait(), timeout=0.2)
+    assert context.closed
+
+
+@pytest.mark.asyncio
+async def test_context_close_failure_does_not_mask_the_source_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeContext:
+        async def close(self) -> None:
+            raise OSError("browser context already disconnected")
+
+    class FakeBrowser:
+        contexts = [object()]
+
+        async def new_context(self) -> FakeContext:
+            return FakeContext()
+
+    browser = FakeBrowser()
+
+    @asynccontextmanager
+    async def fake_get_browser():
+        yield browser
+
+    monkeypatch.setattr(chrome_cdp, "get_browser", fake_get_browser)
+    monkeypatch.setenv("CHROME_ISOLATE_CONTEXTS", "true")
+
+    with pytest.raises(RuntimeError, match="source failed"):
+        async with chrome_cdp.get_context():
+            raise RuntimeError("source failed")
 
 
 @pytest.mark.asyncio
