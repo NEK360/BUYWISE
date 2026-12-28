@@ -242,11 +242,18 @@ def processes():
             continue
 
 all_processes = list(processes())
-chrome = next(
-    entry for entry in all_processes
-    if entry[1] == browser_uid
-    and any(b"--remote-debugging-port=9222" in arg for arg in entry[2])
-)
+
+def require_browser_process(fragment):
+    return next(
+        entry for entry in all_processes
+        if entry[1] == browser_uid
+        and any(fragment in arg for arg in entry[2])
+    )
+
+chrome = require_browser_process(b"--remote-debugging-port=9222")
+xvfb = require_browser_process(b"Xvfb")
+vnc = require_browser_process(b"x11vnc")
+websockify = require_browser_process(b"websockify")
 api = next(
     entry for entry in all_processes
     if entry[1] == api_uid
@@ -258,6 +265,10 @@ mcp = next(
     and any(b"compare-mcp" in arg for arg in entry[2])
 )
 assert any(b"--no-sandbox" == arg for arg in chrome[2]), "approved experimental mode must be explicit"
+chrome_env = open(f"{chrome[3]}/environ", "rb").read().split(b"\0")
+assert b"DISPLAY=:99" in chrome_env, "headed Chrome must keep the configured Xvfb display"
+for process in (xvfb, vnc, websockify):
+    assert process[1] == browser_uid, "Xvfb, x11vnc and websockify must run as the browser UID"
 sandbox_helper = os.stat("/usr/lib/chromium/chrome-sandbox")
 assert not (sandbox_helper.st_mode & stat.S_ISUID), "unused setuid Chromium helper must not retain elevated privileges"
 browser_env = open(f"{chrome[3]}/environ", "rb").read().split(b"\\0")
@@ -305,4 +316,19 @@ if [ "$oom_killed" != "false" ]; then
   exit 1
 fi
 docker stats --no-stream --format 'BUYWISE browser/API memory: {{.MemUsage}}; CPU: {{.CPUPerc}}' "$CONTAINER"
-echo "Protected noVNC route, separate browser UID, private X11 profile, secret-free browser environment, loopback CDP and 512 MB runtime smoke passed."
+# Prove the supervisor handles SIGTERM cleanly; do not rely on force removal.
+if [ -n "${MONITOR_PID:-}" ]; then
+  kill "$MONITOR_PID" >/dev/null 2>&1 || true
+  wait "$MONITOR_PID" >/dev/null 2>&1 || true
+  MONITOR_PID=""
+fi
+docker stop --time 20 "$CONTAINER" >/dev/null 2>&1 || true
+exit_code="$(docker inspect -f '{{.State.ExitCode}}' "$CONTAINER")"
+oom_after_stop="$(docker inspect -f '{{.State.OOMKilled}}' "$CONTAINER")"
+if [ "$exit_code" != "0" ] || [ "$oom_after_stop" != "false" ]; then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Container did not stop cleanly: exit_code=$exit_code oom_killed=$oom_after_stop" >&2
+  exit 1
+fi
+
+echo "Protected noVNC, Xvfb/x11vnc/websockify, CDP, MCP live search and graceful shutdown checks passed under 512 MiB / 0.1 CPU."
