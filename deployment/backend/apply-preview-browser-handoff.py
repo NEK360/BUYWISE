@@ -640,8 +640,8 @@ replace_once(
 
 replace_once(
     cdp,
+    "from mcp_core.errors import ConnectorError, ErrorCode, TransportDownError, raise_tool_error\n",
     "from mcp_core.errors import ConnectorError, ErrorCode, TransportDownError, raise_tool_error\nfrom mcp_core.logging import log_event\nfrom mcp_core.transport.browser_context_cleanup import close_browser_context\n",
-    "from mcp_core.errors import ConnectorError, ErrorCode, TransportDownError, raise_tool_error\nfrom mcp_core.logging import log_event\n",
 )
 
 replace_once(
