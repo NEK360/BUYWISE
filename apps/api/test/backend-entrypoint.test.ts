@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, chmod, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, chmod, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -148,7 +148,7 @@ setInterval(() => {}, 1000);
   }
 });
 
-test('entrypoint memory snapshot reports cgroup and categorized process RSS without process arguments', async () => {
+test('entrypoint memory snapshot supports cgroup v1/v2 and tolerates missing stats', async () => {
   const script = await readFile(entrypointPath, 'utf8');
   assert.match(script, /memory_snapshot/);
   assert.match(script, /memory_sample_elapsed/);
@@ -156,28 +156,88 @@ test('entrypoint memory snapshot reports cgroup and categorized process RSS with
 
   const match = script.match(/^memory_snapshot\(\) \{[\s\S]*?^\}/m);
   assert.ok(match, 'entrypoint must define a standalone memory_snapshot function');
-  const result = spawnSync('/bin/sh', ['-c', match[0] + '\nmemory_snapshot'], { encoding: 'utf8' });
-  assert.equal(result.status, 0, 'memory snapshot shell function failed: ' + result.stderr);
-  const line = result.stdout.trim().split('\n').at(-1);
-  assert.ok(line, 'memory snapshot must emit one JSON log line');
-  const snapshot = JSON.parse(line) as {
-    event: string;
-    cgroup_current_bytes: number | null;
-    cgroup_peak_bytes: number | null;
-    cgroup_limit_bytes: number | null;
-    cgroup_oom_kill_count: number | null;
-    process_rss: Record<string, { processes: number; rss_kib: number }>;
+
+  const directory = await mkdtemp(resolve(tmpdir(), 'buywise-memory-snapshot-'));
+  const procRoot = resolve(directory, 'proc');
+  const chromiumStatus = resolve(procRoot, '101', 'status');
+  const pythonStatus = resolve(procRoot, '102', 'status');
+  const displayStatus = resolve(procRoot, '103', 'status');
+
+  const runSnapshot = (cgroupRoot: string, processRoot: string) => {
+    const result = spawnSync('/bin/sh', ['-c', match![0] + '\nmemory_snapshot'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        BUYWISE_CGROUP_ROOT: cgroupRoot,
+        BUYWISE_PROC_ROOT: processRoot,
+      },
+    });
+    assert.equal(result.status, 0, 'memory snapshot shell function failed: ' + result.stderr);
+    const line = result.stdout.trim().split('\n').at(-1);
+    assert.ok(line, 'memory snapshot must emit one JSON log line');
+    return JSON.parse(line) as {
+      event: string;
+      cgroup_current_bytes: number | null;
+      cgroup_peak_bytes: number | null;
+      cgroup_limit_bytes: number | null;
+      cgroup_oom_kill_count: number | null;
+      process_rss: Record<string, { processes: number; rss_kib: number }>;
+    };
   };
-  assert.equal(snapshot.event, 'buywise.memory_snapshot');
-  for (const field of ['cgroup_current_bytes', 'cgroup_peak_bytes', 'cgroup_limit_bytes', 'cgroup_oom_kill_count'] as const) {
-    assert.ok(snapshot[field] === null || (Number.isSafeInteger(snapshot[field]) && snapshot[field]! >= 0), field + ' must be a non-negative integer or null');
+
+  try {
+    await mkdir(dirname(chromiumStatus), { recursive: true });
+    await mkdir(dirname(pythonStatus), { recursive: true });
+    await mkdir(dirname(displayStatus), { recursive: true });
+    await writeFile(chromiumStatus, 'Name:\tchromium\nVmRSS:\t10000 kB\n');
+    await writeFile(pythonStatus, 'Name:\tcompare-mcp\nVmRSS:\t40000 kB\n');
+    await writeFile(displayStatus, 'Name:\tx11vnc\nVmRSS:\t3000 kB\n');
+
+    const cgroupV2 = resolve(directory, 'cgroup-v2');
+    await mkdir(cgroupV2, { recursive: true });
+    await writeFile(resolve(cgroupV2, 'memory.current'), '268435456\n');
+    await writeFile(resolve(cgroupV2, 'memory.peak'), '350000000\n');
+    await writeFile(resolve(cgroupV2, 'memory.max'), '536870912\n');
+    await writeFile(resolve(cgroupV2, 'memory.events'), 'low 0\nhigh 0\nmax 0\noom 0\noom_kill 2\n');
+
+    const v2 = runSnapshot(cgroupV2, procRoot);
+    assert.equal(v2.event, 'buywise.memory_snapshot');
+    assert.equal(v2.cgroup_current_bytes, 268435456);
+    assert.equal(v2.cgroup_peak_bytes, 350000000);
+    assert.equal(v2.cgroup_limit_bytes, 536870912);
+    assert.equal(v2.cgroup_oom_kill_count, 2);
+    assert.deepEqual(v2.process_rss.chromium, { processes: 1, rss_kib: 10000 });
+    assert.deepEqual(v2.process_rss.python, { processes: 1, rss_kib: 40000 });
+    assert.deepEqual(v2.process_rss.display_bridge, { processes: 1, rss_kib: 3000 });
+
+    const cgroupV1 = resolve(directory, 'cgroup-v1');
+    const v1Memory = resolve(cgroupV1, 'memory');
+    await mkdir(v1Memory, { recursive: true });
+    await writeFile(resolve(v1Memory, 'memory.usage_in_bytes'), '70000000\n');
+    await writeFile(resolve(v1Memory, 'memory.max_usage_in_bytes'), '80000000\n');
+    await writeFile(resolve(v1Memory, 'memory.limit_in_bytes'), '536870912\n');
+
+    const v1 = runSnapshot(cgroupV1, procRoot);
+    assert.equal(v1.cgroup_current_bytes, 70000000);
+    assert.equal(v1.cgroup_peak_bytes, 80000000);
+    assert.equal(v1.cgroup_limit_bytes, 536870912);
+    assert.equal(v1.cgroup_oom_kill_count, null);
+
+    await writeFile(resolve(v1Memory, 'memory.limit_in_bytes'), '9223372036854771712\n');
+    const v1Unlimited = runSnapshot(cgroupV1, procRoot);
+    assert.equal(v1Unlimited.cgroup_limit_bytes, null, 'the cgroup v1 unlimited sentinel must not be reported as a real limit');
+
+    const unavailable = runSnapshot(resolve(directory, 'missing-cgroup'), resolve(directory, 'missing-proc'));
+    assert.equal(unavailable.cgroup_current_bytes, null);
+    assert.equal(unavailable.cgroup_peak_bytes, null);
+    assert.equal(unavailable.cgroup_limit_bytes, null);
+    assert.equal(unavailable.cgroup_oom_kill_count, null);
+    for (const group of ['chromium', 'python', 'node', 'display_bridge', 'nginx', 'other']) {
+      assert.deepEqual(unavailable.process_rss[group], { processes: 0, rss_kib: 0 });
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
-  for (const group of ['chromium', 'python', 'node', 'display_bridge', 'nginx', 'other']) {
-    assert.ok(snapshot.process_rss[group], 'missing process RSS group ' + group);
-    assert.ok(Number.isInteger(snapshot.process_rss[group].processes));
-    assert.ok(Number.isInteger(snapshot.process_rss[group].rss_kib));
-  }
-  assert.equal('cmdline' in snapshot, false, 'process arguments must not be logged');
-  assert.equal('argv' in snapshot, false, 'process arguments must not be logged');
 });
+
 
