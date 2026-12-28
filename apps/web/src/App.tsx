@@ -77,9 +77,20 @@ function normalizeJobResult(data: SearchResult, mode: SearchMode, value: string,
 
 async function pollExistingSearchJob(jobId: string): Promise<SearchJobDto<SearchResult>> {
   try {
-    return await pollSearchJob<SearchResult>(jobId, { fetcher: apiFetch });
+    return await pollSearchJob<SearchResult>(jobId, {
+      fetcher: apiFetch,
+      onTransientFailure: (details) => console.warn('buywise.search.poll.transient', {
+        ...details, traceId: jobId,
+      }),
+    });
   } catch (cause) {
-    if (cause instanceof SearchJobPollingError && !cause.retryable) clearActiveSearchJob();
+    if (cause instanceof SearchJobPollingError) {
+      console.error('buywise.search.poll.failed', {
+        jobId, traceId: jobId, code: cause.code, retryable: cause.retryable,
+        causeName: cause.cause instanceof Error ? cause.cause.name : null,
+      });
+      if (!cause.retryable) clearActiveSearchJob();
+    }
     throw cause;
   }
 }
@@ -95,7 +106,7 @@ async function createSearchJob(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ mode, ...payload }),
   });
-  const created = await readApiJson<{ jobId?: string; error?: string; message?: string }>(response, 'Сервис поиска сейчас недоступен.');
+  const created = await readApiJson<{ jobId?: string; traceId?: string; requestId?: string; error?: string; message?: string }>(response, 'Сервис поиска сейчас недоступен.');
   if (response.status === 429) throw new Error('Слишком много запросов подряд. Подождите и повторите поиск.');
   // Older Native Preview and the local fixture API predate the job endpoint.
   // Keep them usable, but use the resumable job flow whenever the route exists.
@@ -111,6 +122,10 @@ async function createSearchJob(
     return { id: '', status: 'succeeded', result: data, error: null };
   }
   if (!response.ok || !created.jobId) throw new Error(created.error ?? created.message ?? 'Не удалось запустить поиск.');
+  console.info('buywise.search.job.accepted', {
+    requestId: created.requestId ?? null, jobId: created.jobId,
+    traceId: created.traceId ?? created.jobId, mode,
+  });
   saveActiveSearchJob({ id: created.jobId, mode, query: queryHint.slice(0, 300), createdAt: new Date().toISOString() });
   return pollExistingSearchJob(created.jobId);
 }
@@ -125,8 +140,11 @@ async function continueSearchJob(jobId: string, mode: SearchMode, queryHint: str
     headers: { 'Content-Type': 'application/json' },
     body: '{}',
   });
-  const accepted = await readApiJson<{ error?: string; message?: string }>(response, 'Не удалось продолжить поиск.');
+  const accepted = await readApiJson<{ requestId?: string; traceId?: string; error?: string; message?: string }>(response, 'Не удалось продолжить поиск.');
   if (!response.ok) throw new Error(accepted.error ?? accepted.message ?? 'Сеанс проверки больше недоступен.');
+  console.info('buywise.search.job.resumed', {
+    requestId: accepted.requestId ?? null, jobId, traceId: accepted.traceId ?? jobId,
+  });
   return pollExistingSearchJob(jobId);
 }
 

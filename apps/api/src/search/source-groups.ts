@@ -42,6 +42,7 @@ export type SearchGroupEventName = 'search.group.started' | 'search.group.comple
 export interface SearchGroupTraceContext {
   requestId: string;
   jobId: string;
+  traceId?: string;
   onEvent: (event: SearchGroupEventName, fields: Record<string, unknown>) => void;
   /** Test seam; production uses the bounded recovery schedule below. */
   transportRetryDelaysMs?: number[];
@@ -77,6 +78,7 @@ function emitSearchGroupEvent(
     trace.onEvent(event, {
       requestId: trace.requestId,
       jobId: trace.jobId,
+      traceId: trace.traceId ?? trace.jobId,
       ...fields,
     });
   } catch {

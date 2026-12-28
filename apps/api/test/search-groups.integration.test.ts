@@ -347,6 +347,7 @@ test('pipeline reports MCP timeout separately and emits request/job-correlated t
   assert.ok(events.some((entry) => entry.event === 'mcp.call.timeout'
     && entry.fields.requestId === 'req-pipeline-timeout'
     && entry.fields.jobId === 'job-pipeline-timeout'
+    && entry.fields.traceId === 'job-pipeline-timeout'
     && entry.fields.timeoutMs === 100_000));
 });
 

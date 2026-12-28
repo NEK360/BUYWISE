@@ -98,14 +98,14 @@ function logSearchJobTerminal(jobId: string, requestId: string, startedAt: numbe
   const job = jobStore.get(jobId);
   const durationMs = Math.max(0, Date.now() - startedAt);
   if (!job) {
-    app.log.warn({ event: 'search.job.failed', jobId, requestId, durationMs, errorCode: 'job_not_found_after_execution' }, 'search.job.failed');
+    app.log.warn({ event: 'search.job.failed', jobId, traceId: jobId, requestId, durationMs, errorCode: 'job_not_found_after_execution' }, 'search.job.failed');
     return;
   }
   if (job.status === 'succeeded' && job.result) {
     const outcomes = job.result.sourceOutcomes ?? [];
     const successfulResponses = outcomes.filter((outcome) => ['ok', 'success', 'no_offers'].includes(outcome.status)).length;
     app.log.info({
-      event: 'search.job.completed', jobId, requestId, durationMs,
+      event: 'search.job.completed', jobId, traceId: jobId, requestId, durationMs,
       offerCount: job.result.offers.length, queriedSourceCount: job.result.sourcesQueried.length,
       successfulResponses, failedResponses: Math.max(0, outcomes.length - successfulResponses),
       complete: job.result.complete, coverageStatus: job.result.coverageStatus ?? null,
@@ -113,7 +113,7 @@ function logSearchJobTerminal(jobId: string, requestId: string, startedAt: numbe
     return;
   }
   app.log.error({
-    event: 'search.job.failed', jobId, requestId, durationMs,
+    event: 'search.job.failed', jobId, traceId: jobId, requestId, durationMs,
     errorCode: job.error?.code ?? (job.status === 'cancelled' ? 'search_cancelled' : 'search_failed'),
     status: job.status,
   }, 'search.job.failed');
@@ -123,6 +123,7 @@ function createSearchTrace(requestId: string, jobId: string): SearchTraceContext
   return {
     requestId,
     jobId,
+    traceId: jobId,
     onEvent: (event, fields) => {
       app.log.info({ ...fields, event }, event);
     },
@@ -683,7 +684,7 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
     const startedAt = Date.now();
     const trace = createSearchTrace(requestId, job.id);
     app.log.info({
-      event: 'search.job.started', jobId: job.id, requestId, mode: searchRequest.mode,
+      event: 'search.job.started', jobId: job.id, traceId: job.id, requestId, mode: searchRequest.mode,
       hasSelectedSources: Boolean(searchRequest.sources?.length), selectedSourceCount: searchRequest.sources?.length ?? 0,
     }, 'search.job.started');
     void runSearchJob(jobStore, job.id, async (signal, setStage) => {
@@ -696,6 +697,8 @@ app.post<{ Body: Record<string, unknown> }>('/api/search/jobs', {
     handedOff = true;
     return reply.code(202).send({
       jobId: job.id,
+      traceId: job.id,
+      requestId,
       mode: job.mode,
       status: job.status,
       createdAt: job.createdAt,
@@ -798,12 +801,14 @@ app.post<{ Params: { id: string } }>('/api/search/jobs/:id/continue', {
   const requestId = request.id;
   const startedAt = Date.now();
   const trace = createSearchTrace(requestId, job.id);
-  app.log.info({ event: 'search.job.started', jobId: job.id, requestId, mode: job.mode, resumed: true }, 'search.job.started');
+  app.log.info({ event: 'search.job.started', jobId: job.id, traceId: job.id, requestId, mode: job.mode, resumed: true }, 'search.job.started');
   void runSearchJob(jobStore, id, async (signal, setStage) =>
     pipeline.execute(originalRequest, signal, setStage, job.id, trace), true)
     .then(() => logSearchJobTerminal(job.id, requestId, startedAt));
   return reply.code(202).send({
     jobId: id,
+    traceId: id,
+    requestId,
     mode: job.mode,
     status: 'running',
     pollPath: `/api/search/jobs/${id}`,
