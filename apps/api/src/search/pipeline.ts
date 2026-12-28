@@ -260,6 +260,9 @@ export class SearchPipeline {
         if (error.kind === 'transport_down') {
           throw new SearchPipelineError(503, 'mcp_transport_down', error.message);
         }
+        if (error.kind === 'dns_error') {
+          throw new SearchPipelineError(502, 'mcp_dns_error', error.message);
+        }
         throw new SearchPipelineError(502, 'mcp_remote_error', error.message);
       }
       throw unavailableError();
