@@ -795,8 +795,13 @@ app.post<{ Params: { id: string } }>('/api/search/jobs/:id/continue', {
   if (!originalRequest) {
     return reply.code(410).send({ error: 'Исходный запрос поиска больше не сохранён. Запустите новый поиск.', code: 'job_request_expired' });
   }
-  runSearchJob(jobStore, id, async (signal, setStage) =>
-    pipeline.execute(originalRequest, signal, setStage, job.id), true);
+  const requestId = request.id;
+  const startedAt = Date.now();
+  const trace = createSearchTrace(requestId, job.id);
+  app.log.info({ event: 'search.job.started', jobId: job.id, requestId, mode: job.mode, resumed: true }, 'search.job.started');
+  void runSearchJob(jobStore, id, async (signal, setStage) =>
+    pipeline.execute(originalRequest, signal, setStage, job.id, trace), true)
+    .then(() => logSearchJobTerminal(job.id, requestId, startedAt));
   return reply.code(202).send({
     jobId: id,
     mode: job.mode,
