@@ -461,114 +461,16 @@ replace_once(
     lifespan=browser_handoff_lifespan,
     instructions=(""",
 )
+ozon_browser_module = ROOT / "packages/ozon-connector/src/ozon_connector/browser_fetch.py"
+ozon_browser_module.write_text(
+    "from __future__ import annotations\n\nimport asyncio\nimport hashlib\nimport json\nfrom typing import Any\n\nasync def cdp_fetch_json(api_url: str, ctx: Context | None) -> tuple[int, str]:\n    \"\"\"Tier-2: fetch from an owned Ozon tab and retain only a confirmed challenge.\n\n    A retained tab belongs to the authenticated compare_prices search scope.\n    After the person clears the visible check, the same search repeats the same\n    in-page request on the same tab. No CAPTCHA-solving or scripted clicking.\n    \"\"\"\n    scope = current_client_scope(ctx)\n    homepage = \"https://www.ozon.ru/\"\n    # Keep one retained operation per exact composer endpoint within the search.\n    import hashlib\n    operation = \"ozon_composer_\" + hashlib.sha256(api_url.encode(\"utf-8\")).hexdigest()[:20]\n    page_options = {\"ozon_windows_compat\": True} if host._settings.chrome_compat == \"windows\" else {}\n\n    async def _read(page) -> dict[str, Any]:\n        if match := host.detect_challenge_url(getattr(page, \"url\", \"\")):\n            return {\n                \"status\": 403,\n                \"text\": \"\",\n                \"challenge_type\": match.challenge_type,\n                \"challenge_reason\": match.reason,\n            }\n        raw = await asyncio.wait_for(\n            page.evaluate(\n                \"\"\"async (args) => {\n                const url = args.url;\n                const cap = args.cap;\n                const res = await fetch(url, {\n                    credentials: 'include',\n                    redirect: url.includes('/entrypoint-api.bx/') ? 'error' : 'follow',\n                    headers: {\n                        'Accept': 'application/json',\n                        'x-o3-app-name': 'dweb_client',\n                        'x-o3-app-version': 'release_2-7-1',\n                        'x-o3-page-type': 'detail'\n                    }\n                });\n                const reader = res.body.getReader();\n                let total = 0;\n                let chunks = [];\n                while (true) {\n                    const {done, value} = await reader.read();\n                    if (done) break;\n                    total += value.length;\n                    if (total > cap) return JSON.stringify({status: 0, text: 'BODY_CAP_EXCEEDED'});\n                    chunks.push(value);\n                }\n                const buf = new Uint8Array(total);\n                let off = 0;\n                for (const c of chunks) { buf.set(c, off); off += c.length; }\n                return JSON.stringify({status: res.status, text: new TextDecoder().decode(buf)});\n            }\"\"\",\n                {\"url\": api_url, \"cap\": host.MAX_BODY_BYTES},\n            ),\n            timeout=30.0,\n        )\n        result = json.loads(raw) if isinstance(raw, str) else raw\n        status = int(result.get(\"status\", 0))\n        body = result.get(\"text\", \"\")\n        challenge_error = host._challenge.classify_http_challenge(\n            status, body if isinstance(body, str) else \"\", provider=\"ozon\", what=\"composer\", tier=\"cdp\"\n        )\n        return {\n            \"status\": status,\n            \"text\": body if isinstance(body, str) else \"\",\n            \"challenge_type\": challenge_error.challenge_type if challenge_error else None,\n            \"challenge_reason\": str(challenge_error)[:160] if challenge_error else None,\n        }\n\n    try:\n        note: dict[str, Any] = {}\n        async with host._cdp_lock:\n            payload, expires_at = await host.bounded_attempt(\n                host.read_with_handoff(\n                    url=homepage,\n                    wait_ms=4000,\n                    scope=scope,\n                    operation=operation,\n                    allowed_hosts=host.ALLOWED_HOSTS,\n                    page_options=page_options,\n                    read=_read,\n                    challenge=lambda item: item.get(\"challenge_type\"),\n                    note_out=note,\n                ),\n                timeout_s=max(0.01, float(host.TIMEOUT)),\n            )\n        status, body = int(payload.get(\"status\", 0)), str(payload.get(\"text\", \"\"))\n        if payload.get(\"challenge_type\"):\n            handle = host.get_handoff_id(scope=scope, operation=operation, url=homepage) if expires_at else None\n            host.raise_tool_error(\n                host.ChallengeRequiredError(\n                    \"Ozon requires a person to complete its visible browser verification. \"\n                    \"Complete the check manually, then continue this same BUYWISE search.\",\n                    provider=\"ozon\",\n                    challenge_type=str(payload.get(\"challenge_type\") or \"captcha\"),\n                    handoff_expires_at=expires_at,\n                    handoff_id=handle,\n                    user_action=(\n                        \"Open the BUYWISE verification window, complete the visible Ozon check yourself, \"\n                        \"return to BUYWISE and press Continue.\"\n                        if handle\n                        else None\n                    ),\n                )\n            )\n        return status, body\n    except TimeoutError:\n        return 0, f\"CDP timeout after {host.TIMEOUT}s\"\n\n",
+    encoding="utf-8",
+)
+
 ozon_replacement = '''async def _cdp_fetch_json(api_url: str, ctx: Context | None) -> tuple[int, str]:
-    """Tier-2: fetch from an owned Ozon tab and retain only a confirmed challenge.
+    from ozon_connector.browser_fetch import cdp_fetch_json
 
-    A retained tab belongs to the authenticated compare_prices search scope.
-    After the person clears the visible check, the same search repeats the same
-    in-page request on the same tab. No CAPTCHA-solving or scripted clicking.
-    """
-    scope = current_client_scope(ctx)
-    homepage = "https://www.ozon.ru/"
-    # Keep one retained operation per exact composer endpoint within the search.
-    import hashlib
-    operation = "ozon_composer_" + hashlib.sha256(api_url.encode("utf-8")).hexdigest()[:20]
-    page_options = {"ozon_windows_compat": True} if _settings.chrome_compat == "windows" else {}
-
-    async def _read(page) -> dict[str, Any]:
-        if match := detect_challenge_url(getattr(page, "url", "")):
-            return {
-                "status": 403,
-                "text": "",
-                "challenge_type": match.challenge_type,
-                "challenge_reason": match.reason,
-            }
-        raw = await asyncio.wait_for(
-            page.evaluate(
-                """async (args) => {
-                const url = args.url;
-                const cap = args.cap;
-                const res = await fetch(url, {
-                    credentials: 'include',
-                    redirect: url.includes('/entrypoint-api.bx/') ? 'error' : 'follow',
-                    headers: {
-                        'Accept': 'application/json',
-                        'x-o3-app-name': 'dweb_client',
-                        'x-o3-app-version': 'release_2-7-1',
-                        'x-o3-page-type': 'detail'
-                    }
-                });
-                const reader = res.body.getReader();
-                let total = 0;
-                let chunks = [];
-                while (true) {
-                    const {done, value} = await reader.read();
-                    if (done) break;
-                    total += value.length;
-                    if (total > cap) return JSON.stringify({status: 0, text: 'BODY_CAP_EXCEEDED'});
-                    chunks.push(value);
-                }
-                const buf = new Uint8Array(total);
-                let off = 0;
-                for (const c of chunks) { buf.set(c, off); off += c.length; }
-                return JSON.stringify({status: res.status, text: new TextDecoder().decode(buf)});
-            }""",
-                {"url": api_url, "cap": MAX_BODY_BYTES},
-            ),
-            timeout=30.0,
-        )
-        result = json.loads(raw) if isinstance(raw, str) else raw
-        status = int(result.get("status", 0))
-        body = result.get("text", "")
-        challenge_error = _challenge.classify_http_challenge(
-            status, body if isinstance(body, str) else "", provider="ozon", what="composer", tier="cdp"
-        )
-        return {
-            "status": status,
-            "text": body if isinstance(body, str) else "",
-            "challenge_type": challenge_error.challenge_type if challenge_error else None,
-            "challenge_reason": str(challenge_error)[:160] if challenge_error else None,
-        }
-
-    try:
-        note: dict[str, Any] = {}
-        async with _cdp_lock:
-            payload, expires_at = await bounded_attempt(
-                read_with_handoff(
-                    url=homepage,
-                    wait_ms=4000,
-                    scope=scope,
-                    operation=operation,
-                    allowed_hosts=ALLOWED_HOSTS,
-                    page_options=page_options,
-                    read=_read,
-                    challenge=lambda item: item.get("challenge_type"),
-                    note_out=note,
-                ),
-                timeout_s=max(0.01, float(TIMEOUT)),
-            )
-        status, body = int(payload.get("status", 0)), str(payload.get("text", ""))
-        if payload.get("challenge_type"):
-            handle = get_handoff_id(scope=scope, operation=operation, url=homepage) if expires_at else None
-            raise_tool_error(
-                ChallengeRequiredError(
-                    "Ozon requires a person to complete its visible browser verification. "
-                    "Complete the check manually, then continue this same BUYWISE search.",
-                    provider="ozon",
-                    challenge_type=str(payload.get("challenge_type") or "captcha"),
-                    handoff_expires_at=expires_at,
-                    handoff_id=handle,
-                    user_action=(
-                        "Open the BUYWISE verification window, complete the visible Ozon check yourself, "
-                        "return to BUYWISE and press Continue."
-                        if handle
-                        else None
-                    ),
-                )
-            )
-        return status, body
-    except TimeoutError:
-        return 0, f"CDP timeout after {TIMEOUT}s"
+    return await cdp_fetch_json(api_url, ctx)
 '''
 replace_function(
     ozon,
@@ -591,115 +493,16 @@ replace_once(
     'mcp = FastMCP(\n    name="avito-connector",\n    version=SERVER_VERSION,',
     'mcp = FastMCP(\n    name="avito-connector",\n    version=SERVER_VERSION,\n    lifespan=browser_handoff_lifespan,',
 )
+avito_browser_module = ROOT / "packages/avito-connector/src/avito_connector/browser_fetch.py"
+avito_browser_module.write_text(
+    "from __future__ import annotations\n\nimport asyncio\nimport json\nfrom typing import Any\n\nasync def cdp_fetch(url: str, ctx: Context | None) -> tuple[int, str]:\n    \"\"\"Tier-2 fetch inside the logged-in Avito tab, retaining a human challenge.\n\n    A retained page is owned by the authenticated BUYWISE search-job scope.\n    No challenge solving, scripted clicking, token replay or fingerprint\n    alteration is performed; the user completes the real page manually.\n    \"\"\"\n    scope = host.current_client_scope(ctx)\n    homepage = f\"{host.SITE_BASE}/\"\n    operation = \"avito_search\"\n\n    async def read(page) -> dict[str, Any]:\n        if match := host.detect_challenge_url(getattr(page, \"url\", \"\")):\n            return {\n                \"status\": 403,\n                \"text\": \"\",\n                \"challenge_type\": match.challenge_type,\n                \"challenge_reason\": match.reason,\n            }\n        raw = await asyncio.wait_for(\n            page.evaluate(\n                \"\"\"async (args) => {\n                    const res = await fetch(args.url, {\n                        credentials: 'include',\n                        headers: {'Accept': 'application/json, text/plain, */*'}\n                    });\n                    const reader = res.body.getReader();\n                    let total = 0;\n                    let chunks = [];\n                    while (true) {\n                        const {done, value} = await reader.read();\n                        if (done) break;\n                        total += value.length;\n                        if (total > args.cap) {\n                            return JSON.stringify({status: 0, text: 'BODY_CAP_EXCEEDED'});\n                        }\n                        chunks.push(value);\n                    }\n                    const buf = new Uint8Array(total);\n                    let off = 0;\n                    for (const chunk of chunks) { buf.set(chunk, off); off += chunk.length; }\n                    return JSON.stringify({status: res.status, text: new TextDecoder().decode(buf)});\n                }\"\"\",\n                {\"url\": url, \"cap\": host.MAX_BODY_BYTES},\n            ),\n            timeout=30.0,\n        )\n        result = json.loads(raw) if isinstance(raw, str) else raw\n        status = int(result.get(\"status\", 0))\n        body = result.get(\"text\", \"\")\n        match = host.detect_challenge_html(body) if isinstance(body, str) else None\n        return {\n            \"status\": status,\n            \"text\": body if isinstance(body, str) else \"\",\n            \"challenge_type\": match.challenge_type if match and status in (401, 403) else None,\n            \"challenge_reason\": match.reason if match and status in (401, 403) else None,\n        }\n\n    try:\n        if scope is None:\n            async with host._cdp_lock:\n                async with host.open_page(homepage, wait_ms=4000, allowed_hosts=host.ALLOWED_HOSTS) as page:\n                    payload = await read(page)\n            if payload.get(\"challenge_type\"):\n                host.raise_tool_error(\n                    host.ChallengeRequiredError(\n                        \"Avito requires a person to complete its visible browser verification.\",\n                        provider=\"avito\",\n                        challenge_type=str(payload[\"challenge_type\"]),\n                    )\n                )\n            return int(payload.get(\"status\", 0)), str(payload.get(\"text\", \"\"))\n\n        note: dict[str, Any] = {}\n        async with host._cdp_lock:\n            payload, expires_at = await host.bounded_attempt(\n                host.read_with_handoff(\n                    url=homepage,\n                    wait_ms=4000,\n                    scope=scope,\n                    operation=operation,\n                    allowed_hosts=host.ALLOWED_HOSTS,\n                    read=read,\n                    challenge=lambda item: item.get(\"challenge_type\"),\n                    note_out=note,\n                ),\n                timeout_s=max(0.01, float(host.TIMEOUT)),\n            )\n        if payload.get(\"challenge_type\"):\n            handle = host.get_handoff_id(scope=scope, operation=operation, url=homepage) if expires_at else None\n            host.raise_tool_error(\n                host.ChallengeRequiredError(\n                    \"Avito requires a person to complete its visible browser verification. \"\n                    \"Complete the check manually, then continue this same BUYWISE search.\",\n                    provider=\"avito\",\n                    challenge_type=str(payload.get(\"challenge_type\") or \"captcha\"),\n                    handoff_expires_at=expires_at,\n                    handoff_id=handle,\n                    user_action=(\n                        \"Open the BUYWISE verification window, complete the visible Avito check yourself, \"\n                        \"return to BUYWISE and press Continue.\"\n                        if handle\n                        else \"Open Avito in the BUYWISE browser, complete the check manually, then retry.\"\n                    ),\n                )\n            )\n        return int(payload.get(\"status\", 0)), str(payload.get(\"text\", \"\"))\n    except TimeoutError:\n        return 0, f\"CDP timeout after {host.TIMEOUT}s\"\n\n",
+    encoding="utf-8",
+)
+
 avito_replacement = '''async def _cdp_fetch(url: str, ctx: Context | None) -> tuple[int, str]:
-    """Tier-2 fetch inside the logged-in Avito tab, retaining a human challenge.
+    from avito_connector.browser_fetch import cdp_fetch
 
-    A retained page is owned by the authenticated BUYWISE search-job scope.
-    No challenge solving, scripted clicking, token replay or fingerprint
-    alteration is performed; the user completes the real page manually.
-    """
-    scope = current_client_scope(ctx)
-    homepage = f"{SITE_BASE}/"
-    operation = "avito_search"
-
-    async def read(page) -> dict[str, Any]:
-        if match := detect_challenge_url(getattr(page, "url", "")):
-            return {
-                "status": 403,
-                "text": "",
-                "challenge_type": match.challenge_type,
-                "challenge_reason": match.reason,
-            }
-        raw = await asyncio.wait_for(
-            page.evaluate(
-                """async (args) => {
-                    const res = await fetch(args.url, {
-                        credentials: 'include',
-                        headers: {'Accept': 'application/json, text/plain, */*'}
-                    });
-                    const reader = res.body.getReader();
-                    let total = 0;
-                    let chunks = [];
-                    while (true) {
-                        const {done, value} = await reader.read();
-                        if (done) break;
-                        total += value.length;
-                        if (total > args.cap) {
-                            return JSON.stringify({status: 0, text: 'BODY_CAP_EXCEEDED'});
-                        }
-                        chunks.push(value);
-                    }
-                    const buf = new Uint8Array(total);
-                    let off = 0;
-                    for (const chunk of chunks) { buf.set(chunk, off); off += chunk.length; }
-                    return JSON.stringify({status: res.status, text: new TextDecoder().decode(buf)});
-                }""",
-                {"url": url, "cap": MAX_BODY_BYTES},
-            ),
-            timeout=30.0,
-        )
-        result = json.loads(raw) if isinstance(raw, str) else raw
-        status = int(result.get("status", 0))
-        body = result.get("text", "")
-        match = detect_challenge_html(body) if isinstance(body, str) else None
-        return {
-            "status": status,
-            "text": body if isinstance(body, str) else "",
-            "challenge_type": match.challenge_type if match and status in (401, 403) else None,
-            "challenge_reason": match.reason if match and status in (401, 403) else None,
-        }
-
-    try:
-        if scope is None:
-            async with _cdp_lock:
-                async with open_page(homepage, wait_ms=4000, allowed_hosts=ALLOWED_HOSTS) as page:
-                    payload = await read(page)
-            if payload.get("challenge_type"):
-                raise_tool_error(
-                    ChallengeRequiredError(
-                        "Avito requires a person to complete its visible browser verification.",
-                        provider="avito",
-                        challenge_type=str(payload["challenge_type"]),
-                    )
-                )
-            return int(payload.get("status", 0)), str(payload.get("text", ""))
-
-        note: dict[str, Any] = {}
-        async with _cdp_lock:
-            payload, expires_at = await bounded_attempt(
-                read_with_handoff(
-                    url=homepage,
-                    wait_ms=4000,
-                    scope=scope,
-                    operation=operation,
-                    allowed_hosts=ALLOWED_HOSTS,
-                    read=read,
-                    challenge=lambda item: item.get("challenge_type"),
-                    note_out=note,
-                ),
-                timeout_s=max(0.01, float(TIMEOUT)),
-            )
-        if payload.get("challenge_type"):
-            handle = get_handoff_id(scope=scope, operation=operation, url=homepage) if expires_at else None
-            raise_tool_error(
-                ChallengeRequiredError(
-                    "Avito requires a person to complete its visible browser verification. "
-                    "Complete the check manually, then continue this same BUYWISE search.",
-                    provider="avito",
-                    challenge_type=str(payload.get("challenge_type") or "captcha"),
-                    handoff_expires_at=expires_at,
-                    handoff_id=handle,
-                    user_action=(
-                        "Open the BUYWISE verification window, complete the visible Avito check yourself, "
-                        "return to BUYWISE and press Continue."
-                        if handle
-                        else "Open Avito in the BUYWISE browser, complete the check manually, then retry."
-                    ),
-                )
-            )
-        return int(payload.get("status", 0)), str(payload.get("text", ""))
-    except TimeoutError:
-        return 0, f"CDP timeout after {TIMEOUT}s"
+    return await cdp_fetch(url, ctx)
 '''
 replace_function(
     avito,
