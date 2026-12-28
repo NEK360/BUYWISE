@@ -4,7 +4,7 @@ import { understandQuery } from './query-understanding.js';
 import { classifyOffers, rankOffersByProtectedTerms } from './match.js';
 import { diagnoseProductCategory, matchesProductCategory } from './relevance.js';
 import { MAX_SEARCH_DIAGNOSTIC_RECORDS, type OfferDiagnosticRecord, type TextSearchDiagnosticsSink } from './diagnostics.js';
-import { compareInSourceGroups, type GroupedCompareCoverage } from './source-groups.js';
+import { compareInSourceGroups, type GroupedCompareCoverage, type SearchGroupTraceContext } from './source-groups.js';
 import { capUpstreamQuery, normalizeProductCode } from './normalize.js';
 import { resolveMarketplaceUrl, unsupportedUrlError } from './link.js';
 import { validateVisionImage, VisionUnavailableError, type VisionProvider } from './vision.js';
@@ -22,13 +22,15 @@ import {
   type TextSearchRequest,
 } from './types.js';
 import type { JobStage } from './jobs.js';
-import { McpBusyError } from '../mcp.js';
+import { McpBusyError, McpCallError } from '../mcp.js';
 
 /** Minimal surface of the MCP marketplace client the pipeline depends on. */
 export interface MarketplaceCaller {
   readonly configured: boolean;
   callTool(name: string, args: Record<string, unknown>, timeoutMs?: number, signal?: AbortSignal): Promise<unknown>;
 }
+
+export type SearchTraceContext = SearchGroupTraceContext;
 
 const TEXT_TIMEOUT_MS = 100_000;
 const LINK_TIMEOUT_MS = 120_000;
@@ -232,6 +234,7 @@ export class SearchPipeline {
     timeoutMs: number,
     signal?: AbortSignal,
     handoffScopeId?: string,
+    trace?: SearchTraceContext,
   ): Promise<unknown> {
     if (!this.caller.configured) throw notConfiguredError();
     try {
@@ -245,6 +248,20 @@ export class SearchPipeline {
       if (error instanceof McpBusyError) {
         throw new SearchPipelineError(503, 'search_busy', 'Сервис сравнения сейчас перегружен. Попробуйте ещё раз через минуту.');
       }
+      if (error instanceof McpCallError) {
+        if (error.kind === 'timeout') {
+          try {
+            trace?.onEvent('mcp.call.timeout', {
+              requestId: trace.requestId, jobId: trace.jobId, tool: error.toolName, timeoutMs: error.timeoutMs,
+            });
+          } catch { /* diagnostic events must not affect retrieval */ }
+          throw new SearchPipelineError(504, 'mcp_call_timeout', error.message);
+        }
+        if (error.kind === 'transport_down') {
+          throw new SearchPipelineError(503, 'mcp_transport_down', error.message);
+        }
+        throw new SearchPipelineError(502, 'mcp_remote_error', error.message);
+      }
       throw unavailableError();
     }
   }
@@ -254,19 +271,20 @@ export class SearchPipeline {
     signal?: AbortSignal,
     onDiagnostics?: TextSearchDiagnosticsSink,
     handoffScopeId?: string,
+    trace?: SearchTraceContext,
   ): Promise<SearchResponse> {
     const intent = parseIntent(request.query);
     const understanding = understandQuery(intent.query, intent.query, intent.searchQuery, null);
     const retrievalQuery = understanding.retrievalQuery || intent.searchQuery;
     const grouped = await compareInSourceGroups({
       configured: this.caller.configured,
-      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal, handoffScopeId),
+      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal, handoffScopeId, trace),
     }, {
       query: capUpstreamQuery(retrievalQuery),
       per_source_limit: 5,
       in_stock_only: request.inStockOnly === true,
       sort_by: 'price',
-    }, request.sources, signal);
+    }, request.sources, signal, trace);
     const payload = requireCompareResponse(grouped.payload);
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const observed = sourceObservedAt(sourceOutcomes);
@@ -399,7 +417,7 @@ export class SearchPipeline {
     };
   }
 
-  async executeLink(request: LinkSearchRequest, signal?: AbortSignal, handoffScopeId?: string): Promise<SearchResponse> {
+  async executeLink(request: LinkSearchRequest, signal?: AbortSignal, handoffScopeId?: string, trace?: SearchTraceContext): Promise<SearchResponse> {
     const resolved = resolveMarketplaceUrl(request.url);
     if (!resolved) throw unsupportedUrlError();
     const payload = asObject(await this.callCompare('compare_from_url', {
@@ -407,7 +425,7 @@ export class SearchPipeline {
       per_source_limit: 10,
       ...(request.sources?.length ? { sources: request.sources } : {}),
       in_stock_only: request.inStockOnly === true,
-    }, LINK_TIMEOUT_MS, signal, handoffScopeId)) ?? {};
+    }, LINK_TIMEOUT_MS, signal, handoffScopeId, trace)) ?? {};
     const root = payload;
     const comparison = requireCompareResponse(root.comparison);
     const rawOffers = Array.isArray(comparison.offers) ? comparison.offers : [];
@@ -474,7 +492,7 @@ export class SearchPipeline {
     };
   }
 
-  async executeCode(request: CodeSearchRequest, signal?: AbortSignal, handoffScopeId?: string): Promise<SearchResponse> {
+  async executeCode(request: CodeSearchRequest, signal?: AbortSignal, handoffScopeId?: string, trace?: SearchTraceContext): Promise<SearchResponse> {
     const code = normalizeProductCode(request.code);
     if (!code) {
       throw new SearchPipelineError(400, 'invalid_code', 'Некорректный артикул.');
@@ -482,8 +500,8 @@ export class SearchPipeline {
     const effectiveSources = request.storeHint ? [request.storeHint] : request.sources;
     const grouped = await compareInSourceGroups({
       configured: this.caller.configured,
-      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal, handoffScopeId),
-    }, { query: code, per_source_limit: 5, in_stock_only: request.inStockOnly === true, sort_by: 'price' }, effectiveSources, signal);
+      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal, handoffScopeId, trace),
+    }, { query: code, per_source_limit: 5, in_stock_only: request.inStockOnly === true, sort_by: 'price' }, effectiveSources, signal, trace);
     const payload = requireCompareResponse(grouped.payload);
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const observed = sourceObservedAt(sourceOutcomes);
@@ -538,6 +556,7 @@ export class SearchPipeline {
     signal?: AbortSignal,
     onStage?: (stage: JobStage) => void,
     handoffScopeId?: string,
+    trace?: SearchTraceContext,
   ): Promise<SearchResponse> {
     if (!this.vision) {
       throw new SearchPipelineError(503, 'vision_not_configured', 'Поиск по фото не настроен на сервере: не задан провайдер распознавания изображений.');
@@ -561,8 +580,8 @@ export class SearchPipeline {
     const photoUnderstanding = understandQuery(photoIntent.query, photoIntent.query, photoIntent.searchQuery, null);
     const grouped = await compareInSourceGroups({
       configured: this.caller.configured,
-      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal, handoffScopeId),
-    }, { query: capUpstreamQuery(photoQuery), per_source_limit: 5, in_stock_only: request.inStockOnly === true, sort_by: 'price' }, request.sources, signal);
+      callTool: (name, args, timeoutMs, callSignal) => this.callCompare(name, args, timeoutMs ?? TEXT_TIMEOUT_MS, callSignal, handoffScopeId, trace),
+    }, { query: capUpstreamQuery(photoQuery), per_source_limit: 5, in_stock_only: request.inStockOnly === true, sort_by: 'price' }, request.sources, signal, trace);
     const payload = requireCompareResponse(grouped.payload);
     const sourceOutcomes = normalizeSourceOutcomes(findField(payload, 'source_outcomes'));
     const observed = sourceObservedAt(sourceOutcomes);
@@ -622,12 +641,13 @@ export class SearchPipeline {
     signal?: AbortSignal,
     onStage?: (stage: JobStage) => void,
     handoffScopeId?: string,
+    trace?: SearchTraceContext,
   ): Promise<SearchResponse> {
     switch (request.mode) {
-      case 'text': return this.executeText(request, signal, undefined, handoffScopeId);
-      case 'link': return this.executeLink(request, signal, handoffScopeId);
-      case 'sku': return this.executeCode(request, signal, handoffScopeId);
-      case 'photo': return this.executePhoto(request, signal, onStage, handoffScopeId);
+      case 'text': return this.executeText(request, signal, undefined, handoffScopeId, trace);
+      case 'link': return this.executeLink(request, signal, handoffScopeId, trace);
+      case 'sku': return this.executeCode(request, signal, handoffScopeId, trace);
+      case 'photo': return this.executePhoto(request, signal, onStage, handoffScopeId, trace);
     }
   }
 }
