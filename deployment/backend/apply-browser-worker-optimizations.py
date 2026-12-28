@@ -228,7 +228,7 @@ replace_once(
 decision_server = "packages/compare-connector/src/compare_connector/decision_server.py"
 replace_once(
     decision_server,
-    '''    if name == "wildberries":
+    '''        if name == "wildberries":
             # wb_card exposes the SKU, not the root ID indexing the shared feedback pool.
             root = await module.wb_root_info(nm_id=int(numeric_id))
             imt_id = root.model_dump(mode="json")["imt_id"] if hasattr(root, "model_dump") else root["imt_id"]
@@ -237,7 +237,7 @@ replace_once(
             result = await tool(imt_id=imt_id, limit=_REVIEW_LIMIT)
         else:
             result = await tool(sku_or_path=product_id_or_url, limit=_REVIEW_LIMIT)''',
-    '''    async with compare.source_slot():
+    '''        async with compare.source_slot():
             if name == "wildberries":
                 # wb_card exposes the SKU, not the root ID indexing the shared feedback pool.
                 root = await module.wb_root_info(nm_id=int(numeric_id))
