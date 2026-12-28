@@ -935,15 +935,16 @@ async def test_search_card_and_review_paths_reuse_browser_gate_without_deadlock(
     # pinned runtime. Keep all fake tools on one source module; a second
     # assignment to the same module would otherwise erase the card method.
     source_module = SimpleNamespace(
-        wildberries_card=card_tool,
+        wb_card=card_tool,
         wb_root_info=root_info,
         wb_reviews=reviews,
     )
     fake_sources = {"wildberries": source_module}
     monkeypatch.setitem(card_globals, "SOURCES", fake_sources)
     monkeypatch.setitem(review_server.__dict__, "SOURCES", fake_sources)
-    monkeypatch.setitem(card_globals, "_CARD_TOOL_NAMES", {"wildberries": "wildberries_card"})
-    assert fake_sources["wildberries"].wildberries_card is card_tool
+    # Keep the real pinned registry card-tool mapping: Wildberries uses wb_card.
+    assert card_globals["_CARD_TOOL_NAMES"]["wildberries"] == "wb_card"
+    assert fake_sources["wildberries"].wb_card is card_tool
     assert fake_sources["wildberries"].wb_root_info is root_info
     assert fake_sources["wildberries"].wb_reviews is reviews
 

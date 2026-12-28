@@ -262,8 +262,12 @@ test('real upstream MCP capture traverses MarketplaceClient, search pipeline, an
   assert.ok(proof.node_version.startsWith('v22.'), `unexpected Node.js version ${proof.node_version}`);
   assert.equal(proof.runner_label, 'ubuntu-latest');
   assert.equal(proof.fixture_sha256, createHash('sha256').update(fixtureText).digest('hex'));
+  assert.equal(fixture.complete, true, 'the deterministic offline MCP fixture must preserve complete=true');
   assert.ok(Array.isArray(fixture.offers));
   assert.ok(Array.isArray(fixture.source_outcomes));
+  assert.deepEqual((fixture.source_outcomes as JsonObject[]).map((row) => [row.source, row.status]), [
+    ['mvideo', 'ok'], ['nix', 'ok'], ['taobao', 'ok'],
+  ]);
   const capturedOffer = (fixture.offers as unknown[]).find((offer) => offer && typeof offer === 'object' && !Array.isArray(offer)) as JsonObject | undefined;
   assert.equal(typeof capturedOffer?.title, 'string', 'captured MCP offers must retain a product title');
   const query = capturedOffer!.title as string;
@@ -277,6 +281,7 @@ test('real upstream MCP capture traverses MarketplaceClient, search pipeline, an
 
     // First response replays the byte-for-byte captured structuredContent object.
     const capturedBody = await postSearch(api.base, query);
+    assert.equal(capturedBody.complete, fixture.complete, "BUYWISE must preserve upstream complete on byte-for-byte captured structuredContent replay");
     assert.equal(capturedBody.receivedOffers, (fixture.offers as unknown[]).length);
     assert.deepEqual(capturedBody.sourcesQueried, ['mvideo', 'nix', 'taobao']);
     assert.deepEqual((capturedBody.sourceOutcomes as JsonObject[]).map((row) => [row.source, row.status]), [
@@ -296,6 +301,7 @@ test('real upstream MCP capture traverses MarketplaceClient, search pipeline, an
     const provenanceFixture = withConfirmedStock(fixture);
     activeFixture = provenanceFixture;
     const provenanceBody = await postSearch(api.base, query);
+    assert.equal(provenanceBody.complete, fixture.complete, "stock confirmation must not change source completeness");
     assertCurrencyProvenance(provenanceBody);
 
     // Legacy/malformed currency-provenance variants are derived from the
@@ -308,6 +314,7 @@ test('real upstream MCP capture traverses MarketplaceClient, search pipeline, an
     ]) {
       activeFixture = mutateAllProvenance(provenanceFixture, variant.value, variant.mode);
       const body = await postSearch(api.base, query);
+      assert.equal(body.complete, fixture.complete, `currency provenance variant ${variant.name} must not change completeness`);
       assertAllSlotsUnknown(body);
     }
 
