@@ -74,6 +74,18 @@ def source_concurrency_limit() -> int:
 def parse_optional_timeout(''',
 )
 
+replace_once(
+    isolation,
+    '''    if limiter is None:
+        limiter = asyncio.Semaphore(_configured_source_concurrency())
+        _SOURCE_LIMITERS[loop] = limiter''',
+    '''    if limiter is None:
+        configured = _configured_source_concurrency()
+        limiter = asyncio.Semaphore(configured)
+        _SOURCE_LIMITERS[loop] = limiter
+        log_event("compare.source_concurrency_configured", max_concurrent_sources=configured)''',
+)
+
 # 2) Replace eager import of all selected source modules with a thread-safe,
 # one-shot mapping. Metadata and selection remain immediately enumerable;
 # modules load only when an adapter or card operation indexes/gets that source.
@@ -86,7 +98,7 @@ replace_once(
 replace_once(
     server,
     "from compare_connector.isolation import gather_sources, parse_optional_timeout, run_isolated_source",
-    "from compare_connector.isolation import (\n    gather_sources,\n    parse_optional_timeout,\n    run_isolated_source,\n    source_concurrency_limit,\n    source_slot,\n)",
+    "from compare_connector.isolation import (\n    gather_sources,\n    parse_optional_timeout,\n    run_isolated_source,\n    source_slot,\n)",
 )
 replace_function(
     server,
@@ -190,14 +202,6 @@ replace_once(
         ).structured_content
         assert set(result["sources_queried"]) == ALLOWED
         assert set(imported) == ALLOWED''',
-)
-
-# Report the configured cap through compare_sources, without revealing any
-# environment value or changing the tool's existing inputs/contract.
-replace_once(
-    server,
-    '"source_timeout_s": SOURCE_TIMEOUT_S,',
-    '"source_timeout_s": SOURCE_TIMEOUT_S,\n        "source_concurrency_limit": source_concurrency_limit(),',
 )
 
 # compare_verify_offer and decision_inspect call this function directly. Route
