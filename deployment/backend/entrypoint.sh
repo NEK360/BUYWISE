@@ -383,7 +383,7 @@ alive() {
 browser_process_started() {
   process_name="$1"
   process_pid="$2"
-  printf '{"event":"browser.process.started","process":"%s","pid":%s,"headless":false}\\n' "$process_name" "$process_pid"
+  printf '{"event":"browser.process.started","process":"%s","pid":%s,"headless":false}\n' "$process_name" "$process_pid"
 }
 
 browser_process_exited() {
@@ -399,7 +399,7 @@ browser_process_exited() {
       if wait "$process_pid"; then exit_code=0; else exit_code=$?; fi
     fi
   fi
-  printf '{"event":"browser.process.exited","process":"%s","pid":%s,"exit_code":"%s","reason":"%s"}\\n' \\
+  printf '{"event":"browser.process.exited","process":"%s","pid":%s,"exit_code":"%s","reason":"%s"}\n' \\
     "$process_name" "${process_pid:-0}" "$exit_code" "$reason"
 }
 
@@ -691,7 +691,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
 
   CURRENT_BROWSER_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   if [ -n "$PREVIOUS_BROWSER_STARTED_AT" ]; then
-    printf '{"event":"browser.process.restarted","process":"chromium","pid":%s,"previous_started_at":"%s","started_at":"%s","headless":false}\\n' \\
+    printf '{"event":"browser.process.restarted","process":"chromium","pid":%s,"previous_started_at":"%s","started_at":"%s","headless":false}\n' \\
       "$CHROME_PID" "$PREVIOUS_BROWSER_STARTED_AT" "$CURRENT_BROWSER_STARTED_AT"
   else
     browser_process_started chromium "$CHROME_PID"
