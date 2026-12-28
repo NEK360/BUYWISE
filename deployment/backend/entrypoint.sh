@@ -304,6 +304,60 @@ fi
 MCP_BIN="${COMPARE_MCP_BIN:-compare-mcp}"
 API_CMD="${BUYWISE_API_CMD:-node apps/api/dist/index.js}"
 
+memory_snapshot() {
+  # cgroup counters describe the whole container and are authoritative for
+  # OOM diagnosis. Per-process RSS is a breakdown only (shared pages may count
+  # more than once when summed).
+  memory_current=null
+  memory_peak=null
+  memory_limit=null
+  oom_kill_count=null
+
+  if [ -r /sys/fs/cgroup/memory.current ]; then
+    read -r memory_current < /sys/fs/cgroup/memory.current || memory_current=null
+    read -r memory_peak < /sys/fs/cgroup/memory.peak 2>/dev/null || memory_peak=null
+    read -r memory_limit < /sys/fs/cgroup/memory.max 2>/dev/null || memory_limit=null
+    if [ -r /sys/fs/cgroup/memory.events ]; then
+      oom_kill_count="$(awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' /sys/fs/cgroup/memory.events)"
+    fi
+  elif [ -r /sys/fs/cgroup/memory/memory.usage_in_bytes ]; then
+    read -r memory_current < /sys/fs/cgroup/memory/memory.usage_in_bytes || memory_current=null
+    read -r memory_peak < /sys/fs/cgroup/memory/memory.max_usage_in_bytes 2>/dev/null || memory_peak=null
+    read -r memory_limit < /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null || memory_limit=null
+  fi
+
+  case "$memory_current" in ''|*[!0-9]*) memory_current=null ;; esac
+  case "$memory_peak" in ''|*[!0-9]*) memory_peak=null ;; esac
+  case "$memory_limit" in ''|*[!0-9]*) memory_limit=null ;; esac
+  case "$oom_kill_count" in ''|*[!0-9]*) oom_kill_count=null ;; esac
+
+  process_rss_json="$(awk '
+    FNR == 1 { process_name = "" }
+    $1 == "Name:" { process_name = tolower($2) }
+    $1 == "VmRSS:" {
+      group = "other"
+      if (process_name ~ /^(chromium|chrome|chrome_crashpad)/) group = "chromium"
+      else if (process_name ~ /^(python|compare-mcp)/) group = "python"
+      else if (process_name ~ /^node/) group = "node"
+      else if (process_name ~ /^(xvfb|x11vnc|websockify)/) group = "display_bridge"
+      else if (process_name ~ /^nginx/) group = "nginx"
+      count[group]++
+      rss[group] += $2 + 0
+    }
+    END {
+      printf "\"chromium\":{\"processes\":%d,\"rss_kib\":%d},", count["chromium"], rss["chromium"]
+      printf "\"python\":{\"processes\":%d,\"rss_kib\":%d},", count["python"], rss["python"]
+      printf "\"node\":{\"processes\":%d,\"rss_kib\":%d},", count["node"], rss["node"]
+      printf "\"display_bridge\":{\"processes\":%d,\"rss_kib\":%d},", count["display_bridge"], rss["display_bridge"]
+      printf "\"nginx\":{\"processes\":%d,\"rss_kib\":%d},", count["nginx"], rss["nginx"]
+      printf "\"other\":{\"processes\":%d,\"rss_kib\":%d}", count["other"], rss["other"]
+    }
+  ' /proc/[0-9]*/status 2>/dev/null)"
+
+  printf '{"event":"buywise.memory_snapshot","cgroup_current_bytes":%s,"cgroup_peak_bytes":%s,"cgroup_limit_bytes":%s,"cgroup_oom_kill_count":%s,"process_rss":{%s}}\n' \
+    "$memory_current" "$memory_peak" "$memory_limit" "$oom_kill_count" "$process_rss_json"
+}
+
 alive() {
   __alive_pid="$1"
   case "$__alive_pid" in ''|*[!0-9]*) return 1 ;; esac
@@ -645,25 +699,38 @@ if ! alive "$NGINX_PID"; then
 fi
 
 echo "buywise-backend: ready (MCP app UID; Chrome/Xvfb/VNC isolated browser UID; CDP/VNC loopback-only; Nginx public)"
+memory_snapshot
 if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
+  memory_sample_elapsed=0
   while alive "$NGINX_PID" && mcp_http_ready; do
     if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! chrome_cdp_ready; }; then
       echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2
       stop_children 1
     fi
     sleep 2
+    memory_sample_elapsed=$((memory_sample_elapsed + 2))
+    if [ "$memory_sample_elapsed" -ge 60 ]; then
+      memory_snapshot
+      memory_sample_elapsed=0
+    fi
   done
   if ! alive "$NGINX_PID"; then echo "ERROR: Nginx exited" >&2
   else echo "ERROR: MCP HTTP listener stopped responding" >&2
   fi
   stop_children 1
 fi
+memory_sample_elapsed=0
 while alive "$NGINX_PID" && api_http_ready && mcp_http_ready; do
   if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! chrome_cdp_ready; }; then
     echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2
     stop_children 1
   fi
   sleep 2
+  memory_sample_elapsed=$((memory_sample_elapsed + 2))
+  if [ "$memory_sample_elapsed" -ge 60 ]; then
+    memory_snapshot
+    memory_sample_elapsed=0
+  fi
 done
 
 if ! alive "$NGINX_PID"; then echo "ERROR: Nginx exited" >&2
