@@ -141,6 +141,20 @@ jobs:
           uv --version
           uv sync --all-packages --locked
 
+      - name: Repeat basket concurrency and browser queue regressions
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --signal=INT --kill-after=15s 3m uv run pytest -vv --tb=long \
+            packages/compare-connector/tests/test_basket.py::test_compare_basket_bounds_concurrency_supports_presets_and_exposes_mcp_contract \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_default_source_concurrency_is_four_and_env_can_override \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_browser_source_classification_uses_declared_access_and_wb_route \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_browser_waiters_do_not_reserve_global_slots_or_starve_http_sources \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_cancelled_browser_waiter_releases_browser_gate_while_waiting_for_global_slot \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_cancelled_browser_operation_releases_both_slots \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_browser_exception_releases_both_slots
+
       - name: Run focused Stage 10.4 provenance and MCP-wire regressions
         working-directory: upstream
         shell: bash
