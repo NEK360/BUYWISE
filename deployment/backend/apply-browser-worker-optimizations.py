@@ -81,22 +81,29 @@ def _browser_source_limiter() -> asyncio.Semaphore:
     return limiter
 
 
-def _source_uses_browser(source_name: str) -> bool:
-    # WB's DOM fallback is dynamic; other browser-capable tiers are registry facts.
+def _source_uses_browser(source_name: str, *, operation: str = "search") -> bool:
+    # SourceSpec describes the whole connector, but a connector can have
+    # operation-specific transports. Yandex Eda search is HTTPS-only while its
+    # product card is fetched through Chrome CDP. WB reviews are HTTP-only even
+    # when search/card are configured to allow a DOM fallback.
+    if source_name == "yandex_eda" and operation == "search":
+        return False
     if source_name == "wildberries":
+        if operation == "review":
+            return False
         return source_route(source_name) in {"dom", "api_then_dom"}
     return source_route(source_name) in {"cdp", "http_then_cdp", "graphql_then_cdp"}
 
 
 @asynccontextmanager
-async def source_slot(source_name: str | None = None):
+async def source_slot(source_name: str | None = None, *, operation: str = "generic"):
     """Acquire bounded browser admission before the global source budget.
 
     Each navigation owns its tab. The lower-level process-wide NavigationBudget
     enforces real CDP limits; this queue prevents excess CDP-capable source calls
     from reserving every compare slot while waiting for browser admission.
     """
-    if source_name is not None and _source_uses_browser(source_name):
+    if source_name is not None and _source_uses_browser(source_name, operation=operation):
         async with _browser_source_limiter():
             async with _source_limiter():
                 yield
@@ -134,10 +141,7 @@ replace_once(
 replace_once(
     isolation,
     '''    async def _invoke(source_name: str) -> tuple[SourceOutcome, list[MarketOffer]]:
-        async with _source_limiter():
-            return await runner(source_name)''',
-    '''    async def _invoke(source_name: str) -> tuple[SourceOutcome, list[MarketOffer]]:
-        async with source_slot(source_name):
+        async with source_slot(source_name, operation="search"):
             return await runner(source_name)''',
 )
 
@@ -211,7 +215,7 @@ replace_once(
             result = await tool(imt_id=imt_id, limit=_REVIEW_LIMIT)
         else:
             result = await tool(sku_or_path=product_id_or_url, limit=_REVIEW_LIMIT)''',
-    '''        async with compare.source_slot(name):
+    '''        async with compare.source_slot(name, operation="review"):
             if name == "wildberries":
                 # wb_card exposes the SKU, not the root ID indexing the shared feedback pool.
                 root = await module.wb_root_info(nm_id=int(numeric_id))
@@ -229,7 +233,7 @@ replace_once(
     server,
     "async def _call_card_tool(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:",
     """async def _call_card_tool(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:
-    async with source_slot(name): return await _call_card_tool_unlimited(name, product_id_or_url, include_reviews=include_reviews)
+    async with source_slot(name, operation="card"): return await _call_card_tool_unlimited(name, product_id_or_url, include_reviews=include_reviews)
 
 
 async def _call_card_tool_unlimited(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:""",
@@ -271,7 +275,9 @@ def test_browser_source_classification_uses_declared_access_and_wb_route(monkeyp
     for name in names:
         route = source_route(name)
         expected = route in {"cdp", "http_then_cdp", "graphql_then_cdp", "dom", "api_then_dom"}
-        assert isolation._source_uses_browser(name) is expected, (name, route)
+        if name == "yandex_eda":
+            expected = False  # search is HTTPS POST; only the product-card tool is CDP
+        assert isolation._source_uses_browser(name, operation="search") is expected, (name, route)
 
     assert BY_NAME["dns"].access == "cdp"
     assert BY_NAME["dns"].requires_cdp is True
@@ -287,6 +293,9 @@ def test_browser_source_classification_uses_declared_access_and_wb_route(monkeyp
     assert BY_NAME["ozon"].access == "http_or_cdp"
     assert BY_NAME["lamoda"].access == "graphql_or_cdp"
     assert BY_NAME["yandex_eda"].access == "http_or_cdp"
+    assert not isolation._source_uses_browser("yandex_eda", operation="search")
+    assert isolation._source_uses_browser("yandex_eda", operation="card")
+    assert not isolation._source_uses_browser("wildberries", operation="review")
 
     monkeypatch.setenv("WB_DOM_FALLBACK", "0")
     assert not isolation._source_uses_browser("wildberries")
