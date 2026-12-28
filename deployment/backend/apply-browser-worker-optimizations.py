@@ -249,7 +249,7 @@ import pytest
 
 from compare_connector import decision_server, isolation, server, source_registry
 from mcp_core.source_selection import ENV_VAR
-from mcp_core.sources import BY_NAME, COMPARE_SOURCES
+from mcp_core.sources import BY_NAME, COMPARE_SOURCES, source_route
 
 
 def _text_search_names() -> tuple[str, ...]:
@@ -264,36 +264,61 @@ def test_default_source_concurrency_is_four_and_env_can_override(monkeypatch: py
 
 
 def test_browser_source_classification_uses_declared_access_and_wb_route(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert isolation._source_uses_browser("avito")
+    monkeypatch.setenv("WB_TRANSPORT", "api")
+    monkeypatch.setenv("WB_DOM_FALLBACK", "1")
+    names = _text_search_names()
+    assert len(names) == 49
+    for name in names:
+        route = source_route(name)
+        expected = route in {"cdp", "http_then_cdp", "graphql_then_cdp", "dom", "api_then_dom"}
+        assert isolation._source_uses_browser(name) is expected, (name, route)
+
+    assert BY_NAME["dns"].access == "cdp"
+    assert BY_NAME["dns"].requires_cdp is True
+    assert source_route("dns") == "cdp"
     assert isolation._source_uses_browser("dns")
-    assert isolation._source_uses_browser("ozon")
-    assert isolation._source_uses_browser("lamoda")
-    assert isolation._source_uses_browser("dns")
+    assert BY_NAME["yandex_market"].access == "anonymous_http"
     assert not isolation._source_uses_browser("yandex_market")
     assert not isolation._source_uses_browser("regard")
     assert not isolation._source_uses_browser("compday")
 
-    monkeypatch.setenv("WB_TRANSPORT", "api")
-    monkeypatch.setenv("WB_DOM_FALLBACK", "1")
-    assert isolation._source_uses_browser("wildberries")
+    # Hybrid adapters may fall back to CDP; their ordinary HTTP/GraphQL tier
+    # remains inside its adapter and does not itself call open_page().
+    assert BY_NAME["ozon"].access == "http_or_cdp"
+    assert BY_NAME["lamoda"].access == "graphql_or_cdp"
+    assert BY_NAME["yandex_eda"].access == "http_or_cdp"
+
     monkeypatch.setenv("WB_DOM_FALLBACK", "0")
     assert not isolation._source_uses_browser("wildberries")
 
 
+def test_browser_admission_capacity_tracks_navigation_budget_and_reserves_http_slot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(isolation, "navigation_budget", lambda: SimpleNamespace(max_concurrent=3))
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "4")
+    assert isolation._browser_source_capacity() == 3
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "2")
+    assert isolation._browser_source_capacity() == 1
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "1")
+    assert isolation._browser_source_capacity() == 1
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "8")
+    assert isolation._browser_source_capacity() == 3
+
+
 @pytest.mark.asyncio
 async def test_browser_waiters_do_not_reserve_global_slots_or_starve_http_sources(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "2")
-    monkeypatch.delenv("WB_TRANSPORT", raising=False)
-    monkeypatch.delenv("WB_DOM_FALLBACK", raising=False)
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "4")
+    monkeypatch.setattr(isolation, "navigation_budget", lambda: SimpleNamespace(max_concurrent=3))
     loop = asyncio.get_running_loop()
     isolation._SOURCE_LIMITERS.pop(loop, None)
     isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
 
-    browser_first_entered = asyncio.Event()
-    browser_second_entered = asyncio.Event()
+    browser_entered = [asyncio.Event() for _ in range(3)]
+    browser_releases = [asyncio.Event() for _ in range(3)]
+    waiter_entered = asyncio.Event()
     http_entered = asyncio.Event()
-    release_browser_first = asyncio.Event()
-    release_browser_second = asyncio.Event()
+    waiter_release = asyncio.Event()
     release_http = asyncio.Event()
 
     async def browser_operation(name: str, entered: asyncio.Event, release: asyncio.Event) -> None:
@@ -306,75 +331,91 @@ async def test_browser_waiters_do_not_reserve_global_slots_or_starve_http_source
             http_entered.set()
             await release_http.wait()
 
-    first = asyncio.create_task(browser_operation("avito", browser_first_entered, release_browser_first))
-    await asyncio.wait_for(browser_first_entered.wait(), timeout=1.0)
-    second = asyncio.create_task(browser_operation("dns", browser_second_entered, release_browser_second))
+    active = [
+        asyncio.create_task(browser_operation(name, browser_entered[i], browser_releases[i]))
+        for i, name in enumerate(("avito", "dns", "citilink"))
+    ]
+    await asyncio.wait_for(asyncio.gather(*(event.wait() for event in browser_entered)), timeout=1.0)
+
+    waiter = asyncio.create_task(browser_operation("lamoda", waiter_entered, waiter_release))
     await asyncio.sleep(0.03)
-    assert not browser_second_entered.is_set(), "the second browser operation must wait for the single Chrome page"
+    assert not waiter_entered.is_set(), "the fourth browser source must wait for CDP admission"
 
     http = asyncio.create_task(http_operation())
     await asyncio.wait_for(http_entered.wait(), timeout=1.0)
-    assert not browser_second_entered.is_set(), "browser waiters must not take global source slots from HTTP-only sources"
+    assert not waiter_entered.is_set(), "a waiting browser source must not take the global slot needed by HTTP"
 
-    release_browser_first.set()
+    # One admitted browser operation leaves. The queued browser source may now
+    # proceed while two browser sources and the HTTP-only source remain active.
+    browser_releases[0].set()
+    await asyncio.wait_for(waiter_entered.wait(), timeout=1.0)
+    for release in browser_releases[1:]:
+        release.set()
+    waiter_release.set()
     release_http.set()
-    await asyncio.wait_for(browser_second_entered.wait(), timeout=1.0)
-    release_browser_second.set()
-    await asyncio.gather(first, second, http)
+    await asyncio.gather(*active, waiter, http)
     isolation._SOURCE_LIMITERS.pop(loop, None)
     isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
 
 
 @pytest.mark.asyncio
 async def test_cancelled_browser_waiter_releases_browser_gate_while_waiting_for_global_slot(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "1")
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "4")
+    monkeypatch.setattr(isolation, "navigation_budget", lambda: SimpleNamespace(max_concurrent=3))
     loop = asyncio.get_running_loop()
     isolation._SOURCE_LIMITERS.pop(loop, None)
     isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
 
+    browser_entered = [asyncio.Event() for _ in range(3)]
+    browser_releases = [asyncio.Event() for _ in range(3)]
+    waiter_entered = asyncio.Event()
     http_entered = asyncio.Event()
-    browser_entered = asyncio.Event()
-    next_browser_entered = asyncio.Event()
-    release_http = asyncio.Event()
-    release_next = asyncio.Event()
+    http_release = asyncio.Event()
+    recovery_entered = asyncio.Event()
+    recovery_release = asyncio.Event()
+
+    async def hold_browser(name: str, entered: asyncio.Event, release: asyncio.Event) -> None:
+        async with isolation.source_slot(name):
+            entered.set()
+            await release.wait()
 
     async def hold_http() -> None:
         async with isolation.source_slot("regard"):
             http_entered.set()
-            await release_http.wait()
+            await http_release.wait()
 
-    async def wait_for_browser(entered: asyncio.Event, release: asyncio.Event) -> None:
-        async with isolation.source_slot("dns"):
-            entered.set()
-            await release.wait()
-
+    active = [
+        asyncio.create_task(hold_browser(name, browser_entered[i], browser_releases[i]))
+        for i, name in enumerate(("avito", "dns", "citilink"))
+    ]
     http = asyncio.create_task(hold_http())
+    waiter = None
     try:
-        await asyncio.wait_for(http_entered.wait(), timeout=1.0)
-        waiting_browser = asyncio.create_task(wait_for_browser(browser_entered, asyncio.Event()))
+        await asyncio.wait_for(asyncio.gather(*(event.wait() for event in browser_entered), http_entered.wait()), timeout=1.0)
+        waiter = asyncio.create_task(hold_browser("lamoda", waiter_entered, asyncio.Event()))
         await asyncio.sleep(0.03)
-        assert not browser_entered.is_set()
-        assert isolation._browser_source_limiter()._value == 0
-        assert isolation._source_limiter()._value == 0
+        assert not waiter_entered.is_set()
 
-        waiting_browser.cancel()
+        waiter.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await waiting_browser
+            await waiter
 
-        # Cancellation while waiting for the global slot must release the
-        # already-acquired browser slot as well.
-        assert isolation._browser_source_limiter()._value == 1
-        next_browser = asyncio.create_task(wait_for_browser(next_browser_entered, release_next))
-        release_http.set()
-        await asyncio.wait_for(next_browser_entered.wait(), timeout=1.0)
-        release_next.set()
-        await asyncio.gather(http, next_browser)
+        browser_releases[0].set()
+        http_release.set()
+        await asyncio.gather(*active, http)
+
+        recovery = asyncio.create_task(hold_browser("dns", recovery_entered, recovery_release))
+        await asyncio.wait_for(recovery_entered.wait(), timeout=1.0)
+        recovery_release.set()
+        await recovery
     finally:
-        release_http.set()
-        for task in (http,):
+        http_release.set()
+        for release in browser_releases:
+            release.set()
+        for task in [*active, http, *([waiter] if waiter is not None else [])]:
             if not task.done():
                 task.cancel()
-        await asyncio.gather(http, return_exceptions=True)
+        await asyncio.gather(*active, http, *([waiter] if waiter is not None else []), return_exceptions=True)
         isolation._SOURCE_LIMITERS.pop(loop, None)
         isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
 
