@@ -3,10 +3,10 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 export type McpState = 'ready' | 'unavailable' | 'not_configured';
 
-export type McpCallFailureKind = 'timeout' | 'transport_down' | 'remote_error';
+export type McpCallFailureKind = 'timeout' | 'transport_down' | 'dns_error' | 'remote_error';
 
 export class McpCallError extends Error {
-  readonly code: 'mcp_call_timeout' | 'mcp_transport_down' | 'mcp_remote_error';
+  readonly code: 'mcp_call_timeout' | 'mcp_transport_down' | 'mcp_dns_error' | 'mcp_remote_error';
 
   constructor(
     readonly kind: McpCallFailureKind,
@@ -14,12 +14,15 @@ export class McpCallError extends Error {
     readonly timeoutMs: number,
   ) {
     const code = kind === 'timeout' ? 'mcp_call_timeout'
-      : kind === 'transport_down' ? 'mcp_transport_down' : 'mcp_remote_error';
+      : kind === 'transport_down' ? 'mcp_transport_down'
+        : kind === 'dns_error' ? 'mcp_dns_error' : 'mcp_remote_error';
     const message = kind === 'timeout'
       ? 'Внутренний вызов сервиса сравнения превысил допустимое время.'
       : kind === 'transport_down'
         ? 'Соединение с сервисом сравнения временно прервано.'
-        : 'Сервис сравнения отклонил вызов инструмента.';
+        : kind === 'dns_error'
+          ? 'Не удалось разрешить DNS-имя сервиса сравнения.'
+          : 'Сервис сравнения отклонил вызов инструмента.';
     super(message);
     this.name = 'McpCallError';
     this.code = code;
@@ -59,9 +62,12 @@ export function classifyMcpCallFailure(error: unknown): McpCallFailureKind {
     || messages.some((message) => /request timed out|timed out|timeout exceeded|deadline exceeded/.test(message))) {
     return 'timeout';
   }
-  if (codes.some((code) => ['ECONNRESET','ECONNREFUSED','EPIPE','EHOSTUNREACH','ENOTFOUND','ECONNABORTED','UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT'].includes(code))
-    || names.includes('typeerror')
-    || messages.some((message) => /fetch failed|socket hang up|connection reset|connection refused|network error|network request failed|premature close|transport closed|connection closed|econnreset|econnrefused|ehostunreach|enotfound/.test(message))) {
+  if (codes.some((code) => ['ENOTFOUND','EAI_AGAIN','EAI_FAIL','ENODATA'].includes(code))
+    || messages.some((message) => /getaddrinfo|dns lookup|name resolution|could not resolve host|temporary failure in name resolution/.test(message))) {
+    return 'dns_error';
+  }
+  if (codes.some((code) => ['ECONNRESET','ECONNREFUSED','EPIPE','EHOSTUNREACH','ECONNABORTED','UND_ERR_SOCKET'].includes(code))
+    || messages.some((message) => /fetch failed|failed to fetch|socket hang up|connection reset|connection refused|network error|network request failed|premature close|transport closed|connection closed|econnreset|econnrefused|ehostunreach/.test(message))) {
     return 'transport_down';
   }
   return 'remote_error';
