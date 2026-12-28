@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""Apply reproducible memory/concurrency improvements to the pinned upstream tree.
+
+The upstream source is fetched by immutable commit in Dockerfile.backend. These
+exact-one-anchor edits are applied identically by the Docker build and Stage 10
+CI, so the upstream submodule working tree is never modified or left dirty.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(".preview-mcp").resolve()
+
+
+def replace_once(path: str, old: str, new: str) -> None:
+    target = ROOT / path
+    content = target.read_text(encoding="utf-8")
+    count = content.count(old)
+    if count != 1:
+        raise SystemExit(f"{path}: expected exactly one patch anchor, found {count}")
+    target.write_text(content.replace(old, new, 1), encoding="utf-8")
+
+
+def replace_function(path: str, start: str, end: str, replacement: str) -> None:
+    target = ROOT / path
+    content = target.read_text(encoding="utf-8")
+    a = content.find(start)
+    if a < 0:
+        raise SystemExit(f"{path}: start anchor not found: {start}")
+    b = content.find(end, a + len(start))
+    if b < 0:
+        raise SystemExit(f"{path}: end anchor not found: {end}")
+    if content.find(start, a + len(start)) >= 0:
+        raise SystemExit(f"{path}: start anchor is not unique: {start}")
+    target.write_text(content[:a] + replacement + content[b:], encoding="utf-8")
+
+
+# 1) Keep the process-wide semaphore as the single gate for every source call.
+# compare_prices fan-out already uses gather_sources(); card verification and
+# decision inspection share the same gate through source_slot().
+isolation = "packages/compare-connector/src/compare_connector/isolation.py"
+replace_once(
+    isolation,
+    "import time\nimport weakref\nfrom collections.abc import Awaitable, Callable, Sequence\n",
+    "import time\nimport weakref\nfrom contextlib import asynccontextmanager\nfrom collections.abc import Awaitable, Callable, Sequence\n",
+)
+replace_once(
+    isolation,
+    '    "run_isolated_source",\n',
+    '    "run_isolated_source",\n    "source_concurrency_limit",\n    "source_slot",\n',
+)
+replace_once(
+    isolation,
+    "\ndef parse_optional_timeout(",
+    '''
+
+@asynccontextmanager
+async def source_slot():
+    """Reserve the process-wide source budget for a single source operation.
+
+    Search fan-out and direct card verification must use the same event-loop
+    semaphore; otherwise parallel verification calls can bypass the search cap.
+    """
+    async with _source_limiter():
+        yield
+
+
+def source_concurrency_limit() -> int:
+    """Return the configured source ceiling for read-only diagnostics."""
+    return _configured_source_concurrency()
+
+
+def parse_optional_timeout(''',
+)
+
+# 2) Replace eager import of all selected source modules with a thread-safe,
+# one-shot mapping. Metadata and selection remain immediately enumerable;
+# modules load only when an adapter or card operation indexes/gets that source.
+server = "packages/compare-connector/src/compare_connector/server.py"
+replace_once(
+    server,
+    "import sys\nfrom collections import OrderedDict\nfrom collections.abc import Iterable\n",
+    "import sys\nimport threading\nfrom collections import OrderedDict\nfrom collections.abc import Iterable, Iterator, Mapping\n",
+)
+replace_once(
+    server,
+    "from compare_connector.isolation import gather_sources, parse_optional_timeout, run_isolated_source",
+    "from compare_connector.isolation import (\n    gather_sources,\n    parse_optional_timeout,\n    run_isolated_source,\n    source_concurrency_limit,\n    source_slot,\n)",
+)
+replace_function(
+    server,
+    "def _available_sources() -> dict[str, Any]:",
+    "\ndef _require_selected(",
+    '''class _LazySourceRegistry(Mapping[str, Any]):
+    """Selected source modules, imported once on first use rather than at startup."""
+
+    def __init__(self, module_paths: dict[str, str]) -> None:
+        self._module_paths = dict(module_paths)
+        self._loaded: dict[str, Any] = {}
+        self._failed: dict[str, str] = {}
+        self._lock = threading.RLock()
+
+    def __getitem__(self, name: str) -> Any:
+        if not isinstance(name, str) or name not in self._module_paths:
+            raise KeyError(name)
+        with self._lock:
+            loaded = self._loaded.get(name)
+            if loaded is not None:
+                return loaded
+            failure = self._failed.get(name)
+            if failure is not None:
+                raise ImportError(f"source {name!r} previously failed to load: {failure}")
+            module_path = self._module_paths[name]
+            try:
+                module = importlib.import_module(module_path)
+            except Exception as exc:
+                detail = _redact(str(exc))[:120] or type(exc).__name__
+                self._failed[name] = detail
+                log_event("compare.source_unavailable", source=name, error=detail)
+                raise
+            self._loaded[name] = module
+            return module
+
+    def __contains__(self, name: object) -> bool:
+        if not isinstance(name, str):
+            return False
+        with self._lock:
+            return name in self._module_paths and name not in self._failed
+
+    def __iter__(self) -> Iterator[str]:
+        with self._lock:
+            available = tuple(name for name in self._module_paths if name not in self._failed)
+        return iter(available)
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._module_paths) - len(self._failed)
+
+    def get(self, name: str, default: Any = None) -> Any:
+        if not isinstance(name, str) or name not in self._module_paths:
+            return default
+        try:
+            return self[name]
+        except Exception:
+            return default
+
+    @property
+    def loaded_names(self) -> frozenset[str]:
+        """Test/diagnostic view that does not cause imports."""
+        with self._lock:
+            return frozenset(self._loaded)
+
+
+def _available_sources() -> _LazySourceRegistry:
+    """Register selected comparison sources without importing their modules.
+
+    The registry remains complete and enumerable for source selection and
+    compare_sources. A connector is imported on its first real search/card
+    access. One failed import is logged and cached without affecting siblings.
+    """
+    chosen = selected()
+    module_paths = {
+        name: BY_NAME[name].module
+        for name in COMPARE_SOURCES
+        if chosen is None or name in chosen
+    }
+    return _LazySourceRegistry(module_paths)
+
+''',
+)
+
+# Report the configured cap through compare_sources, without revealing any
+# environment value or changing the tool's existing inputs/contract.
+replace_once(
+    server,
+    '"source_timeout_s": SOURCE_TIMEOUT_S,',
+    '"source_timeout_s": SOURCE_TIMEOUT_S,\n        "source_concurrency_limit": source_concurrency_limit(),',
+)
+
+# compare_verify_offer and decision_inspect call this function directly. Route
+# their native card read through the same semaphore used by search fan-out.
+replace_once(
+    server,
+    "async def _call_card_tool(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:",
+    """async def _call_card_tool(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:
+    async with source_slot():
+        return await _call_card_tool_unlimited(name, product_id_or_url, include_reviews=include_reviews)
+
+
+async def _call_card_tool_unlimited(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:""",
+)
+
+# Focused offline regressions: all 49 text-search sources remain discoverable,
+# imports are lazy and one-shot, failures are isolated, and all source-operation
+# paths share the 4/6/8 concurrency ceiling including cancellation cleanup.
+tests = ROOT / "packages/compare-connector/tests/test_buywise_memory_optimizations.py"
+tests.write_text(
+    '''from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from compare_connector import isolation, server
+from mcp_core.source_selection import ENV_VAR
+from mcp_core.sources import BY_NAME, COMPARE_SOURCES
+
+
+def _text_search_names() -> tuple[str, ...]:
+    return tuple(name for name in COMPARE_SOURCES if BY_NAME[name].text_search)
+
+
+def test_all_49_text_search_sources_are_registered_without_imports(monkeypatch: pytest.MonkeyPatch) -> None:
+    names = _text_search_names()
+    assert len(names) == 49
+    monkeypatch.setenv(ENV_VAR, ",".join(names))
+
+    source_modules = {BY_NAME[name].module for name in names}
+    imported: list[str] = []
+    real_import = server.importlib.import_module
+
+    def record_import(module_path: str, package: str | None = None):
+        if module_path in source_modules:
+            imported.append(module_path)
+        return real_import(module_path, package)
+
+    monkeypatch.setattr(server.importlib, "import_module", record_import)
+    registry = server._available_sources()
+
+    assert len(registry) == 49
+    assert set(registry) == set(names)
+    assert registry.loaded_names == frozenset()
+    assert imported == []
+
+
+def test_only_first_requested_source_imports_and_module_is_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = object()
+    calls: list[str] = []
+
+    def fake_import(module_path: str, package: str | None = None):
+        calls.append(module_path)
+        return module
+
+    monkeypatch.setattr(server.importlib, "import_module", fake_import)
+    registry = server._LazySourceRegistry({"wildberries": "wildberries_connector.server"})
+
+    assert "wildberries" in registry
+    assert calls == []
+    assert registry.get("wildberries") is module
+    assert registry["wildberries"] is module
+    assert registry.get("wildberries") is module
+    assert calls == ["wildberries_connector.server"]
+    assert registry.loaded_names == frozenset({"wildberries"})
+
+
+def test_one_failed_import_is_cached_and_does_not_block_sibling_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    healthy = object()
+    calls: list[str] = []
+
+    def fake_import(module_path: str, package: str | None = None):
+        calls.append(module_path)
+        if module_path == "broken_connector.server":
+            raise ModuleNotFoundError("optional dependency is absent")
+        return healthy
+
+    monkeypatch.setattr(server.importlib, "import_module", fake_import)
+    registry = server._LazySourceRegistry(
+        {
+            "broken": "broken_connector.server",
+            "healthy": "healthy_connector.server",
+        }
+    )
+
+    with pytest.raises(ModuleNotFoundError):
+        registry["broken"]
+    assert registry.get("broken") is None
+    assert "broken" not in registry
+    assert registry["healthy"] is healthy
+    with pytest.raises(ImportError):
+        registry["broken"]
+
+    assert calls.count("broken_connector.server") == 1
+    assert calls.count("healthy_connector.server") == 1
+    assert set(registry) == {"healthy"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("configured_limit", [4, 6, 8])
+async def test_search_and_card_verification_share_the_global_source_limit(
+    monkeypatch: pytest.MonkeyPatch, configured_limit: int
+) -> None:
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", str(configured_limit))
+    monkeypatch.setenv(ENV_VAR, "wildberries")
+    loop = asyncio.get_running_loop()
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+
+    active = 0
+    peak = 0
+    reached_limit = asyncio.Event()
+    release = asyncio.Event()
+
+    async def occupy_slot() -> None:
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        if active == configured_limit:
+            reached_limit.set()
+        try:
+            await release.wait()
+        finally:
+            active -= 1
+
+    async def search_runner(name: str):
+        await occupy_slot()
+        return isolation._format_success_outcome(name, [], "2026-12-28T00:00:00Z", 1)
+
+    async def card_tool(**_kwargs):
+        await occupy_slot()
+        return {"items": []}
+
+    monkeypatch.setattr(
+        server,
+        "SOURCES",
+        {"wildberries": SimpleNamespace(wildberries_card=card_tool)},
+    )
+    monkeypatch.setattr(server, "_CARD_TOOL_NAMES", {"wildberries": "wildberries_card"})
+
+    search_names = [f"synthetic-source-{i}" for i in range(configured_limit + 2)]
+    search_task = asyncio.create_task(isolation.gather_sources(search_names, search_runner))
+    card_tasks = [
+        asyncio.create_task(server._call_card_tool("wildberries", str(1000 + i)))
+        for i in range(configured_limit + 2)
+    ]
+    all_tasks = [search_task, *card_tasks]
+
+    try:
+        await asyncio.wait_for(reached_limit.wait(), timeout=2.0)
+        assert active == configured_limit
+        assert peak == configured_limit
+    finally:
+        release.set()
+        await asyncio.gather(*all_tasks, return_exceptions=True)
+        isolation._SOURCE_LIMITERS.pop(loop, None)
+
+    assert active == 0
+    assert peak == configured_limit
+
+
+@pytest.mark.asyncio
+async def test_cancelled_source_fanout_drains_tasks_and_releases_global_slots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configured_limit = 4
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", str(configured_limit))
+    monkeypatch.setenv(ENV_VAR, "wildberries")
+    loop = asyncio.get_running_loop()
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+
+    active = 0
+    four_started = asyncio.Event()
+    never = asyncio.Event()
+
+    async def hanging_runner(_name: str):
+        nonlocal active
+        active += 1
+        if active == configured_limit:
+            four_started.set()
+        try:
+            await never.wait()
+            return isolation._format_success_outcome(_name, [], "2026-12-28T00:00:00Z", 1)
+        finally:
+            active -= 1
+
+    task = asyncio.create_task(
+        isolation.gather_sources([f"pending-{i}" for i in range(7)], hanging_runner)
+    )
+    await asyncio.wait_for(four_started.wait(), timeout=2.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert active == 0
+
+    async def immediate_card(**_kwargs):
+        return {"items": []}
+
+    monkeypatch.setattr(
+        server,
+        "SOURCES",
+        {"wildberries": SimpleNamespace(wildberries_card=immediate_card)},
+    )
+    monkeypatch.setattr(server, "_CARD_TOOL_NAMES", {"wildberries": "wildberries_card"})
+    payload, requested_id = await server._call_card_tool("wildberries", "123")
+    assert payload == {"items": []}
+    assert requested_id == "123"
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+''',
+    encoding="utf-8",
+)
+
+print("BUYWISE browser-worker lazy source registry and unified source limiter patch applied.")
