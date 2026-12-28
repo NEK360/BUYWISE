@@ -794,10 +794,6 @@ async def get_context() -> AsyncIterator[BrowserContext]:
             break
         except asyncio.CancelledError:
             if close_task.cancelled():
-                raise
-            cancelled = True
-        except asyncio.CancelledError:
-            if close_task.cancelled():
                 log_event("mcp.browser.context_close_cancelled", timeout_s=_TAB_OP_TIMEOUT_S)
                 raise
             cancelled = True
@@ -854,8 +850,8 @@ replace_once(
 
 replace_once(
     cdp,
-    "from mcp_core.errors import ConnectorError, ErrorCode, TransportDownError, raise_tool_error\\n",
-    "from mcp_core.errors import ConnectorError, ErrorCode, TransportDownError, raise_tool_error\\nfrom mcp_core.logging import log_event\\n",
+    "from mcp_core.errors import ConnectorError, ErrorCode, TransportDownError, raise_tool_error\n",
+    "from mcp_core.errors import ConnectorError, ErrorCode, TransportDownError, raise_tool_error\nfrom mcp_core.logging import log_event\n",
 )
 
 replace_once(
