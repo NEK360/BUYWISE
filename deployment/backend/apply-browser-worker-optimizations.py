@@ -103,20 +103,15 @@ replace_once(
 replace_once(
     server,
     "from compare_connector.isolation import gather_sources, parse_optional_timeout, run_isolated_source",
-    "from compare_connector.isolation import (\n    gather_sources,\n    parse_optional_timeout,\n    run_isolated_source,\n    source_slot,\n)\nfrom compare_connector.source_registry import LazySourceRegistry",
+    "from compare_connector.isolation import gather_sources, parse_optional_timeout, run_isolated_source, source_slot\nfrom compare_connector.source_registry import LazySourceRegistry",
 )
 replace_function(
     server,
     "def _available_sources() -> dict[str, Any]:",
     "\ndef _require_selected(",
     '''def _available_sources() -> LazySourceRegistry:
-    """Register selected sources without importing connector modules."""
     chosen = selected()
-    names = (
-        name for name in COMPARE_SOURCES
-        if chosen is None or name in chosen
-    )
-    return LazySourceRegistry(names)
+    return LazySourceRegistry(n for n in COMPARE_SOURCES if chosen is None or n in chosen)
 
 ''',
 )
@@ -179,8 +174,7 @@ replace_once(
     server,
     "async def _call_card_tool(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:",
     """async def _call_card_tool(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:
-    async with source_slot():
-        return await _call_card_tool_unlimited(name, product_id_or_url, include_reviews=include_reviews)
+    async with source_slot(): return await _call_card_tool_unlimited(name, product_id_or_url, include_reviews=include_reviews)
 
 
 async def _call_card_tool_unlimited(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:""",
