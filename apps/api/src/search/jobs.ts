@@ -216,10 +216,10 @@ export class JobStore {
 export type JobExecutor = (signal: AbortSignal, setStage: (stage: JobStage) => void) => Promise<SearchResponse>;
 
 /** Fire-and-forget execution with store bookkeeping. Never throws. */
-export function runSearchJob(store: JobStore, id: string, executor: JobExecutor, resume = false): void {
+export function runSearchJob(store: JobStore, id: string, executor: JobExecutor, resume = false): Promise<void> {
   const signal = store.begin(id, resume);
-  if (!signal) return;
-  executor(signal, (stage) => store.setStage(id, stage)).then(
+  if (!signal) return Promise.resolve();
+  return executor(signal, (stage) => store.setStage(id, stage)).then(
     (result) => {
       if (!signal.aborted) store.succeed(id, result);
     },
