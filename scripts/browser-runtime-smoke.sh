@@ -11,6 +11,9 @@ MOCK_BROWSER_TICKET="buywise-ci-browser-ticket"
 MCP_TOKEN="buywise-ci-mcp-token-not-for-production"
 MCP_TENANT="buywise-ci-tenant"
 AUTH_PORT="13001"
+SMOKE_MEMORY_LIMIT="${BROWSER_WORKER_SMOKE_MEMORY:-512m}"
+SMOKE_CPU_LIMIT="${BROWSER_WORKER_SMOKE_CPUS:-0.1}"
+CHROME_RENDERER_LIMIT="${CHROME_RENDERER_PROCESS_LIMIT:-1}"
 
 cleanup() {
   if [ -n "${MONITOR_PID:-}" ]; then
@@ -94,11 +97,12 @@ for attempt in $(seq 1 30); do
   sleep 0.1
 done
 
+echo "Worker-only smoke resource limits: memory=${SMOKE_MEMORY_LIMIT}, CPU=${SMOKE_CPU_LIMIT}, renderer-limit=${CHROME_RENDERER_LIMIT}"
 docker build -f Dockerfile.backend -t "$IMAGE" .
 docker run -d \
   --name "$CONTAINER" \
   --add-host=host.docker.internal:host-gateway \
-  --memory=512m --memory-swap=512m --cpus=0.1 \
+  --memory="$SMOKE_MEMORY_LIMIT" --memory-swap="$SMOKE_MEMORY_LIMIT" --cpus="$SMOKE_CPU_LIMIT" \
   -p "127.0.0.1:${PORT}:${PORT}" \
   -e "PORT=${PORT}" \
   -e "MCP_HTTP_AUTH_TOKEN=$MCP_TOKEN" \
@@ -108,7 +112,7 @@ docker run -d \
   -e "BROWSER_ENABLED=true" \
   -e "BROWSER_WORKER_ONLY=true" \
   -e "BROWSER_AUTH_URL=http://host.docker.internal:${AUTH_PORT}/api/internal/browser-auth" \
-  -e "CHROME_RENDERER_PROCESS_LIMIT=1" \
+  -e "CHROME_RENDERER_PROCESS_LIMIT=${CHROME_RENDERER_LIMIT}" \
   -e "MARKETPLACE_SOURCES=wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,plati,ggsel,wmcentre,funpay,playerok" \
   "$IMAGE" >/dev/null
 
@@ -370,4 +374,4 @@ if [ "$exit_code" != "0" ] || [ "$oom_after_stop" != "false" ]; then
   exit 1
 fi
 
-echo "Protected noVNC, Xvfb/x11vnc/websockify, CDP, MCP live search and graceful shutdown checks passed under 512 MiB / 0.1 CPU."
+echo "Protected noVNC, Xvfb/x11vnc/websockify, CDP, MCP live search and graceful shutdown checks passed under ${SMOKE_MEMORY_LIMIT} / ${SMOKE_CPU_LIMIT} CPU."
