@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, chmod, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import net from 'node:net';
 
@@ -147,3 +147,37 @@ setInterval(() => {}, 1000);
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('entrypoint memory snapshot reports cgroup and categorized process RSS without process arguments', async () => {
+  const script = await readFile(entrypointPath, 'utf8');
+  assert.match(script, /memory_snapshot/);
+  assert.match(script, /memory_sample_elapsed/);
+  assert.match(script, /-ge 60/);
+
+  const match = script.match(/^memory_snapshot\(\) \{[\s\S]*?^\}/m);
+  assert.ok(match, 'entrypoint must define a standalone memory_snapshot function');
+  const result = spawnSync('/bin/sh', ['-c', match[0] + '\nmemory_snapshot'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, 'memory snapshot shell function failed: ' + result.stderr);
+  const line = result.stdout.trim().split('\n').at(-1);
+  assert.ok(line, 'memory snapshot must emit one JSON log line');
+  const snapshot = JSON.parse(line) as {
+    event: string;
+    cgroup_current_bytes: number | null;
+    cgroup_peak_bytes: number | null;
+    cgroup_limit_bytes: number | null;
+    cgroup_oom_kill_count: number | null;
+    process_rss: Record<string, { processes: number; rss_kib: number }>;
+  };
+  assert.equal(snapshot.event, 'buywise.memory_snapshot');
+  for (const field of ['cgroup_current_bytes', 'cgroup_peak_bytes', 'cgroup_limit_bytes', 'cgroup_oom_kill_count'] as const) {
+    assert.ok(snapshot[field] === null || (Number.isSafeInteger(snapshot[field]) && snapshot[field]! >= 0), field + ' must be a non-negative integer or null');
+  }
+  for (const group of ['chromium', 'python', 'node', 'display_bridge', 'nginx', 'other']) {
+    assert.ok(snapshot.process_rss[group], 'missing process RSS group ' + group);
+    assert.ok(Number.isInteger(snapshot.process_rss[group].processes));
+    assert.ok(Number.isInteger(snapshot.process_rss[group].rss_kib));
+  }
+  assert.equal('cmdline' in snapshot, false, 'process arguments must not be logged');
+  assert.equal('argv' in snapshot, false, 'process arguments must not be logged');
+});
+
