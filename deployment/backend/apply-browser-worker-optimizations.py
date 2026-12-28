@@ -93,7 +93,12 @@ server = "packages/compare-connector/src/compare_connector/server.py"
 replace_once(
     server,
     "import sys\nfrom collections import OrderedDict\nfrom collections.abc import Iterable\n",
-    "import sys\nimport threading\nfrom collections import OrderedDict\nfrom collections.abc import Iterable, Iterator, MutableMapping\n",
+    "import sys\nfrom collections import OrderedDict\nfrom collections.abc import Iterable\n",
+)
+replace_once(
+    server,
+    "import datetime\nimport importlib\nimport json",
+    "import datetime\nimport json",
 )
 replace_once(
     server,
