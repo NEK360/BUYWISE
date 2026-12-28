@@ -929,16 +929,23 @@ async def test_search_card_and_review_paths_reuse_browser_gate_without_deadlock(
     # Patch the globals used by the actual function objects, not a package
     # re-export that may be a different module facade in the test import graph.
     card_globals = server._call_card_tool_unlimited.__globals__
-    monkeypatch.setitem(card_globals, "SOURCES", {"wildberries": SimpleNamespace(wildberries_card=card_tool)})
-    monkeypatch.setitem(card_globals, "_CARD_TOOL_NAMES", {"wildberries": "wildberries_card"})
     review_globals = decision_server._review_sample.__globals__
     review_server = review_globals["compare"]
-    monkeypatch.setitem(
-        review_server.__dict__,
-        "SOURCES",
-        {"wildberries": SimpleNamespace(wb_root_info=root_info, wb_reviews=reviews)},
+    # The card and review functions share the compare server module in the
+    # pinned runtime. Keep all fake tools on one source module; a second
+    # assignment to the same module would otherwise erase the card method.
+    source_module = SimpleNamespace(
+        wildberries_card=card_tool,
+        wb_root_info=root_info,
+        wb_reviews=reviews,
     )
-    assert card_globals["SOURCES"]["wildberries"].wildberries_card is card_tool
+    fake_sources = {"wildberries": source_module}
+    monkeypatch.setitem(card_globals, "SOURCES", fake_sources)
+    monkeypatch.setitem(review_server.__dict__, "SOURCES", fake_sources)
+    monkeypatch.setitem(card_globals, "_CARD_TOOL_NAMES", {"wildberries": "wildberries_card"})
+    assert fake_sources["wildberries"].wildberries_card is card_tool
+    assert fake_sources["wildberries"].wb_root_info is root_info
+    assert fake_sources["wildberries"].wb_reviews is reviews
 
     await asyncio.wait_for(isolation.gather_sources(["wildberries"], search_runner), timeout=1.0)
     card, requested_id = await asyncio.wait_for(server._call_card_tool("wildberries", "123"), timeout=1.0)
