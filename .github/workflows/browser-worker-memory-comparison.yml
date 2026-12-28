@@ -1,0 +1,65 @@
+name: Browser Worker full 49-source RAM comparison
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile.backend"
+      - "deployment/backend/**"
+      - "scripts/browser-worker-memory-comparison.sh"
+      - ".github/workflows/browser-worker-memory-comparison.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-worker-ram-comparison-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  matched-baseline-optimized:
+    name: Baseline vs optimized — 49 sources × 3 sequential repeats
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout exact optimized PR revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: optimized
+          persist-credentials: false
+
+      - name: Checkout exact base revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha || 'fix/search-images-upstream-stage10' }}
+          path: baseline
+          persist-credentials: false
+
+      - name: Record immutable comparison SHAs and runner details
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "BASELINE_SHA=$(git -C baseline rev-parse HEAD)" | tee "$RUNNER_TEMP/ram-comparison-revisions.txt"
+          echo "OPTIMIZED_SHA=$(git -C optimized rev-parse HEAD)" | tee -a "$RUNNER_TEMP/ram-comparison-revisions.txt"
+          uname -a | tee "$RUNNER_TEMP/ram-comparison-runner.txt"
+          docker version | tee -a "$RUNNER_TEMP/ram-comparison-runner.txt"
+          docker info --format 'CPUs={{.NCPU}} MemoryBytes={{.MemTotal}}' | tee -a "$RUNNER_TEMP/ram-comparison-runner.txt"
+
+      - name: Run matched full 49-source comparison (3 repeats per version)
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash optimized/scripts/browser-worker-memory-comparison.sh "$GITHUB_WORKSPACE/baseline" "$GITHUB_WORKSPACE/optimized"
+
+      - name: Upload full RAM comparison evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buywise-49-source-ram-comparison-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/buywise-ram-comparison-*
+            ${{ runner.temp }}/ram-comparison-revisions.txt
+            ${{ runner.temp }}/ram-comparison-runner.txt
+          if-no-files-found: warn
+          retention-days: 30
