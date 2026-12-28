@@ -37,12 +37,23 @@ export interface GroupedCompareResult {
   coverage: GroupedCompareCoverage;
 }
 
+export type SearchGroupEventName = 'search.group.started' | 'search.group.completed' | 'search.group.failed';
+
+export interface SearchGroupTraceContext {
+  requestId: string;
+  jobId: string;
+  onEvent: (event: SearchGroupEventName, fields: Record<string, unknown>) => void;
+  /** Test seam; production uses the bounded recovery schedule below. */
+  transportRetryDelaysMs?: number[];
+}
+
 interface LeafResult {
   payload: JsonObject;
   sources: string[];
   depth: number;
   omitted: number;
   failed: boolean;
+  errorCode?: string;
 }
 
 const asObject = (value: unknown): JsonObject | null =>
@@ -53,6 +64,80 @@ const asCount = (value: unknown): number | null =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 const safeAdd = (left: number, right: number): number => Math.min(Number.MAX_SAFE_INTEGER, left + right);
 const offerRows = (payload: JsonObject): unknown[] => Array.isArray(payload.offers) ? payload.offers : [];
+
+const DEFAULT_TRANSPORT_RECOVERY_DELAYS_MS = [5_000, 15_000, 30_000, 45_000];
+
+function emitSearchGroupEvent(
+  trace: SearchGroupTraceContext | undefined,
+  event: SearchGroupEventName,
+  fields: Record<string, unknown>,
+): void {
+  if (!trace) return;
+  try {
+    trace.onEvent(event, {
+      requestId: trace.requestId,
+      jobId: trace.jobId,
+      ...fields,
+    });
+  } catch {
+    // Diagnostic logging must never affect retrieval or release of concurrency slots.
+  }
+}
+
+function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error('Aborted'));
+  if (ms <= 0) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      reject(signal?.reason instanceof Error ? signal.reason : new Error('Aborted'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function withTransportRecovery<T>(
+  action: () => Promise<T>,
+  signal?: AbortSignal,
+  trace?: SearchGroupTraceContext,
+  recoveryScope?: { groupId: string; sources: string[] },
+): Promise<{ value: T; retries: number }> {
+  const delays = trace?.transportRetryDelaysMs ?? DEFAULT_TRANSPORT_RECOVERY_DELAYS_MS;
+  let retries = 0;
+  while (true) {
+    if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('Aborted');
+    try {
+      return { value: await action(), retries };
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : error;
+      const code = error instanceof SearchPipelineError ? error.code : '';
+      const delay = code === 'mcp_transport_down' ? delays[retries] : undefined;
+      if (delay === undefined) throw error;
+      retries += 1;
+      await delayWithAbort(delay, signal);
+      // A retry is only for a lost MCP transport; valid provider outcomes (403,
+      // CAPTCHA, WAF, DNS and parser errors) are returned as data and never retried.
+      void recoveryScope;
+    }
+  }
+}
+
+function groupFailureStatus(code: string): string {
+  if (code === 'mcp_call_timeout') return 'timeout';
+  if (code === 'mcp_transport_down') return 'transport_down';
+  return 'error';
+}
+
+function groupFailureMessage(code: string): string {
+  if (code === 'mcp_call_timeout') return 'MCP call exceeded its internal timeout';
+  if (code === 'mcp_transport_down') return 'MCP transport disconnected while the group was running';
+  return 'comparison group request failed';
+}
 const sourceOf = (value: unknown): string => {
   const item = asObject(value);
   const source = item?.source ?? item?.marketplace ?? item?.store;
@@ -306,17 +391,24 @@ export async function compareInSourceGroups(
   args: Record<string, unknown>,
   requestedSources?: string[],
   signal?: AbortSignal,
+  trace?: SearchGroupTraceContext,
 ): Promise<GroupedCompareResult> {
   let inventoryAvailable = false;
   let safeSources: string[] = [];
   let allSources: string[];
   let inventory: ReturnType<typeof normalizeCompareSources>;
   try {
-    inventory = normalizeCompareSources(await SOURCE_GROUP_LIMITER.run(
-      () => caller.callTool('compare_sources', {}, INVENTORY_TIMEOUT_MS, signal), signal,
-    ));
+    const inventoryCall = await withTransportRecovery(
+      () => SOURCE_GROUP_LIMITER.run(() => caller.callTool('compare_sources', {}, INVENTORY_TIMEOUT_MS, signal), signal),
+      signal,
+      trace,
+      { groupId: 'inventory', sources: [] },
+    );
+    inventory = normalizeCompareSources(inventoryCall.value);
   } catch (error) {
-    if (signal?.aborted || (error && typeof error === 'object' && 'status' in error && (error as { status: unknown }).status === 503)) throw error;
+    if (signal?.aborted || (error instanceof SearchPipelineError
+      && ['mcp_transport_down', 'mcp_call_timeout', 'search_busy', 'mcp_not_configured'].includes(error.code))
+      || (error && typeof error === 'object' && 'status' in error && (error as { status: unknown }).status === 503)) throw error;
     // compare_sources is a documented helper but optional in older deployments.
     // Preserve the established compare_prices call when the helper is absent.
     const fallbackSources = canonicalizeForLegacyFallback(requestedSources);
@@ -384,27 +476,51 @@ export async function compareInSourceGroups(
 
   const attempts: SourceGroupAttempt[] = [];
   let truncationRetries = 0;
+  let nextGroupId = 0;
   const fetchGroup = async (sources: string[], depth: number): Promise<LeafResult[]> => {
+    const groupId = `group-${++nextGroupId}`;
+    const groupStartedAt = Date.now();
+    emitSearchGroupEvent(trace, 'search.group.started', {
+      groupId, depth, sourceCount: sources.length, sources,
+    });
     let response: unknown;
+    let transportRetries = 0;
     try {
-      response = await SOURCE_GROUP_LIMITER.run(() => caller.callTool('compare_prices', {
-        ...args,
-        ...(sources.length ? { sources } : {}),
-      }, 100_000, signal), signal);
+      const call = await withTransportRecovery(
+        () => SOURCE_GROUP_LIMITER.run(() => caller.callTool('compare_prices', {
+          ...args,
+          ...(sources.length ? { sources } : {}),
+        }, 100_000, signal), signal),
+        signal,
+        trace,
+        { groupId, sources },
+      );
+      response = call.value;
+      transportRetries = call.retries;
     } catch (error) {
       if (signal?.aborted || sources.length === 0
         || (error instanceof SearchPipelineError && ['invalid_mcp_response', 'search_busy', 'mcp_not_configured'].includes(error.code))) throw error;
+      const errorCode = error instanceof SearchPipelineError ? error.code : 'marketplace_unavailable';
+      const status = groupFailureStatus(errorCode);
+      const message = groupFailureMessage(errorCode);
       const failedPayload: JsonObject = {
         offers: [],
-        source_outcomes: sources.map((source) => ({ source, status: 'error', detail: 'comparison group request failed', offers_returned: 0 })),
+        source_outcomes: sources.map((source) => ({
+          source, status, error_code: errorCode, detail: message, message, offers_returned: 0,
+        })),
         sources_queried: sources,
         sources_ok: [],
         complete: false,
         total_offers: 0,
-        warnings: ['source_group_error: one marketplace group did not return a usable answer'],
+        warnings: [`source_group_${status}: one marketplace group did not return a usable answer`],
       };
       attempts.push({ size: sources.length, depth, split: false, omitted: 0, received: 0, failed: true });
-      return [{ payload: failedPayload, sources, depth, omitted: 0, failed: true }];
+      emitSearchGroupEvent(trace, 'search.group.failed', {
+        groupId, depth, sourceCount: sources.length, sources, durationMs: Date.now() - groupStartedAt,
+        successfulResponses: 0, failedResponses: sources.length, offersReturned: 0,
+        errorCode, transportRetries,
+      });
+      return [{ payload: failedPayload, sources, depth, omitted: 0, failed: true, errorCode }];
     }
     const payload = asObject(response) ?? {};
     if (!Array.isArray(payload.offers) || !Array.isArray(payload.source_outcomes)
@@ -415,7 +531,16 @@ export async function compareInSourceGroups(
     const rows = offerRows(payload);
     const shouldSplit = omitted > 0 && sources.length > 1;
     attempts.push({ size: sources.length, depth, split: shouldSplit, omitted, received: rows.length });
-    if (!shouldSplit) return [{ payload, sources, depth, omitted, failed: false }];
+    if (!shouldSplit) {
+      const outcomeRows = Array.isArray(payload.source_outcomes) ? payload.source_outcomes : [];
+      const failedResponses = outcomeRows.filter((row) => outcomeStatus(row) !== 'ok' && outcomeStatus(row) !== 'success').length;
+      emitSearchGroupEvent(trace, 'search.group.completed', {
+        groupId, depth, sourceCount: sources.length, sources, durationMs: Date.now() - groupStartedAt,
+        successfulResponses: sources.length - failedResponses, failedResponses,
+        offersReturned: rows.length, truncated: omitted > 0, transportRetries,
+      });
+      return [{ payload, sources, depth, omitted, failed: false }];
+    }
     truncationRetries += 1;
     const midpoint = Math.ceil(sources.length / 2);
     const left = sources.slice(0, midpoint);
@@ -427,7 +552,19 @@ export async function compareInSourceGroups(
   const initialGroups = makeGroups(allSources);
   const leafGroups = (await Promise.all(initialGroups.map((group) => fetchGroup(group, 0)))).flat();
   if (leafGroups.length > 0 && leafGroups.every((leaf) => leaf.failed)) {
-    throw new SearchPipelineError(502, 'marketplace_unavailable', 'Не удалось получить ответ от сервиса сравнения. Попробуйте ещё раз позже.');
+    const codes = leafGroups.map((leaf) => leaf.errorCode);
+    const code = codes.every((value) => value === 'mcp_call_timeout')
+      ? 'mcp_call_timeout'
+      : codes.every((value) => value === 'mcp_transport_down')
+        ? 'mcp_transport_down'
+        : 'marketplace_unavailable';
+    const status = code === 'mcp_call_timeout' ? 504 : 502;
+    const message = code === 'mcp_call_timeout'
+      ? 'Сервис сравнения не завершил внутренний вызов вовремя. Повторите поиск позже.'
+      : code === 'mcp_transport_down'
+        ? 'Соединение с сервисом сравнения потеряно. Поиск не был завершён.'
+        : 'Не удалось получить ответ от сервиса сравнения. Попробуйте ещё раз позже.';
+    throw new SearchPipelineError(status, code, message);
   }
   const leafPayloads = leafGroups.map((leaf) => leaf.payload);
   const outcomeRows = leafPayloads.map((payload) => Array.isArray(payload.source_outcomes) ? payload.source_outcomes : []);
