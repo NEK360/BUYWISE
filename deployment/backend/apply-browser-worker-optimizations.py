@@ -36,8 +36,8 @@ def replace_function(path: str, start: str, end: str, replacement: str) -> None:
     target.write_text(content[:a] + replacement + content[b:], encoding="utf-8")
 
 
-# 1) Keep one global source budget, but acquire a separate single-page browser
-# gate before the global semaphore. Browser waiters must not starve HTTP sources.
+# 1) Keep one global source budget and a browser admission queue sized from the
+# actual shared CDP navigation budget. Browser waiters must not starve HTTP sources.
 isolation = "packages/compare-connector/src/compare_connector/isolation.py"
 replace_once(
     isolation,
@@ -62,11 +62,21 @@ replace_once(
 _BROWSER_SOURCE_LIMITERS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
 
 
+def _browser_source_capacity() -> int:
+    # open_page() creates an owned tab per operation; actual navigations are
+    # already bounded by the process-wide NavigationBudget (default 3 globally,
+    # 1 per host). Keep one global compare slot available for HTTP-only sources.
+    global_limit = source_concurrency_limit()
+    if global_limit <= 1:
+        return 1
+    return max(1, min(navigation_budget().max_concurrent, global_limit - 1))
+
+
 def _browser_source_limiter() -> asyncio.Semaphore:
     loop = asyncio.get_running_loop()
     limiter = _BROWSER_SOURCE_LIMITERS.get(loop)
     if limiter is None:
-        limiter = asyncio.Semaphore(1)
+        limiter = asyncio.Semaphore(_browser_source_capacity())
         _BROWSER_SOURCE_LIMITERS[loop] = limiter
     return limiter
 
@@ -80,10 +90,11 @@ def _source_uses_browser(source_name: str) -> bool:
 
 @asynccontextmanager
 async def source_slot(source_name: str | None = None):
-    """Acquire the one-page Chrome gate first, then the global source budget.
+    """Acquire bounded browser admission before the global source budget.
 
-    The visible Chrome page is serialized by CHROME_SINGLE_BROWSER_SESSION.
-    Waiting browser jobs must not reserve global slots while waiting for it.
+    Each navigation owns its tab. The lower-level process-wide NavigationBudget
+    enforces real CDP limits; this queue prevents excess CDP-capable source calls
+    from reserving every compare slot while waiting for browser admission.
     """
     if source_name is not None and _source_uses_browser(source_name):
         async with _browser_source_limiter():
@@ -222,60 +233,6 @@ replace_once(
 
 
 async def _call_card_tool_unlimited(name: str, product_id_or_url: str, *, include_reviews: bool = False) -> tuple[Any, str]:""",
-)
-
-# The upstream basket test used DNS as its concurrency probe, but DNS is a
-# real single-page CDP source. Probe the HTTP-only Regard adapter instead so the
-# test continues to verify basket-item fan-out without contradicting Chrome's
-# one-page serialization contract.
-basket_tests = "packages/compare-connector/tests/test_basket.py"
-replace_once(
-    basket_tests,
-    '''    in_flight = 0
-    max_in_flight = 0
-    batch_full = asyncio.Event()
-    release = asyncio.Event()
-
-    async def fake_dns(query: str, limit: int) -> list[MarketOffer]:
-        nonlocal in_flight, max_in_flight
-        in_flight += 1
-        max_in_flight = max(max_in_flight, in_flight)
-        try:
-            if in_flight == 2:
-                batch_full.set()
-                release.set()
-            elif not release.is_set():
-                await asyncio.wait_for(release.wait(), timeout=2.0)
-            return [MarketOffer(source="dns", product_id=f"d-{query}", title=query, price_rub=1000.0)]
-        finally:
-            in_flight -= 1
-
-    async def fake_regard(query: str, limit: int) -> list[MarketOffer]:
-        return [MarketOffer(source="regard", product_id=f"r-{query}", title=query, price_rub=900.0)]''',
-    '''    in_flight = 0
-    max_in_flight = 0
-    batch_full = asyncio.Event()
-    release = asyncio.Event()
-
-    async def fake_dns(query: str, limit: int) -> list[MarketOffer]:
-        # DNS is CDP-only and is intentionally serialized by the one-page Chrome gate.
-        return [MarketOffer(source="dns", product_id=f"d-{query}", title=query, price_rub=1000.0)]
-
-    async def fake_regard(query: str, limit: int) -> list[MarketOffer]:
-        # Regard is HTTP-only: use it to assert basket-item fan-out is still 2
-        # while the browser-backed DNS source remains single-session.
-        nonlocal in_flight, max_in_flight
-        in_flight += 1
-        max_in_flight = max(max_in_flight, in_flight)
-        try:
-            if in_flight == 2:
-                batch_full.set()
-                release.set()
-            elif not release.is_set():
-                await asyncio.wait_for(release.wait(), timeout=2.0)
-            return [MarketOffer(source="regard", product_id=f"r-{query}", title=query, price_rub=900.0)]
-        finally:
-            in_flight -= 1''',
 )
 
 # Focused offline regressions: all 49 text-search sources remain discoverable,
