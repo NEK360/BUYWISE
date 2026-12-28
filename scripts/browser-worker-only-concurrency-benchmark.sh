@@ -11,9 +11,14 @@ SOURCES="wildberries,ozon,yandex_market,avito,lamoda,dns,mvideo,eldorado"
 LOG_DIR="/tmp/buywise-browser-worker-only-benchmark"
 mkdir -p "$LOG_DIR"
 AUTH_PID=""
+MONITOR_PID=""
 FAILED=0
 
 cleanup() {
+  if [ -n "$MONITOR_PID" ]; then
+    kill "$MONITOR_PID" >/dev/null 2>&1 || true
+    wait "$MONITOR_PID" >/dev/null 2>&1 || true
+  fi
   if [ -n "$AUTH_PID" ]; then
     kill "$AUTH_PID" >/dev/null 2>&1 || true
     wait "$AUTH_PID" >/dev/null 2>&1 || true
@@ -56,6 +61,8 @@ for limit in 4 6 8; do
   name="buywise-worker-only-benchmark-$limit"
   port="$((12200 + limit))"
   log="$LOG_DIR/concurrency-$limit.log"
+  stats_log="$LOG_DIR/stats-$limit.log"
+  : > "$stats_log"
   echo "START Worker-only profile concurrency=$limit RAM=2GiB CPU=1.0" | tee "$log"
 
   docker run -d \
@@ -91,7 +98,14 @@ for limit in 4 6 8; do
   fi
 
   docker exec "$name" python3 -c 'import json,urllib.request; print("CDP_READY", json.load(urllib.request.urlopen("http://127.0.0.1:9222/json/version",timeout=5)).get("Browser","unknown"))' | tee -a "$log"
-  docker stats --no-stream --format 'DOCKER_STATS {{.MemUsage}} CPU={{.CPUPerc}}' "$name" | tee -a "$log"
+  docker stats --no-stream --format 'DOCKER_IDLE {{.MemUsage}} CPU={{.CPUPerc}}' "$name" | tee -a "$log"
+  (
+    while [ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null || true)" = "true" ]; do
+      docker stats --no-stream --format '{{.MemUsage}};{{.CPUPerc}}' "$name" >> "$stats_log" 2>/dev/null || break
+      sleep 1
+    done
+  ) &
+  MONITOR_PID=$!
 
   if ! docker exec -i \
     -e "MCP_HTTP_AUTH_TOKEN=$MCP_TOKEN" \
@@ -140,6 +154,23 @@ PY
     FAILED=1
   fi
 
+  kill "$MONITOR_PID" >/dev/null 2>&1 || true
+  wait "$MONITOR_PID" >/dev/null 2>&1 || true
+  MONITOR_PID=""
+  python3 - "$stats_log" <<'PY' | tee -a "$log"
+import re, sys
+scale = {"B":1,"KiB":1024,"MiB":1024**2,"GiB":1024**3}
+mem, cpu = [], []
+for line in open(sys.argv[1], encoding="utf-8"):
+    m = re.search(r"([0-9.]+)\s*(B|KiB|MiB|GiB)\s*/", line)
+    c = re.search(r"([0-9.]+)%", line)
+    if m: mem.append(float(m.group(1))*scale[m.group(2)])
+    if c: cpu.append(float(c.group(1)))
+print("DOCKER_STATS_SUMMARY samples={} ram_peak_mib={} cpu_avg_pct={} cpu_peak_pct={}".format(
+    len(mem), round(max(mem)/1024**2,1) if mem else "unavailable",
+    round(sum(cpu)/len(cpu),2) if cpu else "unavailable",
+    round(max(cpu),2) if cpu else "unavailable"))
+PY
   docker exec "$name" sh -c 'echo "CGROUP current=$(cat /sys/fs/cgroup/memory.current) peak=$(cat /sys/fs/cgroup/memory.peak) limit=$(cat /sys/fs/cgroup/memory.max)"; grep "^oom_kill " /sys/fs/cgroup/memory.events || true' | tee -a "$log"
   state="$(docker inspect -f '{{.State.OOMKilled}};{{.RestartCount}};{{.State.Running}}' "$name")"
   echo "STATE_BEFORE_STOP $state" | tee -a "$log"
