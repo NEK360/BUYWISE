@@ -858,6 +858,144 @@ async def test_cancelled_source_fanout_drains_tasks_and_releases_global_slots(
     assert payload == {"items": []}
     assert requested_id == "123"
     isolation._SOURCE_LIMITERS.pop(loop, None)
+
+
+@pytest.mark.parametrize("failure_mode", ["cancel", "exception"])
+@pytest.mark.asyncio
+async def test_browser_and_global_slots_release_after_cancellation_or_exception(
+    monkeypatch: pytest.MonkeyPatch, failure_mode: str
+) -> None:
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "1")
+    loop = asyncio.get_running_loop()
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+    isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
+
+    entered = asyncio.Event()
+    never = asyncio.Event()
+
+    async def browser_operation() -> None:
+        async with isolation.source_slot("avito"):
+            entered.set()
+            if failure_mode == "exception":
+                raise RuntimeError("intentional semaphore cleanup test")
+            await never.wait()
+
+    task = asyncio.create_task(browser_operation())
+    await asyncio.wait_for(entered.wait(), timeout=1.0)
+    if failure_mode == "cancel":
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        with pytest.raises(RuntimeError, match="intentional semaphore cleanup test"):
+            await task
+
+    # The HTTP-only global slot and the single browser slot must both be reusable.
+    async def acquire(name: str) -> str:
+        async with isolation.source_slot(name):
+            return name
+
+    assert await asyncio.wait_for(acquire("yandex_market"), timeout=1.0) == "yandex_market"
+    assert await asyncio.wait_for(acquire("dns"), timeout=1.0) == "dns"
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+    isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_browser_waiter_does_not_leak_queue_or_block_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "2")
+    loop = asyncio.get_running_loop()
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+    isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
+
+    first_entered = asyncio.Event()
+    waiter_entered = asyncio.Event()
+    http_entered = asyncio.Event()
+    recovery_entered = asyncio.Event()
+    release_first = asyncio.Event()
+    release_http = asyncio.Event()
+    release_recovery = asyncio.Event()
+
+    async def hold_browser(name: str, entered: asyncio.Event, release: asyncio.Event) -> None:
+        async with isolation.source_slot(name):
+            entered.set()
+            await release.wait()
+
+    first = asyncio.create_task(hold_browser("avito", first_entered, release_first))
+    await asyncio.wait_for(first_entered.wait(), timeout=1.0)
+    waiter = asyncio.create_task(hold_browser("dns", waiter_entered, asyncio.Event()))
+    await asyncio.sleep(0.03)
+    assert not waiter_entered.is_set(), "the second browser task must wait for the single Chrome page"
+
+    async def http_operation() -> None:
+        async with isolation.source_slot("regard"):
+            http_entered.set()
+            await release_http.wait()
+
+    http = asyncio.create_task(http_operation())
+    await asyncio.wait_for(http_entered.wait(), timeout=1.0)
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+
+    release_first.set()
+    release_http.set()
+    await asyncio.gather(first, http)
+
+    recovery = asyncio.create_task(hold_browser("dns", recovery_entered, release_recovery))
+    await asyncio.wait_for(recovery_entered.wait(), timeout=1.0)
+    release_recovery.set()
+    await recovery
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+    isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
+
+
+@pytest.mark.asyncio
+async def test_search_card_and_review_paths_reuse_browser_gate_without_deadlock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "4")
+    monkeypatch.setenv("WB_TRANSPORT", "api")
+    monkeypatch.setenv("WB_DOM_FALLBACK", "1")
+    loop = asyncio.get_running_loop()
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+    isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
+    calls: list[str] = []
+
+    async def search_runner(name: str):
+        calls.append("search")
+        return isolation._format_success_outcome(name, [], "2026-12-28T00:00:00Z", 1)
+
+    async def card_tool(*, nm_ids):
+        calls.append("card")
+        return {"items": [{"nm_id": nm_ids[0]}]}
+
+    async def root_info(*, nm_id: int):
+        calls.append("review-root")
+        return SimpleNamespace(model_dump=lambda **_kwargs: {"imt_id": 42})
+
+    async def reviews(*, imt_id: int, limit: int):
+        calls.append("reviews")
+        return SimpleNamespace(model_dump=lambda **_kwargs: {"feedbacks": []})
+
+    monkeypatch.setattr(server, "SOURCES", {"wildberries": SimpleNamespace(wildberries_card=card_tool)})
+    monkeypatch.setattr(server, "_CARD_TOOL_NAMES", {"wildberries": "wildberries_card"})
+    monkeypatch.setattr(
+        decision_server.compare,
+        "SOURCES",
+        {"wildberries": SimpleNamespace(wb_root_info=root_info, wb_reviews=reviews)},
+    )
+
+    await asyncio.wait_for(isolation.gather_sources(["wildberries"], search_runner), timeout=1.0)
+    card, requested_id = await asyncio.wait_for(server._call_card_tool("wildberries", "123"), timeout=1.0)
+    review = await asyncio.wait_for(decision_server._review_sample("wildberries", "123", "123"), timeout=1.0)
+
+    assert card["items"][0]["nm_id"] == 123
+    assert requested_id == "123"
+    assert review["status"] == "ok"
+    assert calls == ["search", "card", "review-root", "reviews"]
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+    isolation._BROWSER_SOURCE_LIMITERS.pop(loop, None)
 ''',
     encoding="utf-8",
 )
