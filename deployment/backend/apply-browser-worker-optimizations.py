@@ -160,7 +160,7 @@ replace_once(
 replace_once(
     server,
     "from compare_connector.isolation import gather_sources, parse_optional_timeout, run_isolated_source",
-    "from compare_connector.isolation import gather_sources, parse_optional_timeout, run_isolated_source, source_slot\\nfrom compare_connector.source_registry import LazySourceRegistry, set_default_importer\\nfrom compare_connector.source_inventory import build_compare_sources_report\\n\\nSOURCE_IMPORTER = importlib.import_module\\nset_default_importer(SOURCE_IMPORTER)",
+    "from compare_connector.isolation import gather_sources, parse_optional_timeout, run_isolated_source, source_slot\nfrom compare_connector.source_registry import LazySourceRegistry, set_default_importer\nfrom compare_connector.source_inventory import build_compare_sources_report\n\nSOURCE_IMPORTER = importlib.import_module\nset_default_importer(SOURCE_IMPORTER)",
 )
 replace_function(
     server,
