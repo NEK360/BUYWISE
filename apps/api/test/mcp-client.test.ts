@@ -135,3 +135,11 @@ test('parallel waiters share one failed connection attempt and cannot reset the 
   assert.deepEqual(marketplace.concurrencyDiagnostics, { active: 0, waiting: 0 });
   await marketplace.close();
 }));
+
+
+test('MCP failure classifier keeps DNS resolution separate and does not treat arbitrary TypeError as transport', () => {
+  assert.equal(classifyMcpCallFailure(Object.assign(new Error('getaddrinfo EAI_AGAIN mcp.example'), { code: 'EAI_AGAIN' })), 'dns_error');
+  assert.equal(classifyMcpCallFailure(Object.assign(new Error('getaddrinfo ENOTFOUND mcp.example'), { code: 'ENOTFOUND' })), 'dns_error');
+  assert.equal(classifyMcpCallFailure(new TypeError('Cannot read properties of undefined (reading status)')), 'remote_error');
+  assert.equal(classifyMcpCallFailure(new TypeError('Failed to fetch')), 'transport_down');
+});
