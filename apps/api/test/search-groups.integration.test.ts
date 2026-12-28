@@ -379,3 +379,24 @@ test('MCP endpoint DNS failure is not retried as a Worker transport restart', as
     'mcp_dns_error',
   );
 });
+
+
+test('a malformed response from one source group does not discard offers from its sibling', async () => {
+  const sources = Array.from({ length: 10 }, (_, index) => `shop-${index}`);
+  const caller = fakeCaller(sources, (group) => {
+    if (group[0] === 'shop-0') return { offers: 'malformed' };
+    return makePayload(group, group.map((source) => offer(source, `${source}-real`)));
+  });
+  const result = await compareInSourceGroups(caller, commonArgs, undefined, undefined, {
+    requestId: 'req-invalid-sibling',
+    jobId: 'job-invalid-sibling',
+    onEvent: () => {},
+  });
+  assert.equal(result.payload.offers.length, 1);
+  assert.equal(result.payload.complete, false);
+  assert.equal(
+    (result.payload.source_outcomes as Array<Record<string, unknown>>).find((row) => row.source === 'shop-0')?.error_code,
+    'invalid_mcp_response',
+  );
+  assert.equal(caller.active, 0);
+});
