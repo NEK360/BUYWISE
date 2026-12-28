@@ -42,6 +42,11 @@ def replace_function(path: str, start: str, end: str, replacement: str) -> None:
 isolation = "packages/compare-connector/src/compare_connector/isolation.py"
 replace_once(
     isolation,
+    "_DEFAULT_SOURCE_CONCURRENCY = 16",
+    "_DEFAULT_SOURCE_CONCURRENCY = 4",
+)
+replace_once(
+    isolation,
     "import time\nimport weakref\nfrom collections.abc import Awaitable, Callable, Sequence\n",
     "import time\nimport weakref\nfrom contextlib import asynccontextmanager\nfrom collections.abc import Awaitable, Callable, Sequence\n",
 )
@@ -199,6 +204,13 @@ from mcp_core.sources import BY_NAME, COMPARE_SOURCES
 
 def _text_search_names() -> tuple[str, ...]:
     return tuple(name for name in COMPARE_SOURCES if BY_NAME[name].text_search)
+
+
+def test_default_source_concurrency_is_four_and_env_can_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("BUYWISE_MAX_CONCURRENT_SOURCES", raising=False)
+    assert isolation.source_concurrency_limit() == 4
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "8")
+    assert isolation.source_concurrency_limit() == 8
 
 
 def test_all_49_text_search_sources_are_registered_without_imports(monkeypatch: pytest.MonkeyPatch) -> None:
