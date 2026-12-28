@@ -225,6 +225,30 @@ replace_once(
         assert set(imported) == ALLOWED''',
 )
 
+decision_server = "packages/compare-connector/src/compare_connector/decision_server.py"
+replace_once(
+    decision_server,
+    '''    if name == "wildberries":
+            # wb_card exposes the SKU, not the root ID indexing the shared feedback pool.
+            root = await module.wb_root_info(nm_id=int(numeric_id))
+            imt_id = root.model_dump(mode="json")["imt_id"] if hasattr(root, "model_dump") else root["imt_id"]
+            if type(imt_id) is not int or imt_id <= 0:
+                raise ParserDriftError("wb_root_info did not return a positive imt_id", provider="wb")
+            result = await tool(imt_id=imt_id, limit=_REVIEW_LIMIT)
+        else:
+            result = await tool(sku_or_path=product_id_or_url, limit=_REVIEW_LIMIT)''',
+    '''    async with compare.source_slot():
+            if name == "wildberries":
+                # wb_card exposes the SKU, not the root ID indexing the shared feedback pool.
+                root = await module.wb_root_info(nm_id=int(numeric_id))
+                imt_id = root.model_dump(mode="json")["imt_id"] if hasattr(root, "model_dump") else root["imt_id"]
+                if type(imt_id) is not int or imt_id <= 0:
+                    raise ParserDriftError("wb_root_info did not return a positive imt_id", provider="wb")
+                result = await tool(imt_id=imt_id, limit=_REVIEW_LIMIT)
+            else:
+                result = await tool(sku_or_path=product_id_or_url, limit=_REVIEW_LIMIT)''',
+)
+
 # compare_verify_offer and decision_inspect call this function directly. Route
 # their native card read through the same semaphore used by search fan-out.
 replace_once(
@@ -250,7 +274,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from compare_connector import isolation, server
+from compare_connector import decision_server, isolation, server
 from mcp_core.source_selection import ENV_VAR
 from mcp_core.sources import BY_NAME, COMPARE_SOURCES
 
@@ -380,6 +404,55 @@ def test_one_failed_import_is_cached_and_does_not_block_sibling_sources(monkeypa
     assert calls.count("broken_connector.server") == 1
     assert calls.count("healthy_connector.server") == 1
     assert set(registry) == {"healthy"}
+
+
+@pytest.mark.asyncio
+async def test_decision_review_reads_share_the_global_source_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BUYWISE_MAX_CONCURRENT_SOURCES", "1")
+    loop = asyncio.get_running_loop()
+    isolation._SOURCE_LIMITERS.pop(loop, None)
+
+    search_entered = asyncio.Event()
+    release_search = asyncio.Event()
+    review_started = asyncio.Event()
+
+    async def search_runner(name: str):
+        search_entered.set()
+        await release_search.wait()
+        return isolation._format_success_outcome(name, [], "2026-12-28T00:00:00Z", 1)
+
+    class Root:
+        def model_dump(self, **_kwargs):
+            return {"imt_id": 42}
+
+    class Reviews:
+        def model_dump(self, **_kwargs):
+            return {"feedbacks": [{"id": "review-1"}]}
+
+    async def root_info(**_kwargs):
+        review_started.set()
+        return Root()
+
+    async def reviews(**_kwargs):
+        return Reviews()
+
+    monkeypatch.setattr(
+        decision_server.compare,
+        "SOURCES",
+        {"wildberries": SimpleNamespace(wb_root_info=root_info, wb_reviews=reviews)},
+    )
+
+    search_task = asyncio.create_task(isolation.gather_sources(["wildberries"], search_runner))
+    await asyncio.wait_for(search_entered.wait(), timeout=1.0)
+    review_task = asyncio.create_task(decision_server._review_sample("wildberries", "123", "123"))
+    await asyncio.sleep(0.03)
+    assert not review_started.is_set(), "review requests must wait behind the same process-wide semaphore"
+
+    release_search.set()
+    await asyncio.gather(search_task, review_task)
+    assert review_started.is_set()
+    assert isolation._SOURCE_LIMITERS.get(loop) is not None
+    isolation._SOURCE_LIMITERS.pop(loop, None)
 
 
 @pytest.mark.asyncio
