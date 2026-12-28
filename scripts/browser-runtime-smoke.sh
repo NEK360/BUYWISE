@@ -50,8 +50,8 @@ fi
 
 echo "Checking authenticated MCP HTTP, all registered sources, and limited live search smoke..."
 docker exec -i \
-  -e "MCP_HTTP_AUTH_TOKEN=\${MCP_TOKEN}" \
-  -e "MCP_HTTP_TENANT_ID=\${MCP_TENANT}" \
+  -e "MCP_HTTP_AUTH_TOKEN=${MCP_TOKEN}" \
+  -e "MCP_HTTP_TENANT_ID=${MCP_TENANT}" \
   "$CONTAINER" /opt/mcp/.venv/bin/python - <<'PY'
 import asyncio
 import json
@@ -76,7 +76,7 @@ async def main():
         "http://127.0.0.1:8000/mcp",
         headers=headers,
     )
-    async with Client(transport, mode="auto", timeout=45) as client:
+    async with Client(transport, mode="auto", timeout=105) as client:
         tools = {tool.name for tool in await client.list_tools()}
         assert "compare_sources" in tools and "compare_prices" in tools, tools
 
