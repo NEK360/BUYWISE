@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareInSourceGroups, mergeGroupedOffers } from '../src/search/source-groups.ts';
 import { SearchPipeline, type MarketplaceCaller } from '../src/search/pipeline.ts';
+import { SearchPipelineError } from '../src/search/types.ts';
 
 interface FakeGroupCaller extends MarketplaceCaller {
   calls: Array<{ name: string; sources: string[] }>;
@@ -228,8 +229,9 @@ test('one transport interruption recovers without discarding offers from success
   assert.equal(retryCounts.get('shop-9'), 3);
   assert.equal(result.payload.offers.length, 10);
   assert.equal(result.payload.complete, true);
-  assert.ok(events.some((entry) => entry.event === 'search.group.failed' && entry.fields.jobId === 'job-recovery'));
-  assert.ok(events.some((entry) => entry.event === 'search.group.completed' && entry.fields.requestId === 'req-recovery'));
+  assert.ok(events.some((entry) => entry.event === 'search.group.completed'
+    && entry.fields.requestId === 'req-recovery'
+    && entry.fields.transportRetries === 2));
   assert.equal(caller.active, 0);
 });
 
