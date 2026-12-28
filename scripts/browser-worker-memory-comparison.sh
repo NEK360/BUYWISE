@@ -503,11 +503,94 @@ for variant in ("baseline", "optimized"):
                 rss_missing[phase] = missing
         record["rss_validation"] = {"complete": not rss_missing, "missing": rss_missing}
         summary["replicates"].append(record)
+# Summarize three matched repeats with absolute values and optimized-vs-baseline deltas.
+def phase_metrics(record):
+    results = record.get("results", {})
+    snapshots = [
+        results.get("cold_metrics", {}),
+        results.get("first_full_search", {}).get("metrics", {}),
+        results.get("repeat_full_search", {}).get("metrics", {}),
+    ]
+    def maximum(key):
+        values = [snap.get(key) for snap in snapshots if isinstance(snap.get(key), (int, float))]
+        return max(values) if values else None
+    def responded(label):
+        outcomes = results.get(label, {}).get("source_outcomes", [])
+        return sum(1 for item in outcomes if item.get("status") in {"ok", "success", "no_offers"})
+    def duration(label):
+        value = results.get(label, {}).get("duration_ms")
+        return value if isinstance(value, (int, float)) else None
+    def offers(label):
+        value = results.get(label, {}).get("offers_count")
+        return value if isinstance(value, (int, float)) else None
+    stages = record.get("stage_samples", {})
+    cgroup_averages = [
+        stages.get(label, {}).get("average_cgroup_current_mib")
+        for label in ("first_full_search", "repeat_full_search")
+    ]
+    cgroup_averages = [value for value in cgroup_averages if isinstance(value, (int, float))]
+    peak_bytes = maximum("memory_peak_bytes")
+    final_metrics = record.get("final_metrics", {})
+    oom_events = final_metrics.get("oom_events", {}) if isinstance(final_metrics, dict) else {}
+    state_text = record.get("container_state_before_stop") or ""
+    restart_count = None
+    try:
+        restart_count = int(str(state_text).split(";")[1])
+    except (ValueError, IndexError):
+        pass
+    return {
+        "cgroup_current_average_mib_during_search": round(statistics.mean(cgroup_averages), 2) if cgroup_averages else None,
+        "cgroup_peak_mib": round(peak_bytes / 1024**2, 2) if peak_bytes is not None else None,
+        "python_rss_peak_mib": round(maximum("python_rss_bytes") / 1024**2, 2) if maximum("python_rss_bytes") is not None else None,
+        "chromium_rss_peak_mib": round(maximum("chromium_rss_bytes") / 1024**2, 2) if maximum("chromium_rss_bytes") is not None else None,
+        "renderer_rss_peak_mib": round(maximum("renderer_rss_bytes") / 1024**2, 2) if maximum("renderer_rss_bytes") is not None else None,
+        "first_search_duration_ms": duration("first_full_search"),
+        "repeat_search_duration_ms": duration("repeat_full_search"),
+        "first_search_offers": offers("first_full_search"),
+        "repeat_search_offers": offers("repeat_full_search"),
+        "first_search_responded_sources": responded("first_full_search"),
+        "repeat_search_responded_sources": responded("repeat_full_search"),
+        "oom_kill_events": oom_events.get("oom_kill", 0) if isinstance(oom_events, dict) else None,
+        "container_restart_count": restart_count,
+    }
+
+metrics_by_variant = {}
+for variant in ("baseline", "optimized"):
+    variant_rows = [row for row in summary["replicates"] if row.get("variant") == variant and "results" in row]
+    if len(variant_rows) != 3:
+        raise SystemExit(f"Expected exactly 3 valid {variant} replicates, got {len(variant_rows)}")
+    measures = [phase_metrics(row) for row in variant_rows]
+    medians = {}
+    for key in measures[0]:
+        values = [item[key] for item in measures if isinstance(item.get(key), (int, float))]
+        medians[key] = round(statistics.median(values), 2) if values else None
+    metrics_by_variant[variant] = {"replicate_count": len(variant_rows), "median": medians}
+
+comparison = {}
+for key, baseline_value in metrics_by_variant["baseline"]["median"].items():
+    optimized_value = metrics_by_variant["optimized"]["median"].get(key)
+    if not isinstance(baseline_value, (int, float)) or not isinstance(optimized_value, (int, float)):
+        comparison[key] = {"baseline_median": baseline_value, "optimized_median": optimized_value, "absolute_delta": None, "percent_delta": None}
+    else:
+        delta = optimized_value - baseline_value
+        comparison[key] = {
+            "baseline_median": baseline_value,
+            "optimized_median": optimized_value,
+            "absolute_delta": round(delta, 2),
+            "percent_delta": round((delta / baseline_value) * 100, 2) if baseline_value else None,
+        }
+summary["comparison"] = {
+    "method": "median of three independent matched Docker container replicates per version; optimized minus baseline",
+    "baseline": metrics_by_variant["baseline"],
+    "optimized": metrics_by_variant["optimized"],
+    "deltas": comparison,
+}
+
 with open(os.path.join(root,"smartphones-49-source-summary.json"),"w",encoding="utf-8") as f:
     json.dump(summary,f,ensure_ascii=False,indent=2)
 print(json.dumps({
     "replicates": len(summary["replicates"]),
-    "summary": os.path.join(root,"summary.json"),
+    "summary": os.path.join(root,"smartphones-49-source-summary.json"),
     "rss_incomplete": [
         {"variant": r.get("variant"), "replicate": r.get("replicate"), "missing": r["rss_validation"]["missing"]}
         for r in summary["replicates"] if not r["rss_validation"]["complete"]
@@ -517,7 +600,7 @@ if any(not r["rss_validation"]["complete"] for r in summary["replicates"]):
     raise SystemExit("Python/Chromium/renderer RSS could not be measured in every replicate and phase")
 PY
 
-cat "$LOG_DIR/summary.json"
+cat "$LOG_DIR/smartphones-49-source-summary.json"
 echo "ARTIFACT_DIR=$LOG_DIR"
 if [ "$FAILED" != "0" ]; then
   echo "At least one replicate failed to start, complete its MCP run, or stop cleanly." >&2

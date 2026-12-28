@@ -56,7 +56,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: buywise-49-source-ram-comparison-${{ github.sha }}
+          name: buywise-smartphones-49-source-baseline-vs-optimized-ram-${{ github.sha }}
           path: |
             ${{ runner.temp }}/buywise-ram-comparison-*
             ${{ runner.temp }}/ram-comparison-revisions.txt
