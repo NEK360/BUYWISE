@@ -37,7 +37,7 @@ export interface GroupedCompareResult {
   coverage: GroupedCompareCoverage;
 }
 
-export type SearchGroupEventName = 'search.group.started' | 'search.group.completed' | 'search.group.failed';
+export type SearchGroupEventName = 'search.group.started' | 'search.group.completed' | 'search.group.failed' | 'mcp.call.timeout';
 
 export interface SearchGroupTraceContext {
   requestId: string;
@@ -498,8 +498,17 @@ export async function compareInSourceGroups(
       response = call.value;
       transportRetries = call.retries;
     } catch (error) {
-      if (signal?.aborted || sources.length === 0
-        || (error instanceof SearchPipelineError && ['invalid_mcp_response', 'search_busy', 'mcp_not_configured'].includes(error.code))) throw error;
+      if (signal?.aborted) throw error;
+      if (sources.length === 0
+        || (error instanceof SearchPipelineError && ['invalid_mcp_response', 'search_busy', 'mcp_not_configured'].includes(error.code))) {
+        const fatalCode = error instanceof SearchPipelineError ? error.code : 'group_call_failed';
+        emitSearchGroupEvent(trace, 'search.group.failed', {
+          groupId, depth, sourceCount: sources.length, sources, durationMs: Date.now() - groupStartedAt,
+          successfulResponses: 0, failedResponses: sources.length, offersReturned: 0,
+          errorCode: fatalCode, transportRetries,
+        });
+        throw error;
+      }
       const errorCode = error instanceof SearchPipelineError ? error.code : 'marketplace_unavailable';
       const status = groupFailureStatus(errorCode);
       const message = groupFailureMessage(errorCode);
@@ -545,8 +554,17 @@ export async function compareInSourceGroups(
     const midpoint = Math.ceil(sources.length / 2);
     const left = sources.slice(0, midpoint);
     const right = sources.slice(midpoint);
-    const [leftLeaves, rightLeaves] = await Promise.all([fetchGroup(left, depth + 1), fetchGroup(right, depth + 1)]);
-    return [...leftLeaves, ...rightLeaves];
+    const children = await Promise.all([fetchGroup(left, depth + 1), fetchGroup(right, depth + 1)]);
+    const childLeaves = [...children[0], ...children[1]];
+    const childOutcomes = childLeaves.flatMap((leaf) => Array.isArray(leaf.payload.source_outcomes) ? leaf.payload.source_outcomes : []);
+    const failedResponses = childOutcomes.filter((row) => outcomeStatus(row) !== 'ok' && outcomeStatus(row) !== 'success').length;
+    emitSearchGroupEvent(trace, 'search.group.completed', {
+      groupId, depth, sourceCount: sources.length, sources, durationMs: Date.now() - groupStartedAt,
+      successfulResponses: Math.max(0, sources.length - failedResponses), failedResponses,
+      offersReturned: childLeaves.reduce((count, leaf) => count + offerRows(leaf.payload).length, 0),
+      split: true, childGroups: childLeaves.length, transportRetries,
+    });
+    return childLeaves;
   };
 
   const initialGroups = makeGroups(allSources);
