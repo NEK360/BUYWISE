@@ -322,7 +322,7 @@ memory_snapshot() {
     if [ -r "$cgroup_root/memory.events" ]; then
       oom_kill_count="$(awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' "$cgroup_root/memory.events")"
     fi
-  elif [ -r $cgroup_root/memory/memory.usage_in_bytes ]; then
+  elif [ -r "$cgroup_root/memory/memory.usage_in_bytes" ]; then
     read -r memory_current < "$cgroup_root/memory/memory.usage_in_bytes" || memory_current=null
     read -r memory_peak < "$cgroup_root/memory/memory.max_usage_in_bytes" 2>/dev/null || memory_peak=null
     read -r memory_limit < "$cgroup_root/memory/memory.limit_in_bytes" 2>/dev/null || memory_limit=null
