@@ -397,7 +397,7 @@ replace_once(
     assert report["not_installed"] == []''',
     '''    async with Client(compare.mcp) as client:
         report = (await client.call_tool("compare_sources", {})).data
-    assert report["installed"] == []
+    assert set(report["installed"]) == ALLOWED
     assert set(report["registered"]) == ALLOWED
     assert set(report["not_loaded"]) == ALLOWED
     assert set(report["searchable"]) == ALLOWED
@@ -943,7 +943,7 @@ async def test_compare_sources_reports_lazy_and_failed_states_without_importing(
         before = (await client.call_tool("compare_sources", {})).data
     assert set(before["registered"]) == set(paths)
     assert set(before["not_loaded"]) == set(paths)
-    assert before["installed"] == []
+    assert set(before["installed"]) == set(paths)
     assert before["failed"] == []
     assert calls == []
     with pytest.raises(ModuleNotFoundError):
@@ -952,7 +952,7 @@ async def test_compare_sources_reports_lazy_and_failed_states_without_importing(
         after = (await client.call_tool("compare_sources", {})).data
     assert set(after["not_loaded"]) == {good_name}
     assert set(after["failed"]) == {bad_name}
-    assert after["installed"] == []
+    assert set(after["installed"]) == set(paths)
     assert after["source_errors"][bad_name]["error_type"] == "ModuleNotFoundError"
     assert paths[bad_name] == after["source_errors"][bad_name]["module"]
     assert calls == [paths[bad_name]]
