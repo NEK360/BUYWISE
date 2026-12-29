@@ -141,7 +141,7 @@ describe('Stage 3 unified response fields', () => {
     expect(mapped.offers[0]?.matchKind).toBe('unknown');
     expect(mapped.offers[0]?.rating).toBe(4.5);
     expect(mapped.offers[0]?.imageUrl).toBe('https://img.example/a.jpg');
-    expect(mapped.sourceOutcomes[0]).toMatchObject({ source: 'wildberries', status: 'blocked', offersReturned: 0, errorCode: 'challenge_required', retryAfterS: 5, elapsedMs: 120, retryable: true, retryableNow: false, requiresUserAction: true, challengeType: 'captcha' });
+    expect(mapped.sourceOutcomes[0]).toMatchObject({ source: 'wildberries', status: 'blocked', offersReturned: 0, errorCode: 'marketplace_unavailable', reasonCode: 'mcp_transport_down', retryAfterS: 5, elapsedMs: 120, retryable: true, retryableNow: false, requiresUserAction: true, challengeType: 'captcha' });
   });
 
   it('keeps legacy payloads valid: mode/recognized/sourceCard are null', () => {
