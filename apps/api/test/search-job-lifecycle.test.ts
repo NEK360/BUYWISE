@@ -78,6 +78,10 @@ test('finished and cancelled jobs expire at the configured TTL while active jobs
   store.fail(failed.id, { code: 'test_failure', message: 'test failure' });
   assert.equal(store.get(failed.id), null);
 
+  const succeeded = store.create('text', { mode: 'text', query: 'смартфоны' });
+  store.succeed(succeeded.id, result());
+  assert.equal(store.get(succeeded.id), null);
+
   assert.equal(store.cancel(active.id), true);
   assert.equal(store.get(active.id), null);
 });
