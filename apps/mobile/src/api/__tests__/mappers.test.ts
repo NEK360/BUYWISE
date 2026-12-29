@@ -128,7 +128,7 @@ describe('Stage 3 unified response fields', () => {
         { source: 'wb', title: 'A', priceRub: 100, matchKind: 'unknown', matchConfidence: 'low', rating: 4.5, ratingCount: 10, imageUrl: 'https://img.example/a.jpg', article: '777' },
       ],
       cheapestComparable: null,
-      sourceOutcomes: [{ source: 'wildberries', status: 'blocked', offers_returned: 0, error_code: 'challenge_required', retry_after_s: 5, elapsed_ms: 120, retryable: true, retryable_now: false, retry_when: 'after_user_confirmation', user_action: 'complete challenge', requires_user_action: true, challenge_type: 'captcha', warnings: ['challenge page'] }],
+      sourceOutcomes: [{ source: 'wildberries', status: 'blocked', offers_returned: 0, error_code: 'marketplace_unavailable', reason_code: 'mcp_transport_down', retry_after_s: 5, elapsed_ms: 120, retryable: true, retryable_now: false, retry_when: 'after_user_confirmation', user_action: 'complete challenge', requires_user_action: true, challenge_type: 'captcha', warnings: ['challenge page'] }],
       complete: false,
       warnings: [],
       checkedAt: '2026-12-22T10:00:00.000Z',
