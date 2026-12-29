@@ -5,6 +5,7 @@ import { SearchPipeline } from '../src/search/pipeline.js';
 import type { SearchTraceContext } from '../src/search/pipeline.js';
 import { SearchPipelineError } from '../src/search/types.js';
 import { JobStore, runSearchJob } from '../src/search/jobs.js';
+import { serializeSearchPipelineError } from '../src/search/http-contract.js';
 
 const inventory = { installed: ['dns'], searchable: ['dns'] };
 
@@ -53,6 +54,12 @@ test('pipeline rejects all MCP contract failures with their documented HTTP stat
         assert.ok(error instanceof SearchPipelineError);
         assert.equal(error.status, item.status, item.failure);
         assert.equal(error.code, item.code, item.failure);
+        const wire = serializeSearchPipelineError(error);
+        const reasonCode = item.failure === 'invalid_response' ? undefined : item.code;
+        assert.equal(wire.status, item.status, item.failure);
+        assert.equal(wire.body.code, reasonCode ? 'marketplace_unavailable' : 'invalid_mcp_response');
+        assert.equal(wire.body.reasonCode, reasonCode);
+        assert.equal(typeof wire.body.error, 'string');
         return true;
       },
       item.failure,
