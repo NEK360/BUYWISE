@@ -526,8 +526,18 @@ for line in open(sys.argv[1], encoding="utf-8"):
     except (TypeError, ValueError):
         continue
     msg = row.get("msg") if isinstance(row, dict) else None
-    if isinstance(msg, dict) and msg.get("event") == "compare.source_concurrency_configured":
-        value = msg.get("max_concurrent_sources")
+    payload = None
+    if isinstance(msg, dict):
+        payload = msg
+    elif isinstance(msg, str):
+        try:
+            decoded = json.loads(msg)
+            if isinstance(decoded, dict):
+                payload = decoded
+        except (TypeError, ValueError):
+            payload = None
+    if payload and payload.get("event") == "compare.source_concurrency_configured":
+        value = payload.get("max_concurrent_sources")
         if isinstance(value, int):
             values.append(value)
 print(values[-1] if values else "")
