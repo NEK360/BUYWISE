@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { SearchMode, SearchRequest, SearchResponse } from './types.js';
+import { publicErrorCode, reasonCodeFor } from './public-errors.js';
 
 /**
  * In-memory async search jobs.
@@ -24,6 +25,8 @@ export type JobStage = 'queued' | 'identifying' | 'comparing' | 'done';
 
 export interface SearchJobErrorBody {
   code: string;
+  /** Detailed MCP failure cause; `code` stays the stable public marketplace code. */
+  reasonCode?: string;
   message: string;
 }
 
@@ -226,8 +229,11 @@ export function runSearchJob(store: JobStore, id: string, executor: JobExecutor,
     (error: unknown) => {
       if (signal.aborted) return;
       const candidate = error as { code?: unknown; message?: unknown } | null;
+      const rawCode = typeof candidate?.code === 'string' ? candidate.code : 'search_failed';
+      const reasonCode = reasonCodeFor(rawCode);
       store.fail(id, {
-        code: typeof candidate?.code === 'string' ? candidate.code : 'search_failed',
+        code: publicErrorCode(rawCode),
+        ...(reasonCode ? { reasonCode } : {}),
         message: typeof candidate?.message === 'string' && candidate.message
           ? candidate.message
           : 'Не удалось выполнить поиск. Попробуйте ещё раз позже.',

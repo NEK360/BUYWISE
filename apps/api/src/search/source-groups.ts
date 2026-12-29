@@ -1,4 +1,5 @@
 import type { JsonObject } from '../offers.js';
+import { publicErrorCode, reasonCodeFor } from './public-errors.js';
 import type { MarketplaceCaller } from './pipeline.js';
 import { normalizeCompareSources, type CompareSourcesInventory } from './sourceTools.js';
 import { UPSTREAM_SOURCE_ALIASES } from './source-aliases.js';
@@ -532,7 +533,9 @@ export async function compareInSourceGroups(
       const failedPayload: JsonObject = {
         offers: [],
         source_outcomes: sources.map((source) => ({
-          source, status, error_code: errorCode, detail: message, message, offers_returned: 0,
+          source, status, error_code: publicErrorCode(errorCode),
+          ...(reasonCodeFor(errorCode) ? { reason_code: reasonCodeFor(errorCode) } : {}),
+          detail: message, message, offers_returned: 0,
         })),
         sources_queried: sources,
         sources_ok: [],

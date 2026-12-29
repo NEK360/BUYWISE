@@ -20,6 +20,7 @@ import { canAccessFeature, featureAccessSnapshot } from './search/entitlements.j
 import { resolveMarketplaceUrl, unsupportedUrlError } from './search/link.js';
 import { normalizeCompareSources, normalizeOfferVerification, parseVerifyOfferInput } from './search/sourceTools.js';
 import { normalizeProductCode, parseCommonOptions, SearchValidationError } from './search/normalize.js';
+import { publicErrorCode, reasonCodeFor } from './search/public-errors.js';
 import { createVisionProviderFromEnv, validateVisionImage, VisionValidationError } from './search/vision.js';
 import {
   SearchPipelineError,
@@ -343,10 +344,10 @@ app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-of
           offers: [],
           sourceOutcome: {
             source,
-            status: error instanceof SearchPipelineError ? error.code : 'error',
+            status: error instanceof SearchPipelineError ? publicErrorCode(error.code) : 'error',
             offersReturned: 0,
             elapsedMs: null,
-            errorCode: error instanceof SearchPipelineError ? error.code : 'marketplace_unavailable',
+            errorCode: error instanceof SearchPipelineError ? publicErrorCode(error.code) : 'marketplace_unavailable',
             errorMessage: error instanceof SearchPipelineError ? error.message : 'Не удалось получить предложения этой площадки.',
             retryAfterS: null,
             observedAt: null,
@@ -382,7 +383,12 @@ if (existsSync(webDist)) {
 /** Map domain errors to the API's established {error, code} wire shape. */
 function sendError(reply: import('fastify').FastifyReply, error: unknown): void {
   if (error instanceof SearchPipelineError) {
-    reply.code(error.status).send({ error: error.message, code: error.code });
+    const reasonCode = reasonCodeFor(error.code);
+    reply.code(error.status).send({
+      error: error.message,
+      code: publicErrorCode(error.code),
+      ...(reasonCode ? { reasonCode } : {}),
+    });
     return;
   }
   if (error instanceof VisionValidationError) {

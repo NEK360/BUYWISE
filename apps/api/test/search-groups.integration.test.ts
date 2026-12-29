@@ -259,10 +259,9 @@ test('one MCP timeout does not retry and preserves real offers from the other gr
     (result.payload.source_outcomes as Array<Record<string, unknown>>).find((row) => row.source === 'shop-9')?.status,
     'timeout',
   );
-  assert.equal(
-    (result.payload.source_outcomes as Array<Record<string, unknown>>).find((row) => row.source === 'shop-9')?.error_code,
-    'mcp_call_timeout',
-  );
+  const timeoutRow = (result.payload.source_outcomes as Array<Record<string, unknown>>).find((row) => row.source === 'shop-9');
+  assert.equal(timeoutRow?.error_code, 'marketplace_unavailable', 'public code stays stable');
+  assert.equal(timeoutRow?.reason_code, 'mcp_call_timeout', 'detailed cause travels as reason_code');
 });
 
 test('all source groups failing with MCP timeouts returns a typed top-level timeout', async () => {
@@ -375,10 +374,9 @@ test('MCP endpoint DNS failure is not retried as a Worker transport restart', as
     (result.payload.source_outcomes as Array<Record<string, unknown>>).find((row) => row.source === 'shop-9')?.status,
     'dns_error',
   );
-  assert.equal(
-    (result.payload.source_outcomes as Array<Record<string, unknown>>).find((row) => row.source === 'shop-9')?.error_code,
-    'mcp_dns_error',
-  );
+  const dnsRow = (result.payload.source_outcomes as Array<Record<string, unknown>>).find((row) => row.source === 'shop-9');
+  assert.equal(dnsRow?.error_code, 'marketplace_unavailable', 'public code stays stable');
+  assert.equal(dnsRow?.reason_code, 'mcp_dns_error', 'detailed cause travels as reason_code');
 });
 
 
