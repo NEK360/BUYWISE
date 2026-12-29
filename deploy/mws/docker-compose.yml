@@ -1,0 +1,91 @@
+name: buywise-mws
+
+services:
+  browser-worker:
+    image: buywise/browser-worker:${BUYWISE_WORKER_SHA:?Set BUYWISE_WORKER_SHA to the checked-out 40-character commit SHA}
+    build:
+      context: ../..
+      dockerfile: Dockerfile.backend
+    environment:
+      PORT: "10000"
+      BROWSER_ENABLED: "true"
+      BROWSER_WORKER_ONLY: "true"
+      BROWSER_AUTH_URL: ${BROWSER_AUTH_URL:?Set BROWSER_AUTH_URL to the HTTPS BUYWISE API browser-auth endpoint}
+      MCP_HTTP_AUTH_TOKEN: ${MCP_HTTP_AUTH_TOKEN:?Set MCP_HTTP_AUTH_TOKEN to the same token configured for the BUYWISE API}
+      MCP_HTTP_TENANT_ID: ${MCP_HTTP_TENANT_ID:?Set MCP_HTTP_TENANT_ID to the same tenant configured for the BUYWISE API}
+      MCP_TRANSPORT: http
+      CHROME_HEADLESS: "0"
+      CHROME_CDP_HOST: 127.0.0.1
+      CHROME_CDP_PORT: "9222"
+      DISPLAY: ":99"
+    expose:
+      - "10000"
+    volumes:
+      # Keep the existing Chrome profile so manual CAPTCHA/login sessions can
+      # survive a container recreation. This volume contains sensitive cookies.
+      - browser_profile:/home/buywise-browser/profile
+      - type: bind
+        source: ./worker-tools
+        target: /opt/buywise-mws
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    stop_grace_period: 30s
+    init: false
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python3", "/opt/buywise-mws/healthcheck.py"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    networks:
+      - worker-net
+
+  edge:
+    image: caddy:2.11.9-alpine
+    environment:
+      BROWSER_WORKER_PUBLIC_HOST: ${BROWSER_WORKER_PUBLIC_HOST:?Set BROWSER_WORKER_PUBLIC_HOST to a DNS name pointing to this VM}
+    ports:
+      - "${MWS_HTTP_PORT:-80}:80"
+      - "${MWS_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      browser-worker:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 15s
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - worker-net
+
+networks:
+  worker-net:
+    driver: bridge
+
+volumes:
+  browser_profile:
+  caddy_data:
+  caddy_config:
