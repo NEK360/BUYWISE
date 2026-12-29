@@ -180,6 +180,7 @@ export function mapSourceOutcome(raw: unknown): SourceOutcome | null {
     elapsedMs: asNum(item.elapsedMs, item.elapsed_ms),
     observedAt: asStr(item.observedAt, item.observed_at),
     errorCode: asStr(item.errorCode, item.error_code),
+    reasonCode: asStr(item.reasonCode, item.reason_code),
     retryAfterS: asNum(item.retryAfterS, item.retry_after_s),
     offersReturned: asNum(item.offersReturned, item.offers_returned),
     errorMessage: asStr(item.errorMessage, item.error_message, item.message),
