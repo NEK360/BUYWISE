@@ -80,6 +80,8 @@ export interface RawSourceOutcome {
   observedAt?: unknown;
   error_code?: unknown;
   errorCode?: unknown;
+  reason_code?: unknown;
+  reasonCode?: unknown;
   retry_after_s?: unknown;
   retryAfterS?: unknown;
   offers_returned?: unknown;
@@ -190,7 +192,7 @@ export interface RawSearchJob {
   stage?: unknown;
   createdAt?: unknown;
   result?: unknown;
-  error?: { code?: unknown; message?: unknown } | null;
+  error?: { code?: unknown; reasonCode?: unknown; message?: unknown } | null;
 }
 
 export interface FeatureAccessInfo {
