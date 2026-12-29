@@ -42,7 +42,7 @@ test('transport failure closes stale MCP session, releases its slot, and next ca
       close: async () => { closedClients += 1; },
       listTools: async () => ({ tools: [] }),
       callTool: async () => {
-        if (instance === 1) throw new Error('Fetch is aborted');
+        if (instance === 1) throw new DOMException('Fetch is aborted', 'AbortError');
         return { isError: false, structuredContent: { sources: ['shop-a'] }, content: [] };
       },
     } as unknown as Client;
