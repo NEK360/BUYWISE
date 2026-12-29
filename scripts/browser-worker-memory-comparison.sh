@@ -745,6 +745,61 @@ summary["comparison"] = {
     "deltas": comparison,
 }
 
+# Do not call the comparison valid if any replicate OOMed, restarted, skipped
+# one request, failed to overlap the two independent MCP sessions, or missed RSS.
+validation_failures = []
+for row in summary["replicates"]:
+    variant = row.get("variant")
+    replicate = row.get("replicate")
+    results = row.get("results") if isinstance(row.get("results"), dict) else {}
+    if not results:
+        validation_failures.append({"variant": variant, "replicate": replicate, "reason": "missing benchmark results"})
+        continue
+    for label in ("first_full_search", "repeat_full_search", "parallel_search_a", "parallel_search_b"):
+        result = results.get(label) if isinstance(results.get(label), dict) else {}
+        if result.get("tool_error"):
+            validation_failures.append({"variant": variant, "replicate": replicate, "reason": f"{label} top-level MCP error"})
+        if result.get("sources_queried_count") != 49 or result.get("source_outcomes_count") != 49:
+            validation_failures.append({
+                "variant": variant, "replicate": replicate, "reason": f"{label} did not return 49 source outcomes",
+                "queried": result.get("sources_queried_count"), "outcomes": result.get("source_outcomes_count"),
+            })
+    if results.get("parallel_search_completed_requests") != 2:
+        validation_failures.append({"variant": variant, "replicate": replicate, "reason": "parallel MCP request pair incomplete"})
+    timeline = results.get("timeline") if isinstance(results.get("timeline"), dict) else {}
+    overlap_ms = timeline.get("parallel_search_overlap_ms")
+    if not isinstance(overlap_ms, (int, float)) or overlap_ms <= 0:
+        validation_failures.append({"variant": variant, "replicate": replicate, "reason": "parallel MCP sessions did not overlap", "overlap_ms": overlap_ms})
+    final_metrics = results.get("final_metrics") if isinstance(results.get("final_metrics"), dict) else {}
+    oom_events = final_metrics.get("oom_events") if isinstance(final_metrics.get("oom_events"), dict) else None
+    if oom_events is None:
+        validation_failures.append({"variant": variant, "replicate": replicate, "reason": "missing cgroup memory.events"})
+    else:
+        for key in ("oom", "oom_kill", "oom_group_kill"):
+            if not isinstance(oom_events.get(key), (int, float)) or oom_events.get(key) != 0:
+                validation_failures.append({"variant": variant, "replicate": replicate, "reason": f"non-zero or missing {key}", "value": oom_events.get(key)})
+    state_before = row.get("container_state_before_stop") or ""
+    state_after = row.get("container_state_after_stop") or ""
+    before_parts = str(state_before).split(";")
+    after_parts = str(state_after).split(";")
+    if len(before_parts) != 3 or before_parts[0] != "false" or before_parts[1] != "0" or before_parts[2] != "true":
+        validation_failures.append({"variant": variant, "replicate": replicate, "reason": "container was OOM-killed, restarted, or stopped before measurement", "state": state_before})
+    if len(after_parts) != 3 or after_parts[0] != "false" or after_parts[1] != "0" or after_parts[2] != "0":
+        validation_failures.append({"variant": variant, "replicate": replicate, "reason": "container did not stop cleanly", "state": state_after})
+    if not row.get("rss_validation", {}).get("complete"):
+        validation_failures.append({"variant": variant, "replicate": replicate, "reason": "RSS evidence incomplete", "missing": row.get("rss_validation", {}).get("missing")})
+    rss_series = row.get("process_rss_time_series") if isinstance(row.get("process_rss_time_series"), dict) else {}
+    if not isinstance(rss_series.get("sample_count"), int) or rss_series.get("sample_count", 0) < 2:
+        validation_failures.append({"variant": variant, "replicate": replicate, "reason": "insufficient one-second RSS samples", "sample_count": rss_series.get("sample_count")})
+    for key in ("python_rss_peak_bytes", "chromium_rss_peak_bytes", "renderer_rss_peak_bytes"):
+        if not isinstance(rss_series.get(key), (int, float)) or rss_series[key] <= 0:
+            validation_failures.append({"variant": variant, "replicate": replicate, "reason": f"missing process RSS peak: {key}"})
+    if not isinstance(row.get("final_cgroup"), dict) or row["final_cgroup"].get("memory_limit_bytes") != 2147483648:
+        validation_failures.append({"variant": variant, "replicate": replicate, "reason": "unexpected or missing 2 GiB cgroup limit", "final_cgroup": row.get("final_cgroup")})
+
+summary["validation_failures"] = validation_failures
+summary["comparison_valid"] = not validation_failures
+
 with open(os.path.join(root,"smartphones-49-source-summary.json"),"w",encoding="utf-8") as f:
     json.dump(summary,f,ensure_ascii=False,indent=2)
 print(json.dumps({
@@ -754,9 +809,11 @@ print(json.dumps({
         {"variant": r.get("variant"), "replicate": r.get("replicate"), "missing": r["rss_validation"]["missing"]}
         for r in summary["replicates"] if not r["rss_validation"]["complete"]
     ],
+    "comparison_valid": summary["comparison_valid"],
+    "validation_failures": validation_failures,
 }, ensure_ascii=False))
-if any(not r["rss_validation"]["complete"] for r in summary["replicates"]):
-    raise SystemExit("Python/Chromium/renderer RSS could not be measured in every replicate and phase")
+if validation_failures:
+    raise SystemExit("RAM comparison contains OOM, restart, incomplete source outcomes/parallel overlap or missing RSS evidence")
 PY
 
 cat "$LOG_DIR/smartphones-49-source-summary.json"
