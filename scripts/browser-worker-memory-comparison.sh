@@ -127,7 +127,7 @@ run_one() {
   # Sample worker Python, Chromium and renderer RSS continuously at ~1 s.
   # The sampler's own "python -" process is excluded; both matched variants
   # carry the same small, fixed diagnostic overhead.
-  docker exec -i "$name" /opt/mcp/.venv/bin/python - >"$LOG_DIR/$mode-$rep-process-rss.jsonl" 2>&1 &
+  docker exec -i "$name" /opt/mcp/.venv/bin/python - <<'PY' >"$LOG_DIR/$mode-$rep-process-rss.jsonl" 2>&1 &
 import json, os, time
 stop = "/tmp/buywise-ram-rss-stop"
 try:
