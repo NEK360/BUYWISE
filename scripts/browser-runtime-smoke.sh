@@ -356,6 +356,7 @@ if ! docker exec -i "$CONTAINER" python3 - <<'PY'
 import json
 import os
 import pwd
+import re
 import stat
 import urllib.request
 
@@ -420,7 +421,7 @@ with open(supervisor_path, encoding="utf-8") as handle:
 launch_marker = "launch_browser_session() {"
 assert launch_marker in supervisor_source, "browser supervisor launch function is missing"
 launch_block = supervisor_source.split(launch_marker, 1)[1].split("\n}", 1)[0]
-assert "/usr/bin/env -i" in launch_block, "browser environment must be rebuilt from an empty environment"
+assert re.search(r"(?<![\\w-])(?:/usr/bin/)?env\\s+-i\\b", launch_block), "browser environment must be rebuilt from an empty environment"
 for required in (
     "HOME=/home/buywise-browser",
     "USER=buywise-browser",
