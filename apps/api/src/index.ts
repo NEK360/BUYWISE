@@ -21,6 +21,7 @@ import { resolveMarketplaceUrl, unsupportedUrlError } from './search/link.js';
 import { normalizeCompareSources, normalizeOfferVerification, parseVerifyOfferInput } from './search/sourceTools.js';
 import { normalizeProductCode, parseCommonOptions, SearchValidationError } from './search/normalize.js';
 import { publicErrorCode, reasonCodeFor } from './search/public-errors.js';
+import { serializeSearchPipelineError } from './search/http-contract.js';
 import { createVisionProviderFromEnv, validateVisionImage, VisionValidationError } from './search/vision.js';
 import {
   SearchPipelineError,
@@ -384,12 +385,8 @@ if (existsSync(webDist)) {
 /** Map domain errors to the API's established {error, code} wire shape. */
 function sendError(reply: import('fastify').FastifyReply, error: unknown): void {
   if (error instanceof SearchPipelineError) {
-    const reasonCode = reasonCodeFor(error.code);
-    reply.code(error.status).send({
-      error: error.message,
-      code: publicErrorCode(error.code),
-      ...(reasonCode ? { reasonCode } : {}),
-    });
+    const response = serializeSearchPipelineError(error);
+    reply.code(response.status).send(response.body);
     return;
   }
   if (error instanceof VisionValidationError) {
