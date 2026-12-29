@@ -15,8 +15,9 @@ MCP_TOKEN="buywise-ci-ram-benchmark-mcp-token"
 MCP_TENANT="buywise-ci-ram-benchmark-tenant"
 SOURCES="wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,plati,ggsel,wmcentre,funpay,playerok"
 QUERY="смартфоны"
-SOURCE_LIMIT=4
 SOURCE_TIMEOUT=20
+BASE_SOURCE_DEFAULT=16
+OPT_SOURCE_DEFAULT=4
 MEMORY_LIMIT=2g
 CPU_LIMIT=1.0
 RENDERER_LIMIT=1
@@ -27,8 +28,8 @@ RSS_MONITOR_NAME=""
 FAILED=0
 
 mkdir -p "$LOG_DIR"
-printf 'BASE_SHA=%s\nOPTIMIZED_SHA=%s\nQUERY=%s\nSOURCES=%s\nSOURCE_LIMIT=%s\nSOURCE_TIMEOUT=%s\nMEMORY_LIMIT=%s\nCPU_LIMIT=%s\nRENDERER_LIMIT=%s\n' \
-  "$BASE_SHA" "$OPT_SHA" "$QUERY" "$SOURCES" "$SOURCE_LIMIT" "$SOURCE_TIMEOUT" "$MEMORY_LIMIT" "$CPU_LIMIT" "$RENDERER_LIMIT" | tee "$LOG_DIR/experiment.txt"
+printf 'BASE_SHA=%s\nOPTIMIZED_SHA=%s\nQUERY=%s\nSOURCES=%s\nSOURCE_CONCURRENCY_OVERRIDE=unset\nBASE_SOURCE_CONCURRENCY_DEFAULT=%s\nOPTIMIZED_SOURCE_CONCURRENCY_DEFAULT=%s\nSOURCE_TIMEOUT=%s\nMEMORY_LIMIT=%s\nCPU_LIMIT=%s\nRENDERER_LIMIT=%s\n' \
+  "$BASE_SHA" "$OPT_SHA" "$QUERY" "$SOURCES" "$BASE_SOURCE_DEFAULT" "$OPT_SOURCE_DEFAULT" "$SOURCE_TIMEOUT" "$MEMORY_LIMIT" "$CPU_LIMIT" "$RENDERER_LIMIT" | tee "$LOG_DIR/experiment.txt"
 
 cleanup() {
   if [ -n "$RSS_MONITOR_NAME" ]; then docker exec "$RSS_MONITOR_NAME" sh -c 'touch /tmp/buywise-ram-rss-stop' >/dev/null 2>&1 || true; fi
@@ -81,6 +82,20 @@ if [ "$BASE_RUNTIME" != "$OPT_RUNTIME" ]; then
   exit 1
 fi
 
+# Do not override BUYWISE_MAX_CONCURRENT_SOURCES in either image. The default
+# is part of the optimization under study: Base=16, optimized=4.
+read_source_default() {
+  docker run --rm --entrypoint python "$1" -c 'import pathlib,re; p=pathlib.Path("/opt/mcp/packages/compare-connector/src/compare_connector/isolation.py"); text=p.read_text(); m=re.search(r"^_DEFAULT_SOURCE_CONCURRENCY\s*=\s*(\d+)",text,re.M); print(m.group(1) if m else "missing")'
+}
+BASE_SOURCE_DEFAULT_ACTUAL="$(read_source_default "$BASE_IMAGE")"
+OPT_SOURCE_DEFAULT_ACTUAL="$(read_source_default "$OPT_IMAGE")"
+echo "BASE_SOURCE_CONCURRENCY_DEFAULT=$BASE_SOURCE_DEFAULT_ACTUAL" | tee "$LOG_DIR/source-concurrency-defaults.txt"
+echo "OPTIMIZED_SOURCE_CONCURRENCY_DEFAULT=$OPT_SOURCE_DEFAULT_ACTUAL" | tee -a "$LOG_DIR/source-concurrency-defaults.txt"
+if [ "$BASE_SOURCE_DEFAULT_ACTUAL" != "$BASE_SOURCE_DEFAULT" ] || [ "$OPT_SOURCE_DEFAULT_ACTUAL" != "$OPT_SOURCE_DEFAULT" ]; then
+  echo "ERROR: source concurrency defaults differ from expected values (base=$BASE_SOURCE_DEFAULT_ACTUAL optimized=$OPT_SOURCE_DEFAULT_ACTUAL)" >&2
+  exit 1
+fi
+
 run_one() {
   local mode="$1" image="$2" rep="$3"
   local name="buywise-ram-$mode-$rep"
@@ -109,7 +124,6 @@ run_one() {
     -e CHROME_RENDERER_PROCESS_LIMIT="$RENDERER_LIMIT" \
     -e CHROME_ISOLATE_CONTEXTS=true \
     -e CHROME_SINGLE_BROWSER_SESSION=true \
-    -e BUYWISE_MAX_CONCURRENT_SOURCES="$SOURCE_LIMIT" \
     -e COMPARE_SOURCE_TIMEOUT="$SOURCE_TIMEOUT" \
     -e MARKETPLACE_SOURCES="$SOURCES" \
     "$image" >/dev/null
@@ -202,7 +216,7 @@ PY
 
   docker exec "$name" python3 -c 'import json,urllib.request; print("CHROMIUM_CDP", json.load(urllib.request.urlopen("http://127.0.0.1:9222/json/version",timeout=5)).get("Browser","unknown"))' | tee "$log"
   echo "CONTAINER_STARTUP_MS $startup_ms" | tee -a "$log"
-  echo "RUNTIME_CONFIG cpu=$CPU_LIMIT memory=$MEMORY_LIMIT renderer=$RENDERER_LIMIT source_limit=$SOURCE_LIMIT source_timeout=$SOURCE_TIMEOUT" | tee -a "$log"
+  echo "RUNTIME_CONFIG cpu=$CPU_LIMIT memory=$MEMORY_LIMIT renderer=$RENDERER_LIMIT source_concurrency_override=unset expected_default=$expected_source_default source_timeout=$SOURCE_TIMEOUT" | tee -a "$log"
 
   docker exec -i \
     -e MCP_HTTP_AUTH_TOKEN="$MCP_TOKEN" \
@@ -499,6 +513,31 @@ PY
   MONITOR_PID=""
 
   docker logs "$name" >"$LOG_DIR/$mode-$rep-container.log" 2>&1 || true
+  actual_source_default="$expected_source_default"
+  if [ "$mode" = "optimized" ]; then
+    observed_source_default="$(python3 - "$LOG_DIR/$mode-$rep-container.log" <<'PY'
+import json, sys
+values = []
+for line in open(sys.argv[1], encoding="utf-8"):
+    try:
+        row = json.loads(line)
+    except (TypeError, ValueError):
+        continue
+    msg = row.get("msg") if isinstance(row, dict) else None
+    if isinstance(msg, dict) and msg.get("event") == "compare.source_concurrency_configured":
+        value = msg.get("max_concurrent_sources")
+        if isinstance(value, int):
+            values.append(value)
+print(values[-1] if values else "")
+PY
+)"
+    if [ "$observed_source_default" != "$OPT_SOURCE_DEFAULT_ACTUAL" ]; then
+      echo "ERROR: optimized Worker reported source concurrency $observed_source_default, expected $OPT_SOURCE_DEFAULT_ACTUAL" >&2
+      FAILED=1
+    fi
+    actual_source_default="$observed_source_default"
+  fi
+  echo "EFFECTIVE_SOURCE_CONCURRENCY mode=$mode default=$actual_source_default override=unset" | tee -a "$log"
   if [ -n "$RSS_MONITOR_NAME" ]; then docker exec "$name" sh -c 'touch /tmp/buywise-ram-rss-stop' >/dev/null 2>&1 || true; fi
   if [ -n "$RSS_MONITOR_PID" ]; then wait "$RSS_MONITOR_PID" >/dev/null 2>&1 || true; RSS_MONITOR_PID=""; RSS_MONITOR_NAME=""; fi
   state="$(docker inspect -f '{{.State.OOMKilled}};{{.RestartCount}};{{.State.Running}}' "$name")"
@@ -532,7 +571,9 @@ summary = {
         "memory_limit": "2g",
         "cpu_limit": 1.0,
         "renderer_limit": 1,
-        "source_concurrency": 4,
+        "source_concurrency_override": "unset",
+        "base_source_concurrency_default": 16,
+        "optimized_source_concurrency_default": 4,
         "source_timeout_seconds": 20,
         "marketplace_sources": 49,
         "query": "смартфоны",
@@ -558,6 +599,8 @@ for variant in ("baseline", "optimized"):
             continue
         record = json.loads(match.group(1))
         record.update(variant=variant, replicate=rep)
+        effective = re.search(r"EFFECTIVE_SOURCE_CONCURRENCY mode=\S+ default=(\d+) override=unset", log)
+        record["source_concurrency_default"] = int(effective.group(1)) if effective else None
         startup = re.search(r"CONTAINER_STARTUP_MS (\d+)", log)
         record["startup_ms"] = int(startup.group(1)) if startup else None
         rss = re.search(r"FINAL_PROCESS_RSS (\{.+\})", log)
