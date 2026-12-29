@@ -166,6 +166,7 @@ def sample():
         "python_rss_bytes": py,
         "chromium_rss_bytes": chrome,
         "renderer_rss_bytes": renderer,
+        "python_chromium_rss_sum_bytes": py + chrome,
         "python_processes": python_count,
         "chromium_processes": chrome_count,
         "renderer_processes": renderer_count,
@@ -625,6 +626,7 @@ for variant in ("baseline", "optimized"):
             "python_rss_peak_bytes": max((row.get("python_rss_bytes", 0) for row in rss_samples), default=None),
             "chromium_rss_peak_bytes": max((row.get("chromium_rss_bytes", 0) for row in rss_samples), default=None),
             "renderer_rss_peak_bytes": max((row.get("renderer_rss_bytes", 0) for row in rss_samples), default=None),
+            "python_chromium_rss_sum_peak_bytes": max((row.get("python_chromium_rss_sum_bytes", 0) for row in rss_samples), default=None),
             "process_scan_errors": sum(row.get("process_scan_errors", 0) for row in rss_samples),
         }
         if len(rss_samples) < 2:
@@ -689,6 +691,7 @@ def phase_metrics(record):
         "python_rss_peak_mib": round(process_rss.get("python_rss_peak_bytes") / 1024**2, 2) if isinstance(process_rss.get("python_rss_peak_bytes"), (int, float)) else (round(maximum("python_rss_bytes") / 1024**2, 2) if maximum("python_rss_bytes") is not None else None),
         "chromium_rss_peak_mib": round(process_rss.get("chromium_rss_peak_bytes") / 1024**2, 2) if isinstance(process_rss.get("chromium_rss_peak_bytes"), (int, float)) else (round(maximum("chromium_rss_bytes") / 1024**2, 2) if maximum("chromium_rss_bytes") is not None else None),
         "renderer_rss_peak_mib": round(process_rss.get("renderer_rss_peak_bytes") / 1024**2, 2) if isinstance(process_rss.get("renderer_rss_peak_bytes"), (int, float)) else (round(maximum("renderer_rss_bytes") / 1024**2, 2) if maximum("renderer_rss_bytes") is not None else None),
+        "python_chromium_rss_sum_peak_mib": round(process_rss.get("python_chromium_rss_sum_peak_bytes") / 1024**2, 2) if isinstance(process_rss.get("python_chromium_rss_sum_peak_bytes"), (int, float)) else None,
         "process_rss_sample_count": process_rss.get("sample_count"),
         "first_search_duration_ms": duration("first_full_search"),
         "repeat_search_duration_ms": duration("repeat_full_search"),
@@ -791,7 +794,7 @@ for row in summary["replicates"]:
     rss_series = row.get("process_rss_time_series") if isinstance(row.get("process_rss_time_series"), dict) else {}
     if not isinstance(rss_series.get("sample_count"), int) or rss_series.get("sample_count", 0) < 2:
         validation_failures.append({"variant": variant, "replicate": replicate, "reason": "insufficient one-second RSS samples", "sample_count": rss_series.get("sample_count")})
-    for key in ("python_rss_peak_bytes", "chromium_rss_peak_bytes", "renderer_rss_peak_bytes"):
+    for key in ("python_rss_peak_bytes", "chromium_rss_peak_bytes", "renderer_rss_peak_bytes", "python_chromium_rss_sum_peak_bytes"):
         if not isinstance(rss_series.get(key), (int, float)) or rss_series[key] <= 0:
             validation_failures.append({"variant": variant, "replicate": replicate, "reason": f"missing process RSS peak: {key}"})
     if not isinstance(row.get("final_cgroup"), dict) or row["final_cgroup"].get("memory_limit_bytes") != 2147483648:
