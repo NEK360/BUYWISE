@@ -57,7 +57,10 @@ export function classifyMcpCallFailure(error: unknown): McpCallFailureKind {
   const names = parts.map((part) => part.name.toLowerCase());
   const messages = parts.map((part) => part.message.toLowerCase());
   const codes = parts.map((part) => part.code.toUpperCase());
-  if (names.some((name) => name.includes('timeout') || name === 'aborterror')
+  // Explicit timeout names/codes/messages take precedence. An AbortError without
+  // a timeout signal/message is an unexpected transport abort; caller-initiated
+  // AbortSignal cancellation is handled before this classifier is reached.
+  if (names.some((name) => name.includes('timeout'))
     || codes.some((code) => code === '-32001' || code.includes('TIMEOUT'))
     || messages.some((message) => /request timed out|timed out|timeout exceeded|deadline exceeded/.test(message))) {
     return 'timeout';
@@ -66,7 +69,8 @@ export function classifyMcpCallFailure(error: unknown): McpCallFailureKind {
     || messages.some((message) => /getaddrinfo|dns lookup|name resolution|could not resolve host|temporary failure in name resolution/.test(message))) {
     return 'dns_error';
   }
-  if (codes.some((code) => ['ECONNRESET','ECONNREFUSED','EPIPE','EHOSTUNREACH','ECONNABORTED','UND_ERR_SOCKET'].includes(code))
+  if (names.some((name) => name === 'aborterror')
+    || codes.some((code) => ['ECONNRESET','ECONNREFUSED','EPIPE','EHOSTUNREACH','ECONNABORTED','UND_ERR_SOCKET'].includes(code))
     || messages.some((message) => /fetch is aborted|fetch was aborted|fetch aborted|fetch failed|failed to fetch|socket hang up|connection reset|connection refused|connection dropped|network error|network request failed|premature close|transport closed|connection closed|econnreset|econnrefused|ehostunreach/.test(message))) {
     return 'transport_down';
   }
