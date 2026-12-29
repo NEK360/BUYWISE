@@ -4,7 +4,7 @@ export interface SearchJobDto<T = unknown> {
   id: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   result: T | null;
-  error: { code: string; message: string } | null;
+  error: { code: string; reasonCode?: string; message: string } | null;
 }
 
 export interface ActiveSearchJob {
@@ -21,6 +21,7 @@ export class SearchJobPollingError extends Error {
     readonly code: string,
     readonly retryable: boolean,
     options?: ErrorOptions,
+    readonly reasonCode?: string,
   ) {
     super(message, options);
     this.name = 'SearchJobPollingError';
@@ -143,7 +144,8 @@ export async function pollSearchJob<T = unknown>(
         const message = typeof body?.error === 'string' ? body.error
           : typeof body?.message === 'string' ? body.message
             : 'Задача поиска больше недоступна.';
-        throw new SearchJobPollingError(message, jobId, code, false);
+        const reasonCode = typeof body?.reasonCode === 'string' ? body.reasonCode : undefined;
+        throw new SearchJobPollingError(message, jobId, code, false, undefined, reasonCode);
       }
       if (!response.ok) {
         failureCount += 1;
@@ -165,7 +167,8 @@ export async function pollSearchJob<T = unknown>(
         const jobError = body.error && typeof body.error === 'object' ? body.error as Record<string, unknown> : null;
         const message = typeof jobError?.message === 'string' ? jobError.message : 'Не удалось выполнить поиск.';
         const code = typeof jobError?.code === 'string' ? jobError.code : 'search_failed';
-        throw new SearchJobPollingError(message, jobId, code, false);
+        const reasonCode = typeof jobError?.reasonCode === 'string' ? jobError.reasonCode : undefined;
+        throw new SearchJobPollingError(message, jobId, code, false, undefined, reasonCode);
       }
       if (body.status === 'cancelled') {
         throw new SearchJobPollingError('Поиск был отменён.', jobId, 'search_cancelled', false);
