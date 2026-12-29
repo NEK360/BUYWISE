@@ -42,6 +42,8 @@ export interface SourceOutcomeInfo {
   offersReturned: number | null;
   elapsedMs: number | null;
   errorCode: string | null;
+  /** Stable public errorCode plus detailed internal MCP classification, when applicable. */
+  reasonCode: string | null;
   errorMessage: string | null;
   retryAfterS: number | null;
   observedAt: string | null;
