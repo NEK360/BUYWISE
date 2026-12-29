@@ -216,6 +216,8 @@ PY
 
   docker exec "$name" python3 -c 'import json,urllib.request; print("CHROMIUM_CDP", json.load(urllib.request.urlopen("http://127.0.0.1:9222/json/version",timeout=5)).get("Browser","unknown"))' | tee "$log"
   echo "CONTAINER_STARTUP_MS $startup_ms" | tee -a "$log"
+  expected_source_default="$BASE_SOURCE_DEFAULT_ACTUAL"
+  if [ "$mode" = "optimized" ]; then expected_source_default="$OPT_SOURCE_DEFAULT_ACTUAL"; fi
   echo "RUNTIME_CONFIG cpu=$CPU_LIMIT memory=$MEMORY_LIMIT renderer=$RENDERER_LIMIT source_concurrency_override=unset expected_default=$expected_source_default source_timeout=$SOURCE_TIMEOUT" | tee -a "$log"
 
   docker exec -i \
