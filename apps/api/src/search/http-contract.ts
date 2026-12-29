@@ -1,3 +1,4 @@
+import type { FastifyReply } from 'fastify';
 import { publicErrorCode, reasonCodeFor } from './public-errors.js';
 import type { SearchPipelineError } from './types.js';
 
@@ -21,4 +22,10 @@ export function serializeSearchPipelineError(error: SearchPipelineError): Search
       ...(reasonCode ? { reasonCode } : {}),
     },
   };
+}
+
+/** Send the shared search-failure contract through a real Fastify reply. */
+export function sendSearchPipelineError(reply: FastifyReply, error: SearchPipelineError): FastifyReply {
+  const response = serializeSearchPipelineError(error);
+  return reply.code(response.status).send(response.body);
 }
