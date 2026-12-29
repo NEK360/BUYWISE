@@ -75,7 +75,7 @@ test('terminal job failure is returned immediately and is not retried', async ()
         calls += 1;
         return json({
           id: 'job-3', status: 'failed', result: null,
-          error: { code: 'mcp_transport_down', message: 'Worker transport did not recover' },
+          error: { code: 'marketplace_unavailable', reasonCode: 'mcp_transport_down', message: 'Worker transport did not recover' },
         });
       },
       sleep: async () => {},
@@ -83,7 +83,7 @@ test('terminal job failure is returned immediately and is not retried', async ()
       maxWaitMs: 10_000,
     }),
     (error: unknown) => error instanceof SearchJobPollingError
-      && error.code === 'mcp_transport_down' && !error.retryable,
+      && error.code === 'marketplace_unavailable' && error.reasonCode === 'mcp_transport_down' && !error.retryable,
   );
   assert.equal(calls, 1);
 });
