@@ -144,6 +144,7 @@ export class BuywiseApiClient {
       throw new ApiError(response.status === 400 ? 'validation' : 'http', message, {
         status: response.status,
         code: typeof rec.code === 'string' ? rec.code : undefined,
+        reasonCode: typeof rec.reasonCode === 'string' ? rec.reasonCode : undefined,
         retryAfterS,
       });
     }
@@ -262,7 +263,10 @@ export class BuywiseApiClient {
         const message = typeof job.error?.message === 'string' && job.error.message
           ? job.error.message
           : 'Не удалось выполнить поиск. Попробуйте ещё раз позже.';
-        throw new ApiError(code === 'aborted' || job.status === 'cancelled' ? 'aborted' : 'backend', message, { code });
+        throw new ApiError(code === 'aborted' || job.status === 'cancelled' ? 'aborted' : 'backend', message, {
+          code,
+          reasonCode: typeof job.error?.reasonCode === 'string' ? job.error.reasonCode : undefined,
+        });
       }
       if (Date.now() >= deadline) {
         void this.cancelSearchJob(jobId);
