@@ -40,8 +40,8 @@ test('Render backend entrypoint forces WB API-only env into MCP and stops both c
   assert.match(script, /MCP could not attach to the supervised Chromium instance/);
   assert.match(script, /browser_process_started\(\)/);
   assert.match(script, /browser_process_exited\(\)/);
-  assert.match(script, /"browser\\.process\\.started"/);
-  assert.match(script, /"browser\\.process\\.exited"/);
+  assert.match(script, /"browser\.process\.started"/);
+  assert.match(script, /"browser\.process\.exited"/);
   assert.match(script, /CHROME_PID=\$!/, 'the supervisor must track its single headed Chromium PID');
   assert.match(script, /! check_browser_children/, 'the worker loop must identify browser/display child health failures');
   assert.match(script, /\$CHROME_PID/, 'graceful shutdown must include Chromium in its tracked PID set');

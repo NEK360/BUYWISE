@@ -252,7 +252,8 @@ export class SearchPipeline {
         if (error.kind === 'timeout') {
           try {
             trace?.onEvent('mcp.call.timeout', {
-              requestId: trace.requestId, jobId: trace.jobId, tool: error.toolName, timeoutMs: error.timeoutMs,
+              requestId: trace.requestId, jobId: trace.jobId, traceId: trace.traceId ?? trace.jobId,
+              tool: error.toolName, timeoutMs: error.timeoutMs,
             });
           } catch { /* diagnostic events must not affect retrieval */ }
           throw new SearchPipelineError(504, 'mcp_call_timeout', error.message);

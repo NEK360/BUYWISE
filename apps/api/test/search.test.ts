@@ -924,9 +924,11 @@ test('MCP client closes a failed session and reconnects on the next call', async
   };
   const transportFactory = () => ({ close: async () => { if (created === 1) firstTransportClosed += 1; } }) as never;
   try {
-    const { MarketplaceClient } = await import('../src/mcp.ts');
+    const { MarketplaceClient, McpCallError } = await import('../src/mcp.ts');
     const client = new MarketplaceClient(clientFactory, transportFactory);
-    await assert.rejects(client.callTool('compare_prices', {}), /connection dropped/);
+    // The failure is classified as a transport loss; the raw upstream text is not surfaced.
+    await assert.rejects(client.callTool('compare_prices', {}), (error: unknown) => error instanceof McpCallError
+      && error.kind === 'transport_down' && error.code === 'mcp_transport_down' && !/connection dropped/.test(error.message));
     assert.equal(firstClosed, 1);
     assert.equal(firstTransportClosed, 1);
     const result = await client.callTool('compare_prices', {});

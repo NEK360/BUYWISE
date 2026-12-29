@@ -221,7 +221,7 @@ test('unknown explicit sources fail validation rather than appearing unavailable
 
 test('MCP failures are errors, not empty results, and are not retried', async () => {
   const cases: Array<[string, Parameters<typeof Object.assign>[0]]> = [
-    ['marketplace_unavailable', () => ({ isError: true, content: [{ type: 'text', text: 'internal detail' }] })],
+    ['mcp_remote_error', () => ({ isError: true, content: [{ type: 'text', text: 'internal detail' }] })],
     ['invalid_mcp_response', () => structured({ offers: [] })],
     ['invalid_mcp_response', () => ({ content: [{ type: 'text', text: 'plain diagnostic' }] })],
   ];
@@ -242,9 +242,9 @@ test('MCP failures are errors, not empty results, and are not retried', async ()
 test('missing or wrong MCP configuration is reported', async () => {
   for (const [env, status, code] of [
     [{}, 503, 'mcp_not_configured'],
-    [{ ...mcp.env, MCP_HTTP_AUTH_TOKEN: 'wrong' }, 502, 'marketplace_unavailable'],
-    [{ ...mcp.env, MCP_HTTP_TENANT_ID: 'wrong' }, 502, 'marketplace_unavailable'],
-    [{ ...mcp.env, MCP_URL: 'http://127.0.0.1:1/mcp' }, 502, 'marketplace_unavailable'],
+    [{ ...mcp.env, MCP_HTTP_AUTH_TOKEN: 'wrong' }, 502, 'mcp_remote_error'],
+    [{ ...mcp.env, MCP_HTTP_TENANT_ID: 'wrong' }, 502, 'mcp_remote_error'],
+    [{ ...mcp.env, MCP_URL: 'http://127.0.0.1:1/mcp' }, 503, 'mcp_transport_down'],
   ] as const) {
     const other = await startApi(env);
     try {

@@ -67,7 +67,7 @@ export function classifyMcpCallFailure(error: unknown): McpCallFailureKind {
     return 'dns_error';
   }
   if (codes.some((code) => ['ECONNRESET','ECONNREFUSED','EPIPE','EHOSTUNREACH','ECONNABORTED','UND_ERR_SOCKET'].includes(code))
-    || messages.some((message) => /fetch failed|failed to fetch|socket hang up|connection reset|connection refused|network error|network request failed|premature close|transport closed|connection closed|econnreset|econnrefused|ehostunreach/.test(message))) {
+    || messages.some((message) => /fetch failed|failed to fetch|socket hang up|connection reset|connection refused|connection dropped|network error|network request failed|premature close|transport closed|connection closed|econnreset|econnrefused|ehostunreach/.test(message))) {
     return 'transport_down';
   }
   return 'remote_error';
