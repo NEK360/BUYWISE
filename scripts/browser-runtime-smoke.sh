@@ -575,7 +575,7 @@ printf '%s\n' "$crash_logs" | grep '"event":"browser.process.exited","process":"
 active_search_stopped=false
 for attempt in $(seq 1 20); do
   active_state="$(ps -o stat= -p "$ACTIVE_SEARCH_PID" 2>/dev/null | tr -d ' ' || true)"
-  if [ -z "$active_state" ] || [ "$active_state" = "Z" ] || [ "$active_state" = "Z+" ]; then active_search_stopped=true; break; fi
+  case "$active_state" in ""|Z*) active_search_stopped=true; break ;; esac
   sleep 1
 done
 if [ "$active_search_stopped" != "true" ]; then

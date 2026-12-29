@@ -540,7 +540,9 @@ def phase_metrics(record):
         restart_count = int(str(state_text).split(";")[1])
     except (ValueError, IndexError):
         pass
+    startup_ms = record.get("startup_ms")
     return {
+        "container_startup_ms": startup_ms,
         "cgroup_current_average_mib_during_search": round(statistics.mean(cgroup_averages), 2) if cgroup_averages else None,
         "cgroup_peak_mib": round(peak_bytes / 1024**2, 2) if peak_bytes is not None else None,
         "python_rss_peak_mib": round(maximum("python_rss_bytes") / 1024**2, 2) if maximum("python_rss_bytes") is not None else None,
@@ -552,6 +554,7 @@ def phase_metrics(record):
         "repeat_search_offers": offers("repeat_full_search"),
         "first_search_responded_sources": responded("first_full_search"),
         "repeat_search_responded_sources": responded("repeat_full_search"),
+        "oom_events": oom_events if isinstance(oom_events, dict) else None,
         "oom_kill_events": oom_events.get("oom_kill", 0) if isinstance(oom_events, dict) else None,
         "container_restart_count": restart_count,
     }
