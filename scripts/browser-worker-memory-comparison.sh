@@ -803,6 +803,13 @@ for row in summary["replicates"]:
     if not results:
         validation_failures.append({"variant": variant, "replicate": replicate, "reason": "missing benchmark results"})
         continue
+    expected_source_default = {"baseline": 16, "optimized": 4}.get(variant)
+    if row.get("source_concurrency_default") != expected_source_default:
+        validation_failures.append({
+            "variant": variant, "replicate": replicate,
+            "reason": "source concurrency default did not match the native image default",
+            "expected": expected_source_default, "observed": row.get("source_concurrency_default"),
+        })
     for label in ("first_full_search", "repeat_full_search", "parallel_search_a", "parallel_search_b"):
         result = results.get(label) if isinstance(results.get(label), dict) else {}
         if result.get("tool_error"):
