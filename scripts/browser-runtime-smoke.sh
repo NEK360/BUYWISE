@@ -348,7 +348,7 @@ fi
 echo "Checking loopback CDP and Browser Worker process isolation..."
 # Worker-only smoke containers must not carry API-only signing or browser-password secrets.
 container_environment="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER")"
-if printf '%s\\n' "$container_environment" | grep -Eq '^(BROWSER_HANDOFF_TOKEN_SECRET|BROWSER_ACCESS_PASSWORD)='; then
+if grep -Eq '^(BROWSER_HANDOFF_TOKEN_SECRET|BROWSER_ACCESS_PASSWORD)=' <<< "$container_environment"; then
   echo "Worker-only container unexpectedly includes an API/browser access secret" >&2
   exit 1
 fi
