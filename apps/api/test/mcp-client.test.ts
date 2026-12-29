@@ -25,6 +25,7 @@ test('MCP failure classifier separates timeout from transport disconnect', () =>
   assert.equal(classifyMcpCallFailure(new Error('Request timed out waiting for response')), 'timeout');
   assert.equal(classifyMcpCallFailure(new TypeError('Failed to fetch')), 'transport_down');
   assert.equal(classifyMcpCallFailure(new Error('Fetch is aborted')), 'transport_down');
+  assert.equal(classifyMcpCallFailure(new DOMException('Fetch is aborted', 'AbortError')), 'transport_down');
   assert.equal(classifyMcpCallFailure(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })), 'transport_down');
   assert.equal(classifyMcpCallFailure(new Error('upstream tool returned invalid arguments')), 'remote_error');
 });
