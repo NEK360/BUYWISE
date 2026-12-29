@@ -13,18 +13,20 @@ export class ApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly status?: number;
   readonly code?: string;
+  readonly reasonCode?: string;
   readonly retryAfterS: number | null;
 
   constructor(
     kind: ApiErrorKind,
     message: string,
-    opts: { status?: number; code?: string; retryAfterS?: number | null } = {},
+    opts: { status?: number; code?: string; reasonCode?: string; retryAfterS?: number | null } = {},
   ) {
     super(message);
     this.name = 'ApiError';
     this.kind = kind;
     this.status = opts.status;
     this.code = opts.code;
+    this.reasonCode = opts.reasonCode;
     this.retryAfterS = opts.retryAfterS ?? null;
   }
 }
