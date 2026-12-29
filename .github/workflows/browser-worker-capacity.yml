@@ -94,9 +94,9 @@ jobs:
           {
             echo "## 512 MiB Browser Worker diagnostic — non-blocking"
             echo "- Smoke outcome: **${SMOKE_OUTCOME^^}**"
-            echo "- cgroup `oom_kill`: **$oom_kill**"
+            echo "- cgroup oom_kill: **$oom_kill**"
             echo "- This diagnostic does not gate the PR; the 2 GiB job remains blocking."
-            echo "- Full log artifact: `buywise-browser-worker-512m-smoke`."
+            echo "- Full log artifact: buywise-browser-worker-512m-smoke."
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$SMOKE_OUTCOME" = "failure" ]; then
             echo "::warning title=512 MiB Browser Worker diagnostic failed (non-blocking)::The headed Browser Worker does not meet the 512 MiB diagnostic load. cgroup oom_kill=$oom_kill. Inspect buywise-browser-worker-512m-smoke artifact; 2 GiB remains the required blocking profile."
