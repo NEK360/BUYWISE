@@ -419,6 +419,15 @@ async def main():
             run_parallel_search("parallel_search_a", "смартфоны"),
             run_parallel_search("parallel_search_b", "ноутбуки"),
         )
+        if len(parallel_results) != 2:
+            raise RuntimeError(f"expected two parallel MCP results, got {len(parallel_results)}")
+        overlap_ms = round((
+            min(timeline["parallel_search_a_finished_ts"], timeline["parallel_search_b_finished_ts"])
+            - max(timeline["parallel_search_a_started_ts"], timeline["parallel_search_b_started_ts"])
+        ) * 1000)
+        if overlap_ms <= 0:
+            raise RuntimeError(f"parallel MCP calls did not overlap: overlap_ms={overlap_ms}")
+        timeline["parallel_search_overlap_ms"] = overlap_ms
         timeline["parallel_search_started_ts"] = min(
             timeline["parallel_search_a_started_ts"],
             timeline["parallel_search_b_started_ts"],
@@ -617,8 +626,8 @@ for variant in ("baseline", "optimized"):
             "renderer_rss_peak_bytes": max((row.get("renderer_rss_bytes", 0) for row in rss_samples), default=None),
             "process_scan_errors": sum(row.get("process_scan_errors", 0) for row in rss_samples),
         }
-        if not rss_samples:
-            rss_missing["continuous_process_rss"] = ["no one-second samples"]
+        if len(rss_samples) < 2:
+            rss_missing["continuous_process_rss"] = [f"insufficient one-second samples: {len(rss_samples)}"]
         else:
             for field in ("python_rss_peak_bytes", "chromium_rss_peak_bytes", "renderer_rss_peak_bytes"):
                 if not isinstance(record["process_rss_time_series"].get(field), (int, float)) or record["process_rss_time_series"][field] <= 0:
@@ -633,6 +642,7 @@ def phase_metrics(record):
         results.get("first_full_search", {}).get("metrics", {}),
         results.get("repeat_full_search", {}).get("metrics", {}),
         results.get("parallel_search_metrics", {}),
+        results.get("final_metrics", {}),
     ]
     def maximum(key):
         values = [snap.get(key) for snap in snapshots if isinstance(snap.get(key), (int, float))]
@@ -680,6 +690,7 @@ def phase_metrics(record):
         "first_search_responded_sources": responded("first_full_search"),
         "repeat_search_responded_sources": responded("repeat_full_search"),
         "parallel_search_wall_duration_ms": round((parallel_finish - parallel_start) * 1000) if isinstance(parallel_start, (int, float)) and isinstance(parallel_finish, (int, float)) else None,
+        "parallel_search_overlap_ms": record.get("timeline", {}).get("parallel_search_overlap_ms"),
         "parallel_search_a_duration_ms": duration("parallel_search_a"),
         "parallel_search_b_duration_ms": duration("parallel_search_b"),
         "parallel_search_a_offers": offers("parallel_search_a"),
