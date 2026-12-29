@@ -1,0 +1,40 @@
+name: Browser Worker-only concurrency benchmark
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile.backend"
+      - "deployment/backend/**"
+      - "scripts/browser-worker-only-concurrency-benchmark.sh"
+      - ".github/workflows/browser-worker-only-benchmark.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  worker-only-benchmark:
+    name: Worker-only live 4/6/8 matrix on 2 GiB / 1 vCPU
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v7
+
+      - name: Validate benchmark shell syntax
+        run: bash -n scripts/browser-worker-only-concurrency-benchmark.sh
+
+      - name: Run real Worker-only 4/6/8 marketplace benchmark
+        shell: bash
+        run: |
+          set -o pipefail
+          bash scripts/browser-worker-only-concurrency-benchmark.sh 2>&1 | tee "$RUNNER_TEMP/browser-worker-only-benchmark.log"
+
+      - name: Upload Worker-only RAM, CPU and source diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buywise-browser-worker-only-concurrency-benchmark
+          path: ${{ runner.temp }}/browser-worker-only-benchmark.log
+          if-no-files-found: warn
+          retention-days: 14

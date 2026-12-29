@@ -3,6 +3,81 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 export type McpState = 'ready' | 'unavailable' | 'not_configured';
 
+export type McpCallFailureKind = 'timeout' | 'transport_down' | 'dns_error' | 'remote_error';
+
+export class McpCallError extends Error {
+  readonly code: 'mcp_call_timeout' | 'mcp_transport_down' | 'mcp_dns_error' | 'mcp_remote_error';
+
+  constructor(
+    readonly kind: McpCallFailureKind,
+    readonly toolName: string,
+    readonly timeoutMs: number,
+  ) {
+    const code = kind === 'timeout' ? 'mcp_call_timeout'
+      : kind === 'transport_down' ? 'mcp_transport_down'
+        : kind === 'dns_error' ? 'mcp_dns_error' : 'mcp_remote_error';
+    const message = kind === 'timeout'
+      ? 'Внутренний вызов сервиса сравнения превысил допустимое время.'
+      : kind === 'transport_down'
+        ? 'Соединение с сервисом сравнения временно прервано.'
+        : kind === 'dns_error'
+          ? 'Не удалось разрешить DNS-имя сервиса сравнения.'
+          : 'Сервис сравнения отклонил вызов инструмента.';
+    super(message);
+    this.name = 'McpCallError';
+    this.code = code;
+  }
+}
+
+function errorParts(error: unknown): Array<{ name: string; message: string; code: string }> {
+  const values: unknown[] = [];
+  let current = error;
+  for (let depth = 0; depth < 3 && current; depth += 1) {
+    values.push(current);
+    current = typeof current === 'object' && current !== null && 'cause' in current
+      ? (current as { cause?: unknown }).cause
+      : null;
+  }
+  return values.map((value) => {
+    if (value instanceof Error) {
+      const row = value as Error & { code?: unknown };
+      return {
+        name: row.name,
+        message: row.message.slice(0, 500),
+        code: typeof row.code === 'string' || typeof row.code === 'number' ? String(row.code) : '',
+      };
+    }
+    return { name: '', message: String(value ?? '').slice(0, 500), code: '' };
+  });
+}
+
+/** Classify only the MCP boundary; source-level HTTP/CAPTCHA/parser statuses arrive as valid tool results. */
+export function classifyMcpCallFailure(error: unknown): McpCallFailureKind {
+  const parts = errorParts(error);
+  const names = parts.map((part) => part.name.toLowerCase());
+  const messages = parts.map((part) => part.message.toLowerCase());
+  const codes = parts.map((part) => part.code.toUpperCase());
+  // Explicit timeout names/codes/messages take precedence. An AbortError without
+  // a timeout signal/message is an unexpected transport abort; caller-initiated
+  // AbortSignal cancellation is handled before this classifier is reached.
+  if (names.some((name) => name.includes('timeout'))
+    || codes.some((code) => code === '-32001' || code.includes('TIMEOUT'))
+    || messages.some((message) => /request timed out|timed out|timeout exceeded|deadline exceeded/.test(message))) {
+    return 'timeout';
+  }
+  if (codes.some((code) => ['ENOTFOUND','EAI_AGAIN','EAI_FAIL','ENODATA'].includes(code))
+    || messages.some((message) => /getaddrinfo|dns lookup|name resolution|could not resolve host|temporary failure in name resolution/.test(message))) {
+    return 'dns_error';
+  }
+  if (names.some((name) => name === 'aborterror')
+    || codes.some((code) => ['ECONNRESET','ECONNREFUSED','EPIPE','EHOSTUNREACH','ECONNABORTED','UND_ERR_SOCKET'].includes(code))
+    || messages.some((message) => /fetch is aborted|fetch was aborted|fetch aborted|fetch failed|failed to fetch|socket hang up|connection reset|connection refused|connection dropped|network error|network request failed|premature close|transport closed|connection closed|econnreset|econnrefused|ehostunreach/.test(message))) {
+    return 'transport_down';
+  }
+  return 'remote_error';
+}
+
+
 /** Thrown when the concurrency gate cannot admit a call within its wait budget. */
 export class McpBusyError extends Error {
   constructor(message = 'MCP comparison concurrency limit reached') {
@@ -131,6 +206,10 @@ export class MarketplaceClient {
     if (!this.configured) return 'not_configured';
     return this.client ? 'ready' : 'unavailable';
   }
+  
+  get concurrencyDiagnostics(): { active: number; waiting: number } {
+    return { active: this.gate.activeCount, waiting: this.gate.waitingCount };
+  }
 
   private async resetConnection(failedClient?: Client): Promise<void> {
     // Drop and close the cached session so the next call reconnects rather than
@@ -168,6 +247,7 @@ export class MarketplaceClient {
         return client;
       } catch (error) {
         await client.close().catch(() => undefined);
+        await transport.close().catch(() => undefined);
         throw error;
       } finally {
         this.connectPromise = null;
@@ -179,9 +259,10 @@ export class MarketplaceClient {
   async listTools(): Promise<string[]> {
     let client: Client;
     try {
+      // connection() owns failed-client/transport cleanup. Avoid an unscoped
+      // reset here: another concurrent waiter may already have reconnected.
       client = await this.connection();
     } catch (error) {
-      await this.resetConnection();
       throw error;
     }
     try {
@@ -197,15 +278,23 @@ export class MarketplaceClient {
     if (signal?.aborted) throw abortError(signal);
     const release = await this.gate.acquire(this.queueWaitMs, signal);
     try {
-      const client = await this.connection();
+      let client: Client;
+      try {
+        client = await this.connection();
+      } catch (error) {
+        if (signal?.aborted) throw abortError(signal);
+        throw new McpCallError(classifyMcpCallFailure(error), name, timeoutMs);
+      }
       let raw: unknown;
       try {
         raw = await client.callTool({ name, arguments: args }, undefined, { timeout: timeoutMs, signal });
       } catch (error) {
-        // Transport/SDK-level failures (timeout, dropped session) invalidate
-        // the cached connection; a user abort does not.
-        if (!signal?.aborted) await this.resetConnection(client);
-        throw error;
+        if (signal?.aborted) throw abortError(signal);
+        // Any timed-out or disconnected Streamable HTTP session is discarded;
+        // the next call obtains a fresh client/transport. The gate is always
+        // released below, regardless of timeout, transport failure or abort.
+        await this.resetConnection(client);
+        throw new McpCallError(classifyMcpCallFailure(error), name, timeoutMs);
       }
       const response = raw as { isError?: boolean; structuredContent?: unknown; content?: unknown };
       const content = Array.isArray(response.content) ? response.content : [];
@@ -214,7 +303,7 @@ export class MarketplaceClient {
         const item = value as { type?: unknown; text?: unknown };
         return item.type === 'text' && typeof item.text === 'string' ? [item.text] : [];
       });
-      if (response.isError) throw new Error(texts.join('\n') || `MCP tool ${name} failed`);
+      if (response.isError) throw new McpCallError('remote_error', name, timeoutMs);
       if (response.structuredContent && typeof response.structuredContent === 'object') return response.structuredContent;
       for (const text of texts) {
         try { return JSON.parse(text) as unknown; } catch { /* The server can return a plain-text diagnostic. */ }

@@ -220,16 +220,17 @@ test('unknown explicit sources fail validation rather than appearing unavailable
 });
 
 test('MCP failures are errors, not empty results, and are not retried', async () => {
-  const cases: Array<[string, Parameters<typeof Object.assign>[0]]> = [
-    ['marketplace_unavailable', () => ({ isError: true, content: [{ type: 'text', text: 'internal detail' }] })],
-    ['invalid_mcp_response', () => structured({ offers: [] })],
-    ['invalid_mcp_response', () => ({ content: [{ type: 'text', text: 'plain diagnostic' }] })],
+  // Public code stays the stable marketplace_unavailable; the cause is in reasonCode.
+  const cases: Array<[string, string | undefined, Parameters<typeof Object.assign>[0]]> = [
+    ['marketplace_unavailable', 'mcp_remote_error', () => ({ isError: true, content: [{ type: 'text', text: 'internal detail' }] })],
+    ['invalid_mcp_response', undefined, () => structured({ offers: [] })],
+    ['invalid_mcp_response', undefined, () => ({ content: [{ type: 'text', text: 'plain diagnostic' }] })],
   ];
-  for (const [code, handler] of cases) {
+  for (const [code, reasonCode, handler] of cases) {
     mcp.reset();
     mcp.state.handler = handler as typeof mcp.state.handler;
     const { status, body } = await search(api.base);
-    assert.deepEqual([status, body.code, body.offers], [502, code, undefined]);
+    assert.deepEqual([status, body.code, body.reasonCode, body.offers], [502, code, reasonCode, undefined]);
     assert.doesNotMatch(body.error, /internal detail|plain diagnostic/);
     assert.equal(mcp.calls.length, 1);
   }
@@ -244,12 +245,13 @@ test('missing or wrong MCP configuration is reported', async () => {
     [{}, 503, 'mcp_not_configured'],
     [{ ...mcp.env, MCP_HTTP_AUTH_TOKEN: 'wrong' }, 502, 'marketplace_unavailable'],
     [{ ...mcp.env, MCP_HTTP_TENANT_ID: 'wrong' }, 502, 'marketplace_unavailable'],
-    [{ ...mcp.env, MCP_URL: 'http://127.0.0.1:1/mcp' }, 502, 'marketplace_unavailable'],
+    [{ ...mcp.env, MCP_URL: 'http://127.0.0.1:1/mcp' }, 503, 'marketplace_unavailable'],
   ] as const) {
     const other = await startApi(env);
     try {
       const result = await search(other.base);
       assert.deepEqual([result.status, result.body.code], [status, code]);
+      assert.doesNotMatch(JSON.stringify(result.body), /127\.0\.0\.1|unit-test|ECONNREFUSED|fetch failed/i, 'no internal endpoint or raw error text on the wire');
     } finally { await other.stop(); }
   }
   assert.equal(mcp.calls.length, 0);

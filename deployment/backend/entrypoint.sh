@@ -41,6 +41,7 @@ NGINX_TEMPLATE=/etc/buywise/nginx.conf.template
 BROWSER_RUNTIME_DIR="${BROWSER_RUNTIME_DIR:-/run/buywise}"
 XVFB_PID=""
 VNC_PID=""
+CHROME_PID=""
 WEBSOCKIFY_PID=""
 NGINX_PID=""
 MCP_PID=""
@@ -168,6 +169,11 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   export CHROME_STEALTH=0
   export CHROME_CDP_HOST=127.0.0.1
   export CHROME_CDP_PORT="${CHROME_CDP_PORT:-9222}"
+  CHROME_RENDERER_PROCESS_LIMIT="${CHROME_RENDERER_PROCESS_LIMIT:-2}"
+  case "$CHROME_RENDERER_PROCESS_LIMIT" in
+    1|2|3|4) ;;
+    *) echo "ERROR: CHROME_RENDERER_PROCESS_LIMIT must be one of 1, 2, 3 or 4" >&2; exit 1 ;;
+  esac
   export CHROME_SCRAPING_PROFILE=/home/buywise-browser/profile
   export CHROME_BINARY="${CHROME_BINARY:-/usr/local/bin/buywise-chromium}"
   export DISPLAY="${DISPLAY:-:99}"
@@ -304,6 +310,69 @@ fi
 MCP_BIN="${COMPARE_MCP_BIN:-compare-mcp}"
 API_CMD="${BUYWISE_API_CMD:-node apps/api/dist/index.js}"
 
+memory_snapshot() {
+  # cgroup counters describe the whole container and are authoritative for
+  # OOM diagnosis. Per-process RSS is a breakdown only (shared pages may count
+  # more than once when summed).
+  memory_current=null
+  memory_peak=null
+  memory_limit=null
+  oom_kill_count=null
+  cgroup_root="${BUYWISE_CGROUP_ROOT:-/sys/fs/cgroup}"
+  proc_root="${BUYWISE_PROC_ROOT:-/proc}"
+
+  if [ -r "$cgroup_root/memory.current" ]; then
+    read -r memory_current < "$cgroup_root/memory.current" || memory_current=null
+    read -r memory_peak < "$cgroup_root/memory.peak" 2>/dev/null || memory_peak=null
+    read -r memory_limit < "$cgroup_root/memory.max" 2>/dev/null || memory_limit=null
+    if [ -r "$cgroup_root/memory.events" ]; then
+      oom_kill_count="$(awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) print 0 }' "$cgroup_root/memory.events")"
+    fi
+  elif [ -r "$cgroup_root/memory/memory.usage_in_bytes" ]; then
+    read -r memory_current < "$cgroup_root/memory/memory.usage_in_bytes" || memory_current=null
+    read -r memory_peak < "$cgroup_root/memory/memory.max_usage_in_bytes" 2>/dev/null || memory_peak=null
+    read -r memory_limit < "$cgroup_root/memory/memory.limit_in_bytes" 2>/dev/null || memory_limit=null
+  fi
+
+  case "$memory_current" in ''|*[!0-9]*) memory_current=null ;; esac
+  case "$memory_peak" in ''|*[!0-9]*) memory_peak=null ;; esac
+  case "$memory_limit" in ''|*[!0-9]*) memory_limit=null ;; esac
+  case "$oom_kill_count" in ''|*[!0-9]*) oom_kill_count=null ;; esac
+  # cgroup v1 uses a huge signed-integer sentinel for an unlimited memory limit.
+  if [ "$memory_limit" != null ] && [ "$memory_limit" -gt 1152921504606846976 ] 2>/dev/null; then
+    memory_limit=null
+  fi
+
+  process_rss_json="$(awk '
+    FNR == 1 { process_name = "" }
+    $1 == "Name:" { process_name = tolower($2) }
+    $1 == "VmRSS:" {
+      group = "other"
+      if (process_name ~ /^(chromium|chrome|chrome_crashpad)/) group = "chromium"
+      else if (process_name ~ /^(python|compare-mcp)/) group = "python"
+      else if (process_name ~ /^node/) group = "node"
+      else if (process_name ~ /^(xvfb|x11vnc|websockify)/) group = "display_bridge"
+      else if (process_name ~ /^nginx/) group = "nginx"
+      count[group]++
+      rss[group] += $2 + 0
+    }
+    END {
+      printf "\"chromium\":{\"processes\":%d,\"rss_kib\":%d},", count["chromium"], rss["chromium"]
+      printf "\"python\":{\"processes\":%d,\"rss_kib\":%d},", count["python"], rss["python"]
+      printf "\"node\":{\"processes\":%d,\"rss_kib\":%d},", count["node"], rss["node"]
+      printf "\"display_bridge\":{\"processes\":%d,\"rss_kib\":%d},", count["display_bridge"], rss["display_bridge"]
+      printf "\"nginx\":{\"processes\":%d,\"rss_kib\":%d},", count["nginx"], rss["nginx"]
+      printf "\"other\":{\"processes\":%d,\"rss_kib\":%d}", count["other"], rss["other"]
+    }
+  ' "$proc_root"/[0-9]*/status 2>/dev/null || true)"
+  if [ -z "$process_rss_json" ]; then
+    process_rss_json='"chromium":{"processes":0,"rss_kib":0},"python":{"processes":0,"rss_kib":0},"node":{"processes":0,"rss_kib":0},"display_bridge":{"processes":0,"rss_kib":0},"nginx":{"processes":0,"rss_kib":0},"other":{"processes":0,"rss_kib":0}'
+  fi
+
+  printf '{"event":"buywise.memory_snapshot","cgroup_current_bytes":%s,"cgroup_peak_bytes":%s,"cgroup_limit_bytes":%s,"cgroup_oom_kill_count":%s,"process_rss":{%s}}\n' \
+    "$memory_current" "$memory_peak" "$memory_limit" "$oom_kill_count" "$process_rss_json"
+}
+
 alive() {
   __alive_pid="$1"
   case "$__alive_pid" in ''|*[!0-9]*) return 1 ;; esac
@@ -311,6 +380,41 @@ alive() {
   __alive_state="$(awk '$1 == "State:" { print $2; exit }' "/proc/$__alive_pid/status" 2>/dev/null)" || return 1
   [ -n "$__alive_state" ] && [ "$__alive_state" != "Z" ] && [ "$__alive_state" != "X" ]
 }
+browser_process_started() {
+  process_name="$1"
+  process_pid="$2"
+  printf '{"event":"browser.process.started","process":"%s","pid":%s,"headless":false}\n' "$process_name" "$process_pid"
+}
+
+browser_process_exited() {
+  process_name="$1"
+  process_pid="$2"
+  reason="$3"
+  exit_code=unknown
+  if [ -n "$process_pid" ]; then
+    if alive "$process_pid"; then
+      exit_code=health_check_failed
+    else
+      exit_code=127
+      if wait "$process_pid"; then exit_code=0; else exit_code=$?; fi
+    fi
+  fi
+  printf '{"event":"browser.process.exited","process":"%s","pid":%s,"exit_code":"%s","reason":"%s"}\n' \
+    "$process_name" "${process_pid:-0}" "$exit_code" "$reason"
+}
+
+check_browser_children() {
+  if ! alive "$XVFB_PID"; then browser_process_exited xvfb "$XVFB_PID" process_exited; return 1; fi
+  if ! alive "$VNC_PID"; then browser_process_exited x11vnc "$VNC_PID" process_exited; return 1; fi
+  if ! alive "$WEBSOCKIFY_PID"; then browser_process_exited websockify "$WEBSOCKIFY_PID" process_exited; return 1; fi
+  # CDP can remain briefly reachable through surviving Chromium children after
+  # the supervised browser parent exits. Track the parent PID as well as CDP
+  # health so an orphaned browser tree cannot keep the Worker marked healthy.
+  if ! alive "$CHROME_PID"; then browser_process_exited chromium "$CHROME_PID" process_exited; return 1; fi
+  if ! chrome_cdp_ready; then browser_process_exited chromium "$CHROME_PID" cdp_unavailable; return 1; fi
+  return 0
+}
+
 
 mcp_http_ready() {
   python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' 127.0.0.1 "$MCP_HTTP_PORT" 2>/dev/null
@@ -378,16 +482,16 @@ stop_children() {
   # Chromium owns a dedicated session/process group. Stop every renderer too,
   # not just the top-level browser PID.
   signal_browser_user_processes SIGTERM || true
-  for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID"; do
+  for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID" "$CHROME_PID"; do
     if alive "$pid"; then kill -TERM "$pid" 2>/dev/null || true; fi
   done
 
   grace=0
-  while alive "$NGINX_PID" || alive "$API_PID" || alive "$MCP_PID" || alive "$WEBSOCKIFY_PID" || alive "$VNC_PID" || alive "$XVFB_PID" || browser_user_processes_alive; do
+  while alive "$NGINX_PID" || alive "$API_PID" || alive "$MCP_PID" || alive "$WEBSOCKIFY_PID" || alive "$VNC_PID" || alive "$XVFB_PID" || alive "$CHROME_PID" || browser_user_processes_alive; do
     grace=$((grace + 1))
     if [ "$grace" -ge 10 ]; then
       signal_browser_user_processes SIGKILL || true
-      for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID"; do
+      for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID" "$CHROME_PID"; do
         if alive "$pid"; then kill -KILL "$pid" 2>/dev/null || true; fi
       done
       break
@@ -395,7 +499,7 @@ stop_children() {
     sleep 1
   done
 
-  for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID"; do
+  for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID" "$CHROME_PID"; do
     if [ -n "$pid" ]; then wait "$pid" 2>/dev/null || true; fi
   done
   exit "$code"
@@ -414,6 +518,11 @@ fi
 if [ "$BROWSER_ENABLED" = "true" ]; then
   XAUTHORITY=/home/buywise-browser/.Xauthority
   BROWSER_PROFILE=/home/buywise-browser/profile
+  BROWSER_START_MARKER=/home/buywise-browser/profile/.buywise-browser-started-at
+  PREVIOUS_BROWSER_STARTED_AT=""
+  if [ -r "$BROWSER_START_MARKER" ]; then
+    IFS= read -r PREVIOUS_BROWSER_STARTED_AT < "$BROWSER_START_MARKER" || true
+  fi
   BROWSER_LOG=/home/buywise-browser/chromium.log
   XVFB_LOG=/home/buywise-browser/xvfb.log
   VNC_LOG=/home/buywise-browser/x11vnc.log
@@ -461,6 +570,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
         -nolisten tcp \
         -noreset >> "$XVFB_LOG" 2>&1 &
   XVFB_PID=$!
+  browser_process_started xvfb "$XVFB_PID"
   echo "buywise-backend: Xvfb process PID is $XVFB_PID"
   tries=0
   while [ "$tries" -lt 30 ]; do
@@ -501,8 +611,10 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   echo "buywise-backend: starting loopback-only VNC bridge as buywise-browser"
   launch_browser_session /usr/bin/x11vnc -display "$DISPLAY" -auth "$XAUTHORITY" -forever -shared -localhost -nopw -rfbport 5900 -quiet -noxdamage >> "$VNC_LOG" 2>&1 &
   VNC_PID=$!
+  browser_process_started x11vnc "$VNC_PID"
   launch_browser_session /usr/bin/websockify --heartbeat=30 127.0.0.1:6080 127.0.0.1:5900 >> "$WEBSOCKIFY_LOG" 2>&1 &
   WEBSOCKIFY_PID=$!
+  browser_process_started websockify "$WEBSOCKIFY_PID"
   sleep 1
   if ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID"; then
     echo "ERROR: private VNC/browser bridge failed to start" >&2
@@ -560,13 +672,15 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
     --disable-sync \
     --no-first-run \
     --no-default-browser-check \
-    --renderer-process-limit=2 \
+    --renderer-process-limit="$CHROME_RENDERER_PROCESS_LIMIT" \
     --disable-features=Translate,BackForwardCache \
     --remote-debugging-address=127.0.0.1 \
     --remote-debugging-port="$CHROME_CDP_PORT" \
     --user-data-dir="$BROWSER_PROFILE" \
     --window-size=1280,900 \
     about:blank >> "$BROWSER_LOG" 2>&1 &
+  CHROME_PID=$!
+  browser_process_started chromium "$CHROME_PID"
 
   tries=0
   while [ "$tries" -lt 45 ]; do
@@ -576,9 +690,23 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   done
   if [ "$tries" -ge 45 ]; then
     echo "ERROR: isolated Chrome CDP did not become ready on loopback" >&2
+    if alive "$CHROME_PID"; then
+      browser_process_exited chromium "$CHROME_PID" startup_cdp_timeout
+    else
+      browser_process_exited chromium "$CHROME_PID" process_exited_before_cdp_ready
+    fi
     tail -n 100 "$BROWSER_LOG" >&2 || true
     stop_children 1
   fi
+
+  CURRENT_BROWSER_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if [ -n "$PREVIOUS_BROWSER_STARTED_AT" ]; then
+    printf '{"event":"browser.process.restarted","process":"chromium","pid":%s,"previous_started_at":"%s","started_at":"%s","headless":false}\n' \
+      "$CHROME_PID" "$PREVIOUS_BROWSER_STARTED_AT" "$CURRENT_BROWSER_STARTED_AT"
+  fi
+  printf '%s\n' "$CURRENT_BROWSER_STARTED_AT" > "$BROWSER_START_MARKER"
+  chown "$BROWSER_UID:$BROWSER_GID" "$BROWSER_START_MARKER"
+  chmod 0600 "$BROWSER_START_MARKER"
 
   # This only verifies/attaches to the already-running browser. The connector
   # wrapper refuses to spawn Chromium itself, including after an unexpected exit.
@@ -645,25 +773,38 @@ if ! alive "$NGINX_PID"; then
 fi
 
 echo "buywise-backend: ready (MCP app UID; Chrome/Xvfb/VNC isolated browser UID; CDP/VNC loopback-only; Nginx public)"
+memory_snapshot
 if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
+  memory_sample_elapsed=0
   while alive "$NGINX_PID" && mcp_http_ready; do
-    if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! chrome_cdp_ready; }; then
+    if [ "$BROWSER_ENABLED" = "true" ] && ! check_browser_children; then
       echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2
       stop_children 1
     fi
     sleep 2
+    memory_sample_elapsed=$((memory_sample_elapsed + 2))
+    if [ "$memory_sample_elapsed" -ge 60 ]; then
+      memory_snapshot
+      memory_sample_elapsed=0
+    fi
   done
   if ! alive "$NGINX_PID"; then echo "ERROR: Nginx exited" >&2
   else echo "ERROR: MCP HTTP listener stopped responding" >&2
   fi
   stop_children 1
 fi
+memory_sample_elapsed=0
 while alive "$NGINX_PID" && api_http_ready && mcp_http_ready; do
-  if [ "$BROWSER_ENABLED" = "true" ] && { ! alive "$XVFB_PID" || ! alive "$VNC_PID" || ! alive "$WEBSOCKIFY_PID" || ! chrome_cdp_ready; }; then
+  if [ "$BROWSER_ENABLED" = "true" ] && ! check_browser_children; then
     echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2
     stop_children 1
   fi
   sleep 2
+  memory_sample_elapsed=$((memory_sample_elapsed + 2))
+  if [ "$memory_sample_elapsed" -ge 60 ]; then
+    memory_snapshot
+    memory_sample_elapsed=0
+  fi
 done
 
 if ! alive "$NGINX_PID"; then echo "ERROR: Nginx exited" >&2

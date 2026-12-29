@@ -98,10 +98,52 @@ MCP_HTTP_AUTH_TOKEN, MCP_HTTP_TENANT_ID, WEB_ORIGINS задаются владе
       -e WEB_ORIGINS=https://example-frontend-origin \
       buywise-backend
 
-Полная браузерная проверка в CI запускает образ с ограничениями 512 MB RAM и
-0.1 CPU, затем проверяет health API, Basic Auth на noVNC, локальный CDP,
-разные UID браузера и API/MCP, отсутствие секретов в окружении браузера,
-приватность профиля/X11 cookie и отсутствие внешних портов CDP/VNC.
+Проверки Browser Worker в CI используют production-профиль
+`BROWSER_WORKER_ONLY=true` (Node API не входит в cgroup Worker). Лимит Free
+512 MiB / 0.1 CPU проверялся отдельно и не выдержал headed Chromium: live
+browser fallback приводил к OOM даже с одним renderer. Поэтому capacity smoke
+и отдельная Worker-only матрица запускаются с 2 GiB / 1 vCPU. Capacity smoke
+проверяет 49 источников в реестре, последовательные live-запросы к WB,
+Яндекс Маркету и DNS, ticket-auth для noVNC (401 без cookie, 200 с валидным
+ticket), loopback CDP, разные UID браузера/MCP, отсутствие Node API и
+ticket-signing секрета в Worker, приватность профиля/X11 cookie, отсутствие
+внешних портов CDP/VNC и корректное завершение контейнера.
+
+Дополнительная Worker-only матрица сравнивает `BUYWISE_MAX_CONCURRENT_SOURCES`
+на уровнях 4/6/8 в одинаковом контейнере 2 GiB / 1 vCPU, с теми же headed
+Chromium, Xvfb, x11vnc и websockify. Она записывает live-исходы источников,
+пиковую память cgroup, OOM-kill и выборки RAM/CPU. Текущий дефолт лимита
+источников — 4; `BUYWISE_MAX_CONCURRENT_SOURCES` может его переопределить.
+
+Очередь browser admission классифицирует каждую операцию с учётом
+центрального `mcp_core.sources.source_route()` и транспорта конкретного пути,
+а не по наличию Playwright импорта в модуле. Поэтому один connector может иметь
+разную классификацию для поиска и карточки: Yandex Eda search использует
+HTTPS POST и не занимает browser slot, а Yandex Eda card получает данные через
+Chrome CDP и занимает его. DNS search и card — CDP-only. WB search/card учитывают
+`WB_TRANSPORT` и `WB_DOM_FALLBACK`; WB review endpoint остаётся HTTP-only.
+HTTP-only операции не занимают browser slot; CDP-only и hybrid/fallback пути
+занимают admission slot до получения общего source semaphore.
+
+Ёмкость admission равна минимуму из `NavigationBudget.max_concurrent`
+(по умолчанию 3) и `BUYWISE_MAX_CONCURRENT_SOURCES - 1` (не ниже 1), чтобы
+оставлять один глобальный слот для HTTP-only работы. Это admission limit, а не
+лимит страниц: `open_page()` создаёт принадлежащую запросу вкладку,
+`NavigationBudget` ограничивает CDP-навигации глобально и отдельно на каждый
+host. Коннекторы дополнительно сериализуют собственные операции: DNS, например,
+использует `dns_connector.server._cdp_lock` вокруг `render_json()`. Отмена и
+исключение освобождают admission и общий source slots через async context
+managers.
+Отсутствие OOM не означает, что магазины не вернули 403, rate-limit,
+тайм-аут или parser drift.
+
+Мониторинг памяти Browser Worker:
+
+- Entrypoint пишет JSON-событие `buywise.memory_snapshot` после запуска и затем раз в 60 секунд.
+- `cgroup_current_bytes`, `cgroup_peak_bytes`, `cgroup_limit_bytes` и `cgroup_oom_kill_count` относятся ко всему контейнеру; это основные поля для проверки приближения к OOM.
+- `process_rss` содержит число процессов и сумму RSS в KiB отдельно для Chromium, Python/MCP, Node, Xvfb/VNC/websockify, Nginx и остальных процессов. Сумма RSS не равна потреблению контейнера и может учитывать общие страницы памяти более одного раза.
+- Для вывода о пике используйте cgroup high-water mark или метрики Render, а не только отдельный RSS одного процесса. Обычные startup/idle snapshots не являются нагрузочным тестом. 
+- `CHROME_RENDERER_PROCESS_LIMIT` ограничен значениями 1–4; default остаётся `2`. Уменьшение лимита может сократить число renderer-процессов, но способно повлиять на совместимость сложных сайтов; проверяйте его на живых источниках отдельно.
 
 При локальном запуске без BROWSER_ENABLED=true браузерный runtime отключён.
 Включать экспериментальный no-sandbox runtime следует только на хосте, где

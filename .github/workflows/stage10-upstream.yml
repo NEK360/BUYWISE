@@ -7,6 +7,7 @@ on:
       - "patches/upstream-currency-provenance.patch"
       - "patches/upstream-currency-provenance.base-sha"
       - "deployment/backend/apply-preview-browser-handoff.py"
+      - "deployment/backend/apply-browser-worker-optimizations.py"
       - ".github/workflows/stage10-upstream.yml"
       - "scripts/stage10_7_mcp_stdio_server.py"
       - "apps/api/src/**"
@@ -20,6 +21,7 @@ on:
       - "patches/upstream-currency-provenance.patch"
       - "patches/upstream-currency-provenance.base-sha"
       - "deployment/backend/apply-preview-browser-handoff.py"
+      - "deployment/backend/apply-browser-worker-optimizations.py"
       - ".github/workflows/stage10-upstream.yml"
       - "scripts/stage10_7_mcp_stdio_server.py"
       - "apps/api/src/**"
@@ -57,7 +59,7 @@ jobs:
             echo "Invalid upstream base SHA: $expected" >&2
             exit 1
           fi
-          required="029ae5c9ee89e912b6865bd3b3e9a661e89f9b97"
+          required="ea295dab487cdc222bf057e0c08094810056dc77"
           gitlink="$(git ls-tree HEAD -- vendor/ru-marketplace-mcp | awk '$1 == "160000" {print $3}')"
           if [[ "$expected" != "$required" || "$gitlink" != "$required" ]]; then
             echo "Pinned upstream revision mismatch (file=$expected gitlink=$gitlink required=$required)" >&2
@@ -107,6 +109,8 @@ jobs:
           fi
           git -C upstream diff --check
           python "$GITHUB_WORKSPACE/deployment/backend/apply-preview-browser-handoff.py" "$GITHUB_WORKSPACE/upstream"
+          python "$GITHUB_WORKSPACE/deployment/backend/apply-browser-worker-optimizations.py" "$GITHUB_WORKSPACE/upstream"
+          git -C upstream diff --check
           printf '%s\n' "$changes"
           echo "Applied unchanged Stage 10.4 patch $actual_patch_sha to upstream $actual"
 
@@ -136,6 +140,36 @@ jobs:
           python -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
           uv --version
           uv sync --all-packages --locked
+
+      - name: Re-run previously failing search/card/review regression in isolation
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --signal=INT --kill-after=15s 3m uv run pytest -vv --tb=long \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_search_card_and_review_paths_reuse_browser_gate_without_deadlock
+
+      - name: Re-run original basket concurrency and MCP contract test in isolation
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --signal=INT --kill-after=15s 3m uv run pytest -vv --tb=long \
+            packages/compare-connector/tests/test_basket.py::test_compare_basket_bounds_concurrency_supports_presets_and_exposes_mcp_contract
+
+      - name: Run browser classification, queue and cleanup regressions
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --signal=INT --kill-after=15s 3m uv run pytest -vv --tb=long \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_default_source_concurrency_is_four_and_env_can_override \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_browser_source_classification_uses_declared_access_and_wb_route \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_browser_admission_capacity_tracks_navigation_budget_and_reserves_http_slot \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_browser_waiters_do_not_reserve_global_slots_or_starve_http_sources \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_cancelled_browser_waiter_releases_browser_gate_while_waiting_for_global_slot \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_cancelled_browser_operation_releases_both_slots \
+            packages/compare-connector/tests/test_buywise_memory_optimizations.py::test_browser_exception_releases_both_slots
 
       - name: Run focused Stage 10.4 provenance and MCP-wire regressions
         working-directory: upstream

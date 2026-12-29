@@ -213,7 +213,9 @@ test('legacy and empty object responses pass through, upstream tool errors becom
   responseMode = 'error';
   const failed = await post(['чай', 'кофе']);
   assert.equal(failed.status, 502);
-  assert.equal((await failed.json() as { code: string }).code, 'marketplace_unavailable');
+  const failedBody = await failed.json() as { code: string; reasonCode?: string };
+  assert.equal(failedBody.code, 'marketplace_unavailable');
+  assert.equal(failedBody.reasonCode, 'mcp_remote_error');
 
   responseMode = 'ok';
   responsePayload = { items: [], warnings: ['retry-after-error'] };

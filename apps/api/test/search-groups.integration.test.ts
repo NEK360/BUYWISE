@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareInSourceGroups, mergeGroupedOffers } from '../src/search/source-groups.ts';
 import { SearchPipeline, type MarketplaceCaller } from '../src/search/pipeline.ts';
+import { SearchPipelineError } from '../src/search/types.ts';
+import { McpCallError } from '../src/mcp.js';
 
 interface FakeGroupCaller extends MarketplaceCaller {
   calls: Array<{ name: string; sources: string[] }>;
@@ -203,4 +205,197 @@ test('legacy fallback preserves scoped results but exposes unavailable inventory
   const grouped = await compareInSourceGroups(caller, commonArgs, ['legacy-shop']);
   assert.equal(grouped.payload.complete, true);
   assert.ok((grouped.payload.warnings as string[]).some((warning) => warning.startsWith('legacy_inventory_unavailable:')));
+});
+
+
+test('one transport interruption recovers without discarding offers from successful sibling groups', async () => {
+  const sources = Array.from({ length: 10 }, (_, index) => `shop-${index}`);
+  const retryCounts = new Map<string, number>();
+  const events: Array<{ event: string; fields: Record<string, unknown> }> = [];
+  const caller = fakeCaller(sources, (group) => {
+    const key = group.join(',');
+    const attempts = (retryCounts.get(key) ?? 0) + 1;
+    retryCounts.set(key, attempts);
+    if (group.length === 1 && group[0] === 'shop-9' && attempts < 3) {
+      throw new SearchPipelineError(503, 'mcp_transport_down', 'synthetic worker restart');
+    }
+    return makePayload(group, group.map((source) => offer(source, `${source}-offer`)));
+  });
+  const result = await compareInSourceGroups(caller, commonArgs, undefined, undefined, {
+    requestId: 'req-recovery',
+    jobId: 'job-recovery',
+    transportRetryDelaysMs: [0, 0],
+    onEvent: (event, fields) => events.push({ event, fields }),
+  });
+  assert.equal(retryCounts.get('shop-9'), 3);
+  assert.equal(result.payload.offers.length, 10);
+  assert.equal(result.payload.complete, true);
+  assert.ok(events.some((entry) => entry.event === 'search.group.completed'
+    && entry.fields.requestId === 'req-recovery'
+    && entry.fields.transportRetries === 2));
+  assert.equal(caller.active, 0);
+});
+
+test('one MCP timeout does not retry and preserves real offers from the other group', async () => {
+  const sources = Array.from({ length: 10 }, (_, index) => `shop-${index}`);
+  let timeoutGroupCalls = 0;
+  const caller = fakeCaller(sources, (group) => {
+    if (group.length === 1 && group[0] === 'shop-9') {
+      timeoutGroupCalls += 1;
+      throw new SearchPipelineError(504, 'mcp_call_timeout', 'synthetic MCP timeout');
+    }
+    return makePayload(group, [offer(group[0]!, `${group[0]}-offer`)]);
+  });
+  const result = await compareInSourceGroups(caller, commonArgs, undefined, undefined, {
+    requestId: 'req-timeout',
+    jobId: 'job-timeout',
+    transportRetryDelaysMs: [0, 0, 0],
+    onEvent: () => {},
+  });
+  assert.equal(timeoutGroupCalls, 1, 'MCP timeout is not retried as a transport restart');
+  assert.equal(result.payload.offers.length, 1);
+  assert.equal(result.payload.complete, false);
+  assert.equal(
+    (result.payload.source_outcomes as Array<Record<string, unknown>>).find((row) => row.source === 'shop-9')?.status,
+    'timeout',
+  );
+  const timeoutRow = (result.payload.source_outcomes as Array<Record<string, unknown>>).find((row) => row.source === 'shop-9');
+  assert.equal(timeoutRow?.error_code, 'marketplace_unavailable', 'public code stays stable');
+  assert.equal(timeoutRow?.reason_code, 'mcp_call_timeout', 'detailed cause travels as reason_code');
+});
+
+test('all source groups failing with MCP timeouts returns a typed top-level timeout', async () => {
+  const sources = Array.from({ length: 10 }, (_, index) => `shop-${index}`);
+  const caller = fakeCaller(sources, () => {
+    throw new SearchPipelineError(504, 'mcp_call_timeout', 'synthetic MCP timeout');
+  });
+  await assert.rejects(
+    compareInSourceGroups(caller, commonArgs, undefined, undefined, {
+      requestId: 'req-all-timeout', jobId: 'job-all-timeout',
+      transportRetryDelaysMs: [], onEvent: () => {},
+    }),
+    (error: unknown) => error instanceof SearchPipelineError && error.code === 'mcp_call_timeout' && error.status === 504,
+  );
+  assert.equal(caller.active, 0);
+});
+
+
+test('the first group may fail while the delayed second group still returns its real offers', async () => {
+  const sources = Array.from({ length: 10 }, (_, index) => `shop-${index}`);
+  const caller = fakeCaller(sources, async (group) => {
+    if (group.length > 1) {
+      throw new SearchPipelineError(503, 'mcp_transport_down', 'first group transport lost');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return makePayload(group, [offer(group[0]!, `${group[0]}-real`)]);
+  });
+  const result = await compareInSourceGroups(caller, commonArgs, undefined, undefined, {
+    requestId: 'req-second-group',
+    jobId: 'job-second-group',
+    transportRetryDelaysMs: [],
+    onEvent: () => {},
+  });
+  assert.equal(result.payload.offers.length, 1);
+  assert.equal((result.payload.offers[0] as Record<string, unknown>).product_id, 'shop-9-real');
+  assert.equal(result.payload.complete, false);
+  assert.equal(caller.active, 0);
+});
+
+test('both delayed groups merge their real offers and report a complete response', async () => {
+  const sources = Array.from({ length: 10 }, (_, index) => `shop-${index}`);
+  const caller = fakeCaller(sources, async (group) => {
+    await new Promise((resolve) => setTimeout(resolve, group.length > 1 ? 20 : 5));
+    return makePayload(group, group.map((source) => offer(source, `${source}-real`)));
+  });
+  const result = await compareInSourceGroups(caller, commonArgs, undefined, undefined, {
+    requestId: 'req-delayed-groups',
+    jobId: 'job-delayed-groups',
+    onEvent: () => {},
+  });
+  assert.equal(result.payload.offers.length, 10);
+  assert.equal(result.payload.complete, true);
+  assert.equal(caller.active, 0);
+});
+
+test('pipeline reports MCP timeout separately and emits request/job-correlated timeout event', async () => {
+  const sources = Array.from({ length: 10 }, (_, index) => `shop-${index}`);
+  const caller: MarketplaceCaller = {
+    configured: true,
+    async callTool(name) {
+      if (name === 'compare_sources') return { installed: sources, searchable: sources, presets: {} };
+      throw new McpCallError('timeout', name, 100_000);
+    },
+  };
+  const events: Array<{ event: string; fields: Record<string, unknown> }> = [];
+  await assert.rejects(
+    new SearchPipeline(caller, null).executeText(
+      { mode: 'text', query: 'смартфоны' },
+      undefined,
+      undefined,
+      'job-pipeline-timeout',
+      {
+        requestId: 'req-pipeline-timeout',
+        jobId: 'job-pipeline-timeout',
+        onEvent: (event, fields) => events.push({ event, fields }),
+        transportRetryDelaysMs: [],
+      },
+    ),
+    (error: unknown) => error instanceof SearchPipelineError
+      && error.status === 504 && error.code === 'mcp_call_timeout',
+  );
+  assert.ok(events.some((entry) => entry.event === 'mcp.call.timeout'
+    && entry.fields.requestId === 'req-pipeline-timeout'
+    && entry.fields.jobId === 'job-pipeline-timeout'
+    && entry.fields.traceId === 'job-pipeline-timeout'
+    && entry.fields.timeoutMs === 100_000));
+});
+
+
+test('MCP endpoint DNS failure is not retried as a Worker transport restart', async () => {
+  const sources = Array.from({ length: 10 }, (_, index) => `shop-${index}`);
+  const retryCounts = new Map<string, number>();
+  const caller = fakeCaller(sources, (group) => {
+    const key = group.join(',');
+    retryCounts.set(key, (retryCounts.get(key) ?? 0) + 1);
+    if (group.length === 1 && group[0] === 'shop-9') {
+      throw new SearchPipelineError(502, 'mcp_dns_error', 'synthetic DNS lookup failure');
+    }
+    return makePayload(group, [offer(group[0]!, `${group[0]}-offer`)]);
+  });
+  const result = await compareInSourceGroups(caller, commonArgs, undefined, undefined, {
+    requestId: 'req-dns',
+    jobId: 'job-dns',
+    transportRetryDelaysMs: [0, 0, 0],
+    onEvent: () => {},
+  });
+  assert.equal(retryCounts.get('shop-9'), 1);
+  assert.equal(result.payload.complete, false);
+  assert.equal(
+    (result.payload.source_outcomes as Array<Record<string, unknown>>).find((row) => row.source === 'shop-9')?.status,
+    'dns_error',
+  );
+  const dnsRow = (result.payload.source_outcomes as Array<Record<string, unknown>>).find((row) => row.source === 'shop-9');
+  assert.equal(dnsRow?.error_code, 'marketplace_unavailable', 'public code stays stable');
+  assert.equal(dnsRow?.reason_code, 'mcp_dns_error', 'detailed cause travels as reason_code');
+});
+
+
+test('a malformed response from one source group does not discard offers from its sibling', async () => {
+  const sources = Array.from({ length: 10 }, (_, index) => `shop-${index}`);
+  const caller = fakeCaller(sources, (group) => {
+    if (group[0] === 'shop-0') return { offers: 'malformed' };
+    return makePayload(group, group.map((source) => offer(source, `${source}-real`)));
+  });
+  const result = await compareInSourceGroups(caller, commonArgs, undefined, undefined, {
+    requestId: 'req-invalid-sibling',
+    jobId: 'job-invalid-sibling',
+    onEvent: () => {},
+  });
+  assert.equal(result.payload.offers.length, 1);
+  assert.equal(result.payload.complete, false);
+  assert.equal(
+    (result.payload.source_outcomes as Array<Record<string, unknown>>).find((row) => row.source === 'shop-0')?.error_code,
+    'invalid_mcp_response',
+  );
+  assert.equal(caller.active, 0);
 });

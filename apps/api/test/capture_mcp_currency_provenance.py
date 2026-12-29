@@ -31,6 +31,8 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _verify_payload(payload: dict[str, Any]) -> None:
+    if payload.get("complete") is not True:
+        raise AssertionError("The deterministic offline compare_prices run must expose complete=true")
     offers = payload.get("offers")
     if not isinstance(offers, list):
         raise AssertionError("MCP structuredContent.offers must be a list")
@@ -60,6 +62,8 @@ def _verify_payload(payload: dict[str, Any]) -> None:
     outcomes = payload.get("source_outcomes")
     if not isinstance(outcomes, list) or {item.get("source") for item in outcomes if isinstance(item, dict)} != set(SOURCES):
         raise AssertionError("The captured MCP response has unexpected source_outcomes")
+    if any(item.get("status") not in {"ok", "success", "no_offers"} for item in outcomes if isinstance(item, dict)):
+        raise AssertionError(f"complete=true conflicts with non-success source_outcomes: {outcomes}")
 
 
 async def _capture(args: argparse.Namespace) -> None:

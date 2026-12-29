@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { SearchMode, SearchRequest, SearchResponse } from './types.js';
+import { publicErrorCode, reasonCodeFor } from './public-errors.js';
 
 /**
  * In-memory async search jobs.
@@ -9,9 +10,9 @@ import type { SearchMode, SearchRequest, SearchResponse } from './types.js';
  * instead of holding one long HTTP request open (flaky on mobile networks).
  * Jobs deliberately live in process memory for now: they are short-lived
  * (10 min TTL), single-instance, and lost on restart — acceptable because a
- * lost job simply errors and the user retries. Moving the store to Redis is
- * a deployment change, not a contract change; the DTOs already match what a
- * shared store would persist.
+ * lost job simply errors and the user retries. Durable persistence in PostgreSQL or another shared store is a
+ * separate infrastructure/deployment task; this process-local store does not
+ * recover jobs after an API restart.
  *
  * Partial results: upstream compare is atomic per call, so a job exposes
  * stage progress (`identifying` -> `comparing`) while running and the full
@@ -24,6 +25,8 @@ export type JobStage = 'queued' | 'identifying' | 'comparing' | 'done';
 
 export interface SearchJobErrorBody {
   code: string;
+  /** Detailed MCP failure cause; `code` stays the stable public marketplace code. */
+  reasonCode?: string;
   message: string;
 }
 
@@ -216,18 +219,21 @@ export class JobStore {
 export type JobExecutor = (signal: AbortSignal, setStage: (stage: JobStage) => void) => Promise<SearchResponse>;
 
 /** Fire-and-forget execution with store bookkeeping. Never throws. */
-export function runSearchJob(store: JobStore, id: string, executor: JobExecutor, resume = false): void {
+export function runSearchJob(store: JobStore, id: string, executor: JobExecutor, resume = false): Promise<void> {
   const signal = store.begin(id, resume);
-  if (!signal) return;
-  executor(signal, (stage) => store.setStage(id, stage)).then(
+  if (!signal) return Promise.resolve();
+  return executor(signal, (stage) => store.setStage(id, stage)).then(
     (result) => {
       if (!signal.aborted) store.succeed(id, result);
     },
     (error: unknown) => {
       if (signal.aborted) return;
       const candidate = error as { code?: unknown; message?: unknown } | null;
+      const rawCode = typeof candidate?.code === 'string' ? candidate.code : 'search_failed';
+      const reasonCode = reasonCodeFor(rawCode);
       store.fail(id, {
-        code: typeof candidate?.code === 'string' ? candidate.code : 'search_failed',
+        code: publicErrorCode(rawCode),
+        ...(reasonCode ? { reasonCode } : {}),
         message: typeof candidate?.message === 'string' && candidate.message
           ? candidate.message
           : 'Не удалось выполнить поиск. Попробуйте ещё раз позже.',

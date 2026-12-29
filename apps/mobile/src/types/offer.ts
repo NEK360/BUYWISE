@@ -85,6 +85,8 @@ export interface SourceOutcome {
   elapsedMs: number | null;
   observedAt: string | null;
   errorCode: string | null;
+  /** Detailed MCP error classification; optional for legacy payloads. */
+  reasonCode?: string | null;
   retryAfterS: number | null;
   offersReturned?: number | null;
   errorMessage?: string | null;

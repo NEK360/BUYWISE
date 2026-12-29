@@ -1,0 +1,107 @@
+name: Browser Worker capacity smoke
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile.backend"
+      - "deployment/backend/**"
+      - "scripts/browser-runtime-smoke.sh"
+      - ".github/workflows/browser-worker-capacity.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  worker-capacity:
+    name: Worker-only headed Chrome on 2 GiB / 1 vCPU
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Render's next paid tier previously identified for this service.
+      # This is an isolated CI cgroup test; it does not change Render.
+      BROWSER_WORKER_SMOKE_MEMORY: 2g
+      BROWSER_WORKER_SMOKE_CPUS: "1.0"
+      CHROME_RENDERER_PROCESS_LIMIT: "1"
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v7
+
+      - name: Validate smoke shell syntax
+        run: bash -n scripts/browser-runtime-smoke.sh
+
+      - name: Run real Worker-only browser and marketplace smoke
+        shell: bash
+        run: |
+          set -o pipefail
+          bash scripts/browser-runtime-smoke.sh 2>&1 | tee "$RUNNER_TEMP/browser-worker-capacity-smoke.log"
+
+      - name: Upload capacity smoke diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buywise-browser-worker-capacity-smoke
+          path: ${{ runner.temp }}/browser-worker-capacity-smoke.log
+          if-no-files-found: warn
+          retention-days: 14
+  worker-capacity-512m:
+    name: Worker-only headed Chrome on 512 MiB / 1 vCPU (diagnostic, non-blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Isolated Docker cgroup diagnostic of the known-insufficient 512 MiB
+      # ceiling. OOM/FAIL must remain visible but must not gate a valid 2 GiB run.
+      # This job does not deploy to or modify Render.
+      BROWSER_WORKER_SMOKE_MEMORY: 512m
+      BROWSER_WORKER_SMOKE_CPUS: "1.0"
+      CHROME_RENDERER_PROCESS_LIMIT: "1"
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v7
+
+      - name: Validate smoke shell syntax
+        run: bash -n scripts/browser-runtime-smoke.sh
+
+      - name: Run real Worker-only browser and marketplace smoke at 512 MiB (diagnostic)
+        id: capacity_smoke
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          bash scripts/browser-runtime-smoke.sh 2>&1 | tee "$RUNNER_TEMP/browser-worker-512m-smoke.log"
+
+      - name: Upload 512 MiB smoke diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buywise-browser-worker-512m-smoke
+          path: ${{ runner.temp }}/browser-worker-512m-smoke.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Publish 512 MiB diagnostic outcome (does not gate PR)
+        if: always()
+        shell: bash
+        env:
+          SMOKE_OUTCOME: ${{ steps.capacity_smoke.outcome }}
+        run: |
+          set -u
+          log="$RUNNER_TEMP/browser-worker-512m-smoke.log"
+          oom_kill="unavailable"
+          if [ -f "$log" ]; then
+            oom_kill="$(awk '$1 == "oom_kill" { value = $2 } END { if (value != "") print value; else print "unavailable" }' "$log")"
+          fi
+          {
+            echo "## 512 MiB Browser Worker diagnostic — non-blocking"
+            echo "- Smoke outcome: **${SMOKE_OUTCOME^^}**"
+            echo "- cgroup oom_kill: **$oom_kill**"
+            echo "- This diagnostic does not gate the PR; the 2 GiB job remains blocking."
+            echo "- Full log artifact: buywise-browser-worker-512m-smoke."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$SMOKE_OUTCOME" = "failure" ]; then
+            echo "::warning title=512 MiB Browser Worker diagnostic failed (non-blocking)::The headed Browser Worker does not meet the 512 MiB diagnostic load. cgroup oom_kill=$oom_kill. Inspect buywise-browser-worker-512m-smoke artifact; 2 GiB remains the required blocking profile."
+          elif [ "$SMOKE_OUTCOME" = "success" ]; then
+            echo "::notice title=512 MiB diagnostic completed::Smoke passed this time; 512 MiB remains diagnostic-only and is not promoted to a supported capacity profile."
+          else
+            echo "::warning title=512 MiB diagnostic incomplete::Smoke outcome=$SMOKE_OUTCOME; see diagnostic artifact and runner logs."
+          fi

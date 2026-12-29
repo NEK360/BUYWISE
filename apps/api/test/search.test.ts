@@ -81,6 +81,18 @@ const comparePayload = {
 };
 
 
+test('source outcome keeps the stable public errorCode and detailed reason_code', () => {
+  const [outcome] = normalizeSourceOutcomes([{
+    source: 'wildberries',
+    status: 'transport_down',
+    offers_returned: 0,
+    error_code: 'marketplace_unavailable',
+    reason_code: 'mcp_transport_down',
+  }]);
+  assert.equal(outcome?.errorCode, 'marketplace_unavailable');
+  assert.equal(outcome?.reasonCode, 'mcp_transport_down');
+});
+
 test('an empty upstream 200 is a completed response, not a successful product search', async () => {
   const normalized = normalizeSourceOutcomes([
     { source: 'wildberries', status: 'ok', offers_returned: 0, elapsed_ms: 115, observed_at: '2026-12-27T00:00:00Z' },
@@ -924,9 +936,11 @@ test('MCP client closes a failed session and reconnects on the next call', async
   };
   const transportFactory = () => ({ close: async () => { if (created === 1) firstTransportClosed += 1; } }) as never;
   try {
-    const { MarketplaceClient } = await import('../src/mcp.ts');
+    const { MarketplaceClient, McpCallError } = await import('../src/mcp.ts');
     const client = new MarketplaceClient(clientFactory, transportFactory);
-    await assert.rejects(client.callTool('compare_prices', {}), /connection dropped/);
+    // The failure is classified as a transport loss; the raw upstream text is not surfaced.
+    await assert.rejects(client.callTool('compare_prices', {}), (error: unknown) => error instanceof McpCallError
+      && error.kind === 'transport_down' && error.code === 'mcp_transport_down' && !/connection dropped/.test(error.message));
     assert.equal(firstClosed, 1);
     assert.equal(firstTransportClosed, 1);
     const result = await client.callTool('compare_prices', {});

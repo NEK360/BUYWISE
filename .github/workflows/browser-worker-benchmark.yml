@@ -1,0 +1,37 @@
+name: Browser Worker concurrency benchmark
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile.backend"
+      - "deployment/backend/**"
+      - "scripts/browser-runtime-benchmark.sh"
+      - ".github/workflows/browser-worker-benchmark.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Live 4/6/8 matrix on isolated 1 GiB / 0.5 vCPU Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v7
+
+      - name: Validate benchmark shell syntax
+        run: bash -n scripts/browser-runtime-benchmark.sh
+
+      - name: Run real marketplace matrix at concurrency 4, 6 and 8
+        run: bash scripts/browser-runtime-benchmark.sh
+
+      - name: Upload RAM, CPU, search and stability measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buywise-browser-worker-concurrency-benchmark
+          path: /tmp/buywise-browser-benchmark/
+          if-no-files-found: warn
+          retention-days: 14

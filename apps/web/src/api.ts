@@ -41,6 +41,10 @@ export function apiUrl(path: string): string {
 
 export function apiTimeoutMs(path: string): number {
   if (path.startsWith('/api/basket/')) return 220_000;
+  // Async jobs return quickly; the long-running work stays on the server while
+  // the browser polls this short status route. Keep polling independent from
+  // the legacy synchronous search timeout below.
+  if (path === '/api/search/jobs' || path.startsWith('/api/search/jobs/')) return 10_000;
   if (path.startsWith('/api/search')) return 175_000;
   return 10_000;
 }

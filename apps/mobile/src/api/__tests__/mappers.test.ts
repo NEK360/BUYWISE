@@ -128,7 +128,7 @@ describe('Stage 3 unified response fields', () => {
         { source: 'wb', title: 'A', priceRub: 100, matchKind: 'unknown', matchConfidence: 'low', rating: 4.5, ratingCount: 10, imageUrl: 'https://img.example/a.jpg', article: '777' },
       ],
       cheapestComparable: null,
-      sourceOutcomes: [{ source: 'wildberries', status: 'blocked', offers_returned: 0, error_code: 'challenge_required', retry_after_s: 5, elapsed_ms: 120, retryable: true, retryable_now: false, retry_when: 'after_user_confirmation', user_action: 'complete challenge', requires_user_action: true, challenge_type: 'captcha', warnings: ['challenge page'] }],
+      sourceOutcomes: [{ source: 'wildberries', status: 'blocked', offers_returned: 0, error_code: 'marketplace_unavailable', reason_code: 'mcp_transport_down', retry_after_s: 5, elapsed_ms: 120, retryable: true, retryable_now: false, retry_when: 'after_user_confirmation', user_action: 'complete challenge', requires_user_action: true, challenge_type: 'captcha', warnings: ['challenge page'] }],
       complete: false,
       warnings: [],
       checkedAt: '2026-12-22T10:00:00.000Z',
@@ -141,7 +141,7 @@ describe('Stage 3 unified response fields', () => {
     expect(mapped.offers[0]?.matchKind).toBe('unknown');
     expect(mapped.offers[0]?.rating).toBe(4.5);
     expect(mapped.offers[0]?.imageUrl).toBe('https://img.example/a.jpg');
-    expect(mapped.sourceOutcomes[0]).toMatchObject({ source: 'wildberries', status: 'blocked', offersReturned: 0, errorCode: 'challenge_required', retryAfterS: 5, elapsedMs: 120, retryable: true, retryableNow: false, requiresUserAction: true, challengeType: 'captcha' });
+    expect(mapped.sourceOutcomes[0]).toMatchObject({ source: 'wildberries', status: 'blocked', offersReturned: 0, errorCode: 'marketplace_unavailable', reasonCode: 'mcp_transport_down', retryAfterS: 5, elapsedMs: 120, retryable: true, retryableNow: false, requiresUserAction: true, challengeType: 'captcha' });
   });
 
   it('keeps legacy payloads valid: mode/recognized/sourceCard are null', () => {
