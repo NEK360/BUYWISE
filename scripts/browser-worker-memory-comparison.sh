@@ -727,6 +727,7 @@ def phase_metrics(record):
     parallel_start = record.get("timeline", {}).get("parallel_search_started_ts")
     parallel_finish = record.get("timeline", {}).get("parallel_search_finished_ts")
     return {
+        "source_concurrency_default": record.get("source_concurrency_default"),
         "container_startup_ms": startup_ms,
         "cgroup_current_average_mib_during_search": round(cgroup_average_mib, 2) if cgroup_average_mib is not None else None,
         "cgroup_current_sample_count_during_search": cgroup_sample_count,
