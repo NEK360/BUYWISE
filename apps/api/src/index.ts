@@ -8,7 +8,7 @@ import { createClient } from 'redis';
 import { existsSync, readFileSync } from 'node:fs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { resolve } from 'node:path';
-import { MarketplaceClient, McpBusyError } from './mcp.js';
+import { MarketplaceClient, McpBusyError, McpCallError } from './mcp.js';
 import { registerImageProxy } from './image-proxy.js';
 import { SearchPipeline, type SearchTraceContext } from './search/pipeline.js';
 import { diagnosticSource } from './search/diagnostics.js';
