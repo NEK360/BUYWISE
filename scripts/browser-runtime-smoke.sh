@@ -772,6 +772,16 @@ async def main():
 asyncio.run(main())
 PY
 
+echo "Post-recovery cgroup memory and OOM counters after two full searches:"
+docker exec "$CONTAINER" sh -c '
+  for file in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.max; do
+    if [ -r "$file" ]; then printf "%s=" "$file"; cat "$file"; fi
+  done
+  if [ -r /sys/fs/cgroup/memory.events ]; then
+    cat /sys/fs/cgroup/memory.events
+  fi
+'
+echo "Post-recovery Docker state: $(docker inspect -f '{{.State.OOMKilled}};{{.State.ExitCode}};{{.RestartCount}};{{.State.Running}}' "$CONTAINER")"
 oom_killed="$(docker inspect -f '{{.State.OOMKilled}}' "$CONTAINER")"
 if [ "$oom_killed" != "false" ]; then
   docker logs "$CONTAINER" >&2 || true
