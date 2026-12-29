@@ -1,5 +1,4 @@
 import { BuywiseApiClient } from './client';
-import { ApiError } from './errors';
 
 function response(body: unknown, status = 200): Response {
   return {
