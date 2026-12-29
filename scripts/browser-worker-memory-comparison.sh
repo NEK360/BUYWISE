@@ -584,6 +584,7 @@ for variant in ("baseline", "optimized"):
             part=[x for x in samples if (start is None or x[0]>=start) and (end is None or x[0]<=end)]
             return {
                 "samples":len(part),
+                "sum_cgroup_current_bytes":sum(x[1] for x in part),
                 "average_cgroup_current_mib":round(statistics.mean(x[1] for x in part)/1024**2,1) if part else None,
                 "peak_cgroup_current_mib":round(max(x[1] for x in part)/1024**2,1) if part else None,
                 "cpu_average_percent":round(statistics.mean(x[2] for x in part),2) if part else None,
@@ -657,11 +658,12 @@ def phase_metrics(record):
         value = results.get(label, {}).get("offers_count")
         return value if isinstance(value, (int, float)) else None
     stages = record.get("stage_samples", {})
-    cgroup_averages = [
-        stages.get(label, {}).get("average_cgroup_current_mib")
-        for label in ("first_full_search", "repeat_full_search", "parallel_search")
-    ]
-    cgroup_averages = [value for value in cgroup_averages if isinstance(value, (int, float))]
+    search_stages = [stages.get(label, {}) for label in ("first_full_search", "repeat_full_search", "parallel_search")]
+    cgroup_sample_count = sum(stage.get("samples", 0) for stage in search_stages)
+    cgroup_sample_sum = sum(stage.get("sum_cgroup_current_bytes", 0) for stage in search_stages)
+    cgroup_average_mib = (cgroup_sample_sum / cgroup_sample_count / 1024**2) if cgroup_sample_count else None
+    cpu_values = [stage.get("cpu_average_percent") for stage in search_stages if isinstance(stage.get("cpu_average_percent"), (int, float))]
+    cpu_peak_values = [stage.get("cpu_peak_percent") for stage in search_stages if isinstance(stage.get("cpu_peak_percent"), (int, float))]
     peak_bytes = maximum("memory_peak_bytes")
     final_metrics = record.get("final_metrics", {})
     oom_events = final_metrics.get("oom_events", {}) if isinstance(final_metrics, dict) else {}
@@ -677,7 +679,10 @@ def phase_metrics(record):
     parallel_finish = record.get("timeline", {}).get("parallel_search_finished_ts")
     return {
         "container_startup_ms": startup_ms,
-        "cgroup_current_average_mib_during_search": round(statistics.mean(cgroup_averages), 2) if cgroup_averages else None,
+        "cgroup_current_average_mib_during_search": round(cgroup_average_mib, 2) if cgroup_average_mib is not None else None,
+        "cgroup_current_sample_count_during_search": cgroup_sample_count,
+        "cpu_average_percent_during_search": round(statistics.mean(cpu_values), 2) if cpu_values else None,
+        "cpu_peak_percent_during_search": round(max(cpu_peak_values), 2) if cpu_peak_values else None,
         "cgroup_peak_mib": round(peak_bytes / 1024**2, 2) if peak_bytes is not None else None,
         "python_rss_peak_mib": round(process_rss.get("python_rss_peak_bytes") / 1024**2, 2) if isinstance(process_rss.get("python_rss_peak_bytes"), (int, float)) else (round(maximum("python_rss_bytes") / 1024**2, 2) if maximum("python_rss_bytes") is not None else None),
         "chromium_rss_peak_mib": round(process_rss.get("chromium_rss_peak_bytes") / 1024**2, 2) if isinstance(process_rss.get("chromium_rss_peak_bytes"), (int, float)) else (round(maximum("chromium_rss_bytes") / 1024**2, 2) if maximum("chromium_rss_bytes") is not None else None),
@@ -698,6 +703,9 @@ def phase_metrics(record):
         "parallel_search_a_responded_sources": responded("parallel_search_a"),
         "parallel_search_b_responded_sources": responded("parallel_search_b"),
         "parallel_search_completed_requests": results.get("parallel_search_completed_requests"),
+        "parallel_search_tool_errors": sum(1 for label in ("parallel_search_a", "parallel_search_b") if results.get(label, {}).get("tool_error")),
+        "parallel_search_source_errors": sum(results.get(label, {}).get("errors", 0) for label in ("parallel_search_a", "parallel_search_b")),
+        "parallel_search_source_timeouts": sum(results.get(label, {}).get("timeouts", 0) for label in ("parallel_search_a", "parallel_search_b")),
         "oom_events": oom_events if isinstance(oom_events, dict) else None,
         "oom_kill_events": oom_events.get("oom_kill", 0) if isinstance(oom_events, dict) else None,
         "container_restart_count": restart_count,
@@ -755,4 +763,4 @@ if [ "$FAILED" != "0" ]; then
   echo "At least one replicate failed to start, complete its MCP run, or stop cleanly." >&2
   exit 1
 fi
-echo "All six sequential 49-source replicates completed; inspect per-source failures and RAM results before drawing conclusions."
+echo "All six matched 49-source replicates completed with two independent concurrent MCP searches each; inspect source errors and paired RAM results before drawing conclusions."
