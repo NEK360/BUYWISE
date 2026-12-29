@@ -569,7 +569,20 @@ if [[ ! "$OLD_CHROMIUM_PID" =~ ^[0-9]+$ ]]; then
   echo "Could not capture Chromium parent PID; refusing to run an unverified crash test" >&2
   exit 1
 fi
-tracked_chromium_pid="$(docker logs "$CONTAINER" 2>&1 | sed -n 's/.*"event":"browser.process.started","process":"chromium","pid":\\([0-9][0-9]*\\).*/\\1/p' | tail -n 1)"
+tracked_chromium_pid="$(docker logs "$CONTAINER" 2>&1 | python3 -c '
+import json, sys
+pids = []
+for line in sys.stdin:
+    try:
+        item = json.loads(line)
+    except (TypeError, ValueError):
+        continue
+    if isinstance(item, dict) and item.get("event") == "browser.process.started" and item.get("process") == "chromium":
+        pid = item.get("pid")
+        if isinstance(pid, int) and pid > 0:
+            pids.append(pid)
+print(pids[-1] if pids else "")
+')"
 if [ "$OLD_CHROMIUM_PID" != "$tracked_chromium_pid" ]; then
   echo "Detected Chromium PID does not match the supervisor-owned PID: detected=$OLD_CHROMIUM_PID tracked=$tracked_chromium_pid" >&2
   exit 1
