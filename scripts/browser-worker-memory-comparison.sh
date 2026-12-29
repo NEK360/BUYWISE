@@ -662,7 +662,9 @@ def phase_metrics(record):
     cgroup_sample_count = sum(stage.get("samples", 0) for stage in search_stages)
     cgroup_sample_sum = sum(stage.get("sum_cgroup_current_bytes", 0) for stage in search_stages)
     cgroup_average_mib = (cgroup_sample_sum / cgroup_sample_count / 1024**2) if cgroup_sample_count else None
-    cpu_values = [stage.get("cpu_average_percent") for stage in search_stages if isinstance(stage.get("cpu_average_percent"), (int, float))]
+    cpu_sample_count = sum(stage.get("samples", 0) for stage in search_stages if isinstance(stage.get("cpu_average_percent"), (int, float)))
+    cpu_sample_sum = sum(stage.get("cpu_average_percent", 0) * stage.get("samples", 0) for stage in search_stages if isinstance(stage.get("cpu_average_percent"), (int, float)))
+    cpu_average = (cpu_sample_sum / cpu_sample_count) if cpu_sample_count else None
     cpu_peak_values = [stage.get("cpu_peak_percent") for stage in search_stages if isinstance(stage.get("cpu_peak_percent"), (int, float))]
     peak_bytes = maximum("memory_peak_bytes")
     final_metrics = record.get("final_metrics", {})
@@ -681,7 +683,7 @@ def phase_metrics(record):
         "container_startup_ms": startup_ms,
         "cgroup_current_average_mib_during_search": round(cgroup_average_mib, 2) if cgroup_average_mib is not None else None,
         "cgroup_current_sample_count_during_search": cgroup_sample_count,
-        "cpu_average_percent_during_search": round(statistics.mean(cpu_values), 2) if cpu_values else None,
+        "cpu_average_percent_during_search": round(cpu_average, 2) if cpu_average is not None else None,
         "cpu_peak_percent_during_search": round(max(cpu_peak_values), 2) if cpu_peak_values else None,
         "cgroup_peak_mib": round(peak_bytes / 1024**2, 2) if peak_bytes is not None else None,
         "python_rss_peak_mib": round(process_rss.get("python_rss_peak_bytes") / 1024**2, 2) if isinstance(process_rss.get("python_rss_peak_bytes"), (int, float)) else (round(maximum("python_rss_bytes") / 1024**2, 2) if maximum("python_rss_bytes") is not None else None),
