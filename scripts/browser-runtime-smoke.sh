@@ -472,9 +472,9 @@ case "$published_ports" in
   *9222*|*5900*|*6080*) echo "Private browser ports were published: $published_ports" >&2; exit 1 ;;
 esac
 
-# Start a real 49-source compare_prices request and crash Chromium only after
-# the MCP process has logged its start event and the client is still pending.
-echo "Starting active full 49-source smartphone search before Chromium crash..."
+# Start two independent 49-source compare_prices calls concurrently. The two
+# client sessions must both be active before the supervised Chromium parent dies.
+echo "Starting two concurrent full 49-source searches before Chromium crash..."
 docker exec -i \
   -e "MCP_HTTP_AUTH_TOKEN=$MCP_TOKEN" \
   -e "MCP_HTTP_TENANT_ID=$MCP_TENANT" \
@@ -483,21 +483,27 @@ import asyncio, json, os
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 SOURCES = "wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,plati,ggsel,wmcentre,funpay,playerok".split(",")
-async def main():
-    headers = {"Authorization": "Bearer " + os.environ["MCP_HTTP_AUTH_TOKEN"], "X-MCP-Tenant": os.environ["MCP_HTTP_TENANT_ID"]}
-    transport = StreamableHttpTransport("http://127.0.0.1:8000/mcp", headers=headers)
+HEADERS = {
+    "Authorization": "Bearer " + os.environ["MCP_HTTP_AUTH_TOKEN"],
+    "X-MCP-Tenant": os.environ["MCP_HTTP_TENANT_ID"],
+}
+async def run_search(query):
+    transport = StreamableHttpTransport("http://127.0.0.1:8000/mcp", headers=HEADERS)
     async with Client(transport, mode="auto", timeout=650) as client:
-        print("ACTIVE_SEARCH_CLIENT_READY", flush=True)
+        print("ACTIVE_SEARCH_CALL_STARTED " + json.dumps({"query": query, "sources": len(SOURCES)}), flush=True)
         result = await asyncio.wait_for(client.call_tool(
             "compare_prices",
-            {"query": "смартфоны", "sources": SOURCES, "per_source_limit": 3},
+            {"query": query, "sources": SOURCES, "per_source_limit": 3},
             raise_on_error=False,
         ), timeout=640)
         payload = result.structured_content or result.data
         print("ACTIVE_SEARCH_RESULT " + json.dumps({
+            "query": query,
             "is_error": result.is_error,
             "sources_queried": len(payload.get("sources_queried", [])) if isinstance(payload, dict) else 0,
         }, ensure_ascii=False), flush=True)
+async def main():
+    await asyncio.gather(run_search("смартфоны"), run_search("ноутбуки"))
 try:
     asyncio.run(main())
 except BaseException as error:
@@ -507,36 +513,40 @@ except BaseException as error:
 PY
 ACTIVE_SEARCH_PID=$!
 
-search_started=false
+search_smartphones_started=false
+search_laptops_started=false
 for attempt in $(seq 1 90); do
   if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)" != "true" ]; then
     docker logs "$CONTAINER" >&2 || true
     cat "$ACTIVE_SEARCH_LOG" >&2 || true
-    echo "Worker exited before active compare_prices started" >&2
+    echo "Worker exited before both active compare_prices calls started" >&2
     exit 1
   fi
   current_logs="$(docker logs "$CONTAINER" 2>&1 || true)"
   if printf '%s\n' "$current_logs" | grep -F '"event": "compare_prices.start"' | grep -F '"query": "смартфоны"' >/dev/null; then
-    search_started=true
-    break
+    search_smartphones_started=true
+  fi
+  if printf '%s\n' "$current_logs" | grep -F '"event": "compare_prices.start"' | grep -F '"query": "ноутбуки"' >/dev/null; then
+    search_laptops_started=true
   fi
   if grep -E 'ACTIVE_SEARCH_(RESULT|EXCEPTION)' "$ACTIVE_SEARCH_LOG" >/dev/null 2>&1; then
     cat "$ACTIVE_SEARCH_LOG" >&2
-    echo "Search completed or failed before the active crash window" >&2
+    echo "One or more search calls completed or failed before the parallel crash window" >&2
     exit 1
   fi
+  if [ "$search_smartphones_started" = "true" ] && [ "$search_laptops_started" = "true" ]; then break; fi
   sleep 1
 done
-if [ "$search_started" != "true" ]; then
+if [ "$search_smartphones_started" != "true" ] || [ "$search_laptops_started" != "true" ]; then
   docker logs "$CONTAINER" >&2 || true
   cat "$ACTIVE_SEARCH_LOG" >&2 || true
-  echo "Did not observe compare_prices.start for the active smartphone search" >&2
+  echo "Did not observe both concurrent compare_prices.start events" >&2
   exit 1
 fi
 sleep 3
-if ! kill -0 "$ACTIVE_SEARCH_PID" 2>/dev/null || grep -F "ACTIVE_SEARCH_RESULT " "$ACTIVE_SEARCH_LOG" >/dev/null 2>&1; then
+if ! kill -0 "$ACTIVE_SEARCH_PID" 2>/dev/null || grep -E 'ACTIVE_SEARCH_(RESULT|EXCEPTION)' "$ACTIVE_SEARCH_LOG" >/dev/null 2>&1; then
   cat "$ACTIVE_SEARCH_LOG" >&2 || true
-  echo "Search completed before the controlled Chromium crash" >&2
+  echo "Both searches were not still pending at the controlled Chromium crash window" >&2
   exit 1
 fi
 OLD_CHROMIUM_PID="$(docker exec -i "$CONTAINER" python3 - <<'PY'
