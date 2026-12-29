@@ -348,6 +348,7 @@ app.post<{ Body: { source?: unknown; items?: unknown } }>('/api/basket/source-of
             offersReturned: 0,
             elapsedMs: null,
             errorCode: error instanceof SearchPipelineError ? publicErrorCode(error.code) : 'marketplace_unavailable',
+            reasonCode: error instanceof SearchPipelineError ? (reasonCodeFor(error.code) ?? null) : null,
             errorMessage: error instanceof SearchPipelineError ? error.message : 'Не удалось получить предложения этой площадки.',
             retryAfterS: null,
             observedAt: null,
@@ -864,6 +865,15 @@ app.post<{ Body: { items?: unknown; sources?: unknown; inStockOnly?: unknown } }
       return reply.code(503).send({
         error: 'Сервис сравнения сейчас перегружен. Попробуйте ещё раз через минуту.',
         code: 'search_busy',
+      });
+    }
+    if (error instanceof McpCallError) {
+      const status = error.kind === 'timeout' ? 504 : error.kind === 'transport_down' ? 503 : 502;
+      request.log.warn(safeErrorFields(error), 'Marketplace basket comparison failed');
+      return reply.code(status).send({
+        error: error.message,
+        code: publicErrorCode(error.code),
+        reasonCode: reasonCodeFor(error.code),
       });
     }
     request.log.warn(safeErrorFields(error), 'Marketplace basket comparison failed');
