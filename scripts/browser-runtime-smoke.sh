@@ -346,7 +346,7 @@ if [ "$auth_status" != "200" ]; then
 fi
 
 echo "Checking loopback CDP and Browser Worker process isolation..."
-if ! docker exec "$CONTAINER" python3 - <<'PY'
+if ! docker exec -i "$CONTAINER" python3 - <<'PY'
 import json
 import os
 import pwd
@@ -502,7 +502,7 @@ if ! kill -0 "$ACTIVE_SEARCH_PID" 2>/dev/null || grep -F "ACTIVE_SEARCH_RESULT "
   echo "Search completed before the controlled Chromium crash" >&2
   exit 1
 fi
-OLD_CHROMIUM_PID="$(docker exec "$CONTAINER" python3 - <<'PY'
+OLD_CHROMIUM_PID="$(docker exec -i "$CONTAINER" python3 - <<'PY'
 import os
 targets = []
 for entry in os.listdir("/proc"):
@@ -518,6 +518,15 @@ assert len(targets) == 1, f"expected one Chromium parent during active search, g
 print(targets[0])
 PY
 )"
+if [[ ! "$OLD_CHROMIUM_PID" =~ ^[0-9]+$ ]]; then
+  echo "Could not capture Chromium parent PID; refusing to run an unverified crash test" >&2
+  exit 1
+fi
+tracked_chromium_pid="$(docker logs "$CONTAINER" 2>&1 | sed -n 's/.*"event":"browser.process.started","process":"chromium","pid":\\([0-9][0-9]*\\).*/\\1/p' | tail -n 1)"
+if [ "$OLD_CHROMIUM_PID" != "$tracked_chromium_pid" ]; then
+  echo "Detected Chromium PID does not match the supervisor-owned PID: detected=$OLD_CHROMIUM_PID tracked=$tracked_chromium_pid" >&2
+  exit 1
+fi
 echo "ACTIVE_SEARCH_CONFIRMED chromium_parent_pid=$OLD_CHROMIUM_PID"
 
 # Controlled Chromium crash/recovery: kill only the supervised browser parent,
@@ -529,7 +538,7 @@ if [ -n "$MONITOR_PID" ]; then
   MONITOR_PID=""
 fi
 echo "Injecting a controlled Chromium parent-process crash (not an OOM)..."
-docker exec "$CONTAINER" python3 - <<'PY'
+docker exec -i "$CONTAINER" python3 - <<'PY'
 import os
 import signal
 targets = []
@@ -612,7 +621,7 @@ printf '%s\n' "$restart_logs" | grep '"event":"browser.process.restarted"' >/dev
   exit 1
 }
 
-docker exec "$CONTAINER" python3 - "$OLD_CHROMIUM_PID" <<'PY'
+docker exec -i "$CONTAINER" python3 - "$OLD_CHROMIUM_PID" <<'PY'
 import json
 import os
 import sys
