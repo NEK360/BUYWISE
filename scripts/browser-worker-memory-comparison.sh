@@ -190,6 +190,8 @@ PY
     docker logs "$name" >"$LOG_DIR/$mode-$rep-container.log" 2>&1 || true
     echo "FAIL $mode rep=$rep did not become ready" | tee "$log"
     FAILED=1
+    if [ -n "$RSS_MONITOR_NAME" ]; then docker exec "$name" sh -c 'touch /tmp/buywise-ram-rss-stop' >/dev/null 2>&1 || true; fi
+    if [ -n "$RSS_MONITOR_PID" ]; then wait "$RSS_MONITOR_PID" >/dev/null 2>&1 || true; RSS_MONITOR_PID=""; RSS_MONITOR_NAME=""; fi
     docker rm -f "$name" >/dev/null 2>&1 || true
     kill "$MONITOR_PID" >/dev/null 2>&1 || true
     wait "$MONITOR_PID" >/dev/null 2>&1 || true
@@ -317,12 +319,13 @@ async def main():
         }
         result_records["cold_metrics"] = cgroup_snapshot()
 
-        async def run_search(label, query=None):
+        async def run_search(label, query=None, search_client=None):
             search_query = query or os.environ["BENCHMARK_QUERY"]
+            client_for_search = search_client or client
             started = time.time()
             timeline[label + "_started_ts"] = started
             call = await asyncio.wait_for(
-                client.call_tool(
+                client_for_search.call_tool(
                     "compare_prices",
                     {"query": search_query, "sources": sources, "per_source_limit": 1},
                     raise_on_error=False,
@@ -369,9 +372,9 @@ async def main():
                 "timeouts": sum(1 for x in outcomes if x.get("status") == "timeout"),
                 "errors": sum(1 for x in outcomes if x.get("status") not in {"ok", "timeout"}),
             }
-            inventory = mapping((await client.call_tool("compare_sources", {})).structured_content)
+            inventory = mapping((await client_for_search.call_tool("compare_sources", {})).structured_content)
             if not inventory:
-                inventory = mapping((await client.call_tool("compare_sources", {})).data)
+                inventory = mapping((await client_for_search.call_tool("compare_sources", {})).data)
             legacy_inventory = inventory.get("installed", [])
             record["loaded_modules_after_search"] = len(inventory.get("loaded", legacy_inventory))
             record["registered_modules_after_search"] = len(inventory.get("registered", legacy_inventory))
@@ -405,9 +408,16 @@ async def main():
 
         await run_search("first_full_search")
         await run_search("repeat_full_search")
+        async def run_parallel_search(label, query):
+            parallel_transport = StreamableHttpTransport("http://127.0.0.1:8000/mcp", headers=headers)
+            async with Client(parallel_transport, mode="auto", timeout=900) as parallel_client:
+                parallel_tools = {t.name for t in await parallel_client.list_tools()}
+                assert {"compare_prices", "compare_sources"} <= parallel_tools
+                return await run_search(label, query, parallel_client)
+
         parallel_results = await asyncio.gather(
-            run_search("parallel_search_a", "смартфоны"),
-            run_search("parallel_search_b", "ноутбуки"),
+            run_parallel_search("parallel_search_a", "смартфоны"),
+            run_parallel_search("parallel_search_b", "ноутбуки"),
         )
         timeline["parallel_search_started_ts"] = min(
             timeline["parallel_search_a_started_ts"],
