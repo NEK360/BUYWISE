@@ -407,6 +407,10 @@ check_browser_children() {
   if ! alive "$XVFB_PID"; then browser_process_exited xvfb "$XVFB_PID" process_exited; return 1; fi
   if ! alive "$VNC_PID"; then browser_process_exited x11vnc "$VNC_PID" process_exited; return 1; fi
   if ! alive "$WEBSOCKIFY_PID"; then browser_process_exited websockify "$WEBSOCKIFY_PID" process_exited; return 1; fi
+  # CDP can remain briefly reachable through surviving Chromium children after
+  # the supervised browser parent exits. Track the parent PID as well as CDP
+  # health so an orphaned browser tree cannot keep the Worker marked healthy.
+  if ! alive "$CHROME_PID"; then browser_process_exited chromium "$CHROME_PID" process_exited; return 1; fi
   if ! chrome_cdp_ready; then browser_process_exited chromium "$CHROME_PID" cdp_unavailable; return 1; fi
   return 0
 }
