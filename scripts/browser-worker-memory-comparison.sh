@@ -769,11 +769,11 @@ for row in summary["replicates"]:
             })
     if results.get("parallel_search_completed_requests") != 2:
         validation_failures.append({"variant": variant, "replicate": replicate, "reason": "parallel MCP request pair incomplete"})
-    timeline = results.get("timeline") if isinstance(results.get("timeline"), dict) else {}
+    timeline = row.get("timeline") if isinstance(row.get("timeline"), dict) else {}
     overlap_ms = timeline.get("parallel_search_overlap_ms")
     if not isinstance(overlap_ms, (int, float)) or overlap_ms <= 0:
         validation_failures.append({"variant": variant, "replicate": replicate, "reason": "parallel MCP sessions did not overlap", "overlap_ms": overlap_ms})
-    final_metrics = results.get("final_metrics") if isinstance(results.get("final_metrics"), dict) else {}
+    final_metrics = row.get("final_metrics") if isinstance(row.get("final_metrics"), dict) else {}
     oom_events = final_metrics.get("oom_events") if isinstance(final_metrics.get("oom_events"), dict) else None
     if oom_events is None:
         validation_failures.append({"variant": variant, "replicate": replicate, "reason": "missing cgroup memory.events"})
