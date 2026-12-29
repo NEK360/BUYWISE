@@ -67,3 +67,17 @@ test('explicit job cancellation aborts the server task and leaves no running job
   assert.equal(observedSignal?.aborted, true);
   assert.equal(store.get(created.id)?.status, 'cancelled');
 });
+
+test('finished and cancelled jobs expire at the configured TTL while active jobs are retained', () => {
+  const store = new JobStore({ ttlMs: -1 });
+  const active = store.create('text', { mode: 'text', query: 'смартфоны' });
+  assert.ok(store.begin(active.id));
+  assert.equal(store.get(active.id)?.status, 'running');
+
+  const failed = store.create('text', { mode: 'text', query: 'смартфоны' });
+  store.fail(failed.id, { code: 'test_failure', message: 'test failure' });
+  assert.equal(store.get(failed.id), null);
+
+  assert.equal(store.cancel(active.id), true);
+  assert.equal(store.get(active.id), null);
+});

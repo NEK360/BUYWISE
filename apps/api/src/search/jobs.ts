@@ -9,9 +9,9 @@ import type { SearchMode, SearchRequest, SearchResponse } from './types.js';
  * instead of holding one long HTTP request open (flaky on mobile networks).
  * Jobs deliberately live in process memory for now: they are short-lived
  * (10 min TTL), single-instance, and lost on restart — acceptable because a
- * lost job simply errors and the user retries. Moving the store to Redis is
- * a deployment change, not a contract change; the DTOs already match what a
- * shared store would persist.
+ * lost job simply errors and the user retries. Durable persistence in PostgreSQL or another shared store is a
+ * separate infrastructure/deployment task; this process-local store does not
+ * recover jobs after an API restart.
  *
  * Partial results: upstream compare is atomic per call, so a job exposes
  * stage progress (`identifying` -> `comparing`) while running and the full
