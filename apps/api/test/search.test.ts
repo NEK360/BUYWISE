@@ -81,6 +81,18 @@ const comparePayload = {
 };
 
 
+test('source outcome keeps the stable public errorCode and detailed reason_code', () => {
+  const [outcome] = normalizeSourceOutcomes([{
+    source: 'wildberries',
+    status: 'transport_down',
+    offers_returned: 0,
+    error_code: 'marketplace_unavailable',
+    reason_code: 'mcp_transport_down',
+  }]);
+  assert.equal(outcome?.errorCode, 'marketplace_unavailable');
+  assert.equal(outcome?.reasonCode, 'mcp_transport_down');
+});
+
 test('an empty upstream 200 is a completed response, not a successful product search', async () => {
   const normalized = normalizeSourceOutcomes([
     { source: 'wildberries', status: 'ok', offers_returned: 0, elapsed_ms: 115, observed_at: '2026-12-27T00:00:00Z' },
