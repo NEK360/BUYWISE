@@ -142,7 +142,7 @@ def sample():
         if not entry.isdigit():
             continue
         try:
-            cmd = open(f"/proc/{entry}/cmdline", "rb").read().replace(b"\\0", b" ").decode(errors="replace").strip()
+            cmd = open(f"/proc/{entry}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace").strip()
             comm = open(f"/proc/{entry}/comm", encoding="utf-8").read().strip().lower()
             status = open(f"/proc/{entry}/status", encoding="utf-8").read()
             line = next((x for x in status.splitlines() if x.startswith("VmRSS:")), "")
@@ -517,6 +517,9 @@ summary = {
         "marketplace_sources": 49,
         "query": "смартфоны",
         "repetitions_per_variant": 3,
+        "sequential_searches_per_replicate": 2,
+        "parallel_searches_per_replicate": 2,
+        "parallel_search_completion_required": 2,
         "sequence": "three baseline containers then three optimized containers; two sequential full searches followed by two independent concurrent full-source MCP searches per container",
         "parallel_mcp_requests": 2,
         "parallel_search_queries": ["смартфоны", "ноутбуки"],
@@ -606,6 +609,10 @@ for variant in ("baseline", "optimized"):
         }
         if not rss_samples:
             rss_missing["continuous_process_rss"] = ["no one-second samples"]
+        else:
+            for field in ("python_rss_peak_bytes", "chromium_rss_peak_bytes", "renderer_rss_peak_bytes"):
+                if not isinstance(record["process_rss_time_series"].get(field), (int, float)) or record["process_rss_time_series"][field] <= 0:
+                    rss_missing.setdefault("continuous_process_rss", []).append(field)
         record["rss_validation"] = {"complete": not rss_missing, "missing": rss_missing}
         summary["replicates"].append(record)
 # Summarize three matched repeats with absolute values and optimized-vs-baseline deltas.
@@ -652,11 +659,9 @@ def phase_metrics(record):
         "container_startup_ms": startup_ms,
         "cgroup_current_average_mib_during_search": round(statistics.mean(cgroup_averages), 2) if cgroup_averages else None,
         "cgroup_peak_mib": round(peak_bytes / 1024**2, 2) if peak_bytes is not None else None,
-        "python_rss_peak_mib": round(maximum("python_rss_bytes") / 1024**2, 2) if maximum("python_rss_bytes") is not None else None,
-        "chromium_rss_peak_mib": round(maximum("chromium_rss_bytes") / 1024**2, 2) if maximum("chromium_rss_bytes") is not None else None,
-        "renderer_rss_peak_mib": round(process_rss.get("renderer_rss_peak_bytes") / 1024**2, 2) if isinstance(process_rss.get("renderer_rss_peak_bytes"), (int, float)) else (round(maximum("renderer_rss_bytes") / 1024**2, 2) if maximum("renderer_rss_bytes") is not None else None),
         "python_rss_peak_mib": round(process_rss.get("python_rss_peak_bytes") / 1024**2, 2) if isinstance(process_rss.get("python_rss_peak_bytes"), (int, float)) else (round(maximum("python_rss_bytes") / 1024**2, 2) if maximum("python_rss_bytes") is not None else None),
         "chromium_rss_peak_mib": round(process_rss.get("chromium_rss_peak_bytes") / 1024**2, 2) if isinstance(process_rss.get("chromium_rss_peak_bytes"), (int, float)) else (round(maximum("chromium_rss_bytes") / 1024**2, 2) if maximum("chromium_rss_bytes") is not None else None),
+        "renderer_rss_peak_mib": round(process_rss.get("renderer_rss_peak_bytes") / 1024**2, 2) if isinstance(process_rss.get("renderer_rss_peak_bytes"), (int, float)) else (round(maximum("renderer_rss_bytes") / 1024**2, 2) if maximum("renderer_rss_bytes") is not None else None),
         "process_rss_sample_count": process_rss.get("sample_count"),
         "first_search_duration_ms": duration("first_full_search"),
         "repeat_search_duration_ms": duration("repeat_full_search"),
