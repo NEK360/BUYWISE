@@ -18,9 +18,9 @@ concurrency:
 
 jobs:
   matched-baseline-optimized:
-    name: Baseline vs optimized — 49 sources × 3 sequential repeats
+    name: Baseline vs optimized — 49 sources × 3 repeats + 2 parallel MCP searches
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 240
     steps:
       - name: Checkout exact optimized PR revision
         uses: actions/checkout@v7
@@ -46,7 +46,11 @@ jobs:
           docker version | tee -a "$RUNNER_TEMP/ram-comparison-runner.txt"
           docker info --format 'CPUs={{.NCPU}} MemoryBytes={{.MemTotal}}' | tee -a "$RUNNER_TEMP/ram-comparison-runner.txt"
 
-      - name: Run matched full 49-source comparison (3 repeats per version)
+      - name: Validate RAM comparison shell syntax
+        shell: bash
+        run: bash -n optimized/scripts/browser-worker-memory-comparison.sh
+
+      - name: Run matched 49-source sequential and parallel comparison (3 repeats per version)
         shell: bash
         run: |
           set -euo pipefail
@@ -56,7 +60,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: buywise-smartphones-49-source-baseline-vs-optimized-ram-${{ github.sha }}
+          name: buywise-49-source-baseline-vs-optimized-parallel-ram-${{ github.sha }}
           path: |
             ${{ runner.temp }}/buywise-ram-comparison-*
             ${{ runner.temp }}/ram-comparison-revisions.txt
