@@ -346,6 +346,12 @@ if [ "$auth_status" != "200" ]; then
 fi
 
 echo "Checking loopback CDP and Browser Worker process isolation..."
+# Worker-only smoke containers must not carry API-only signing or browser-password secrets.
+container_environment="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CONTAINER")"
+if printf '%s\\n' "$container_environment" | grep -Eq '^(BROWSER_HANDOFF_TOKEN_SECRET|BROWSER_ACCESS_PASSWORD)='; then
+  echo "Worker-only container unexpectedly includes an API/browser access secret" >&2
+  exit 1
+fi
 if ! docker exec -i "$CONTAINER" python3 - <<'PY'
 import json
 import os
@@ -397,32 +403,63 @@ mcp = next(
     and any(b"compare-mcp" in arg for arg in entry[2])
 )
 assert any(b"--no-sandbox" == arg for arg in chrome[2]), "approved experimental mode must be explicit"
-chrome_env = open(f"{chrome[3]}/environ", "rb").read().split(b"\0")
-assert b"DISPLAY=:99" in chrome_env, "headed Chrome must keep the configured Xvfb display"
+assert not any(b"--headless" in arg for arg in chrome[2]), "Chromium must remain headed"
 for process in (xvfb, vnc, websockify):
     assert process[1] == browser_uid, "Xvfb, x11vnc and websockify must run as the browser UID"
+assert chrome[1] == browser_uid, "Chromium must run as the isolated browser UID"
+assert mcp[1] == mcp_uid, "MCP must run as the application UID"
+assert browser_uid != mcp_uid, "browser and MCP must run under different Linux UIDs"
+
+# Linux restricts /proc/<pid>/environ reads across UID boundaries when the
+# caller lacks ptrace privileges. Do not attempt to cross that boundary from
+# this root-side diagnostic: validate the exact env -i allowlist in the
+# supervisor that launched this live Chromium process instead.
+supervisor_path = "/usr/local/bin/buywise-backend-entrypoint"
+with open(supervisor_path, encoding="utf-8") as handle:
+    supervisor_source = handle.read()
+launch_marker = "launch_browser_session() {"
+assert launch_marker in supervisor_source, "browser supervisor launch function is missing"
+launch_block = supervisor_source.split(launch_marker, 1)[1].split("\n}", 1)[0]
+assert "/usr/bin/env -i" in launch_block, "browser environment must be rebuilt from an empty environment"
+for required in (
+    "HOME=/home/buywise-browser",
+    "USER=buywise-browser",
+    "LOGNAME=buywise-browser",
+    "PATH=/usr/bin:/bin",
+    "LANG=C.UTF-8",
+    "XDG_DATA_HOME=/home/buywise-browser/.local/share",
+    'DISPLAY="$DISPLAY"',
+    "XAUTHORITY=/home/buywise-browser/.Xauthority",
+):
+    assert required in launch_block, f"browser environment allowlist is missing {required}"
+for forbidden in (
+    "MCP_HTTP_AUTH_TOKEN",
+    "MCP_HTTP_TENANT_ID",
+    "BROWSER_ACCESS_PASSWORD",
+    "BROWSER_HANDOFF_TOKEN_SECRET",
+    "BROWSER_AUTH_URL",
+):
+    assert forbidden not in launch_block, f"browser launch allowlist contains forbidden variable {forbidden}"
+assert "launch_browser_session /usr/bin/chromium" in supervisor_source
+
 sandbox_helper = os.stat("/usr/lib/chromium/chrome-sandbox")
 assert not (sandbox_helper.st_mode & stat.S_ISUID), "unused setuid Chromium helper must not retain elevated privileges"
-browser_env = open(f"{chrome[3]}/environ", "rb").read().split(b"\0")
-assert not any(item.startswith(b"MCP_HTTP_AUTH_TOKEN=") for item in browser_env)
-assert not any(item.startswith(b"MCP_HTTP_TENANT_ID=") for item in browser_env)
-assert not any(item.startswith(b"BROWSER_ACCESS_PASSWORD=") for item in browser_env)
-assert mcp[1] == mcp_uid
-assert not any(any(b"apps/api/dist/index.js" in arg for arg in item[2]) for item in all_processes), "Worker-only container must not run Node API"
 
 profile = "/home/buywise-browser/profile"
 authority = "/home/buywise-browser/.Xauthority"
 home_mode = stat.S_IMODE(os.stat("/home/buywise-browser").st_mode)
 profile_stat = os.stat(profile)
 authority_stat = os.stat(authority)
-mcp_env = open(f"{mcp[3]}/environ", "rb").read().split(b"\0")
-assert not any(item.startswith(b"BROWSER_HANDOFF_TOKEN_SECRET=") for item in mcp_env)
 assert home_mode == 0o700
 assert stat.S_IMODE(profile_stat.st_mode) == 0o700
 assert profile_stat.st_uid == browser_uid
 assert stat.S_IMODE(authority_stat.st_mode) == 0o600
 assert authority_stat.st_uid == browser_uid
-print("Isolation OK: Worker-only MCP and browser use separate UIDs; no ticket-signing secret in MCP; profile and X11 cookie are private.")
+assert not any(
+    any(b"apps/api/dist/index.js" in arg for arg in item[2])
+    for item in all_processes
+), "Worker-only container must not run Node API"
+print("Isolation OK: Chromium/MCP use separate UIDs; headed CDP is live; Chromium receives only the env -i allowlist; profile and X11 cookie are private.")
 PY
 then
   docker logs "$CONTAINER" >&2 || true
