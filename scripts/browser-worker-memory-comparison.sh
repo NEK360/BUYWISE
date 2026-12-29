@@ -22,6 +22,8 @@ CPU_LIMIT=1.0
 RENDERER_LIMIT=1
 AUTH_PID=""
 MONITOR_PID=""
+RSS_MONITOR_PID=""
+RSS_MONITOR_NAME=""
 FAILED=0
 
 mkdir -p "$LOG_DIR"
@@ -29,6 +31,8 @@ printf 'BASE_SHA=%s\nOPTIMIZED_SHA=%s\nQUERY=%s\nSOURCES=%s\nSOURCE_LIMIT=%s\nSO
   "$BASE_SHA" "$OPT_SHA" "$QUERY" "$SOURCES" "$SOURCE_LIMIT" "$SOURCE_TIMEOUT" "$MEMORY_LIMIT" "$CPU_LIMIT" "$RENDERER_LIMIT" | tee "$LOG_DIR/experiment.txt"
 
 cleanup() {
+  if [ -n "$RSS_MONITOR_NAME" ]; then docker exec "$RSS_MONITOR_NAME" sh -c 'touch /tmp/buywise-ram-rss-stop' >/dev/null 2>&1 || true; fi
+  if [ -n "$RSS_MONITOR_PID" ]; then wait "$RSS_MONITOR_PID" >/dev/null 2>&1 || true; RSS_MONITOR_PID=""; RSS_MONITOR_NAME=""; fi
   if [ -n "$MONITOR_PID" ]; then kill "$MONITOR_PID" >/dev/null 2>&1 || true; wait "$MONITOR_PID" >/dev/null 2>&1 || true; fi
   if [ -n "$AUTH_PID" ]; then kill "$AUTH_PID" >/dev/null 2>&1 || true; wait "$AUTH_PID" >/dev/null 2>&1 || true; fi
   docker rm -f buywise-ram-baseline-r1 buywise-ram-baseline-r2 buywise-ram-baseline-r3 buywise-ram-optimized-r1 buywise-ram-optimized-r2 buywise-ram-optimized-r3 >/dev/null 2>&1 || true
@@ -119,6 +123,60 @@ run_one() {
     done
   ) &
   MONITOR_PID=$!
+
+  # Sample worker Python, Chromium and renderer RSS continuously at ~1 s.
+  # The sampler's own "python -" process is excluded; both matched variants
+  # carry the same small, fixed diagnostic overhead.
+  docker exec -i "$name" /opt/mcp/.venv/bin/python - >"$LOG_DIR/$mode-$rep-process-rss.jsonl" 2>&1 &
+import json, os, time
+stop = "/tmp/buywise-ram-rss-stop"
+try:
+    os.unlink(stop)
+except FileNotFoundError:
+    pass
+def sample():
+    py = chrome = renderer = 0
+    python_count = chrome_count = renderer_count = 0
+    scan_errors = 0
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            cmd = open(f"/proc/{entry}/cmdline", "rb").read().replace(b"\\0", b" ").decode(errors="replace").strip()
+            comm = open(f"/proc/{entry}/comm", encoding="utf-8").read().strip().lower()
+            status = open(f"/proc/{entry}/status", encoding="utf-8").read()
+            line = next((x for x in status.splitlines() if x.startswith("VmRSS:")), "")
+            rss = int(line.split()[1]) * 1024 if line else 0
+        except (OSError, ValueError, StopIteration):
+            scan_errors += 1
+            continue
+        if cmd.endswith(" -"):
+            continue
+        if comm.startswith("python") or comm == "compare-mcp" or "compare-mcp" in cmd.lower():
+            py += rss
+            python_count += 1
+        if "chrom" in comm or "chrome" in cmd.lower():
+            chrome += rss
+            chrome_count += 1
+            if "--type=renderer" in cmd:
+                renderer += rss
+                renderer_count += 1
+    return {
+        "timestamp": time.time(),
+        "python_rss_bytes": py,
+        "chromium_rss_bytes": chrome,
+        "renderer_rss_bytes": renderer,
+        "python_processes": python_count,
+        "chromium_processes": chrome_count,
+        "renderer_processes": renderer_count,
+        "process_scan_errors": scan_errors,
+    }
+while not os.path.exists(stop):
+    print(json.dumps(sample()), flush=True)
+    time.sleep(1)
+PY
+  RSS_MONITOR_PID=$!
+  RSS_MONITOR_NAME="$name"
 
   local ready=false
   for _ in $(seq 1 180); do
@@ -259,13 +317,14 @@ async def main():
         }
         result_records["cold_metrics"] = cgroup_snapshot()
 
-        async def run_search(label):
+        async def run_search(label, query=None):
+            search_query = query or os.environ["BENCHMARK_QUERY"]
             started = time.time()
             timeline[label + "_started_ts"] = started
             call = await asyncio.wait_for(
                 client.call_tool(
                     "compare_prices",
-                    {"query": os.environ["BENCHMARK_QUERY"], "sources": sources, "per_source_limit": 1},
+                    {"query": search_query, "sources": sources, "per_source_limit": 1},
                     raise_on_error=False,
                 ),
                 timeout=900,
@@ -294,7 +353,7 @@ async def main():
                 "tool_error": bool(call.is_error),
                 "tool_error_message": str(call.content[0].text if call.is_error and call.content else "")[:350],
                 "duration_ms": round((finished - started) * 1000),
-                "query": os.environ["BENCHMARK_QUERY"],
+                "query": search_query,
                 "requested_sources_count": len(sources),
                 "sources_queried_count": len(payload.get("sources_queried", [])),
                 "sources_queried": payload.get("sources_queried", []),
@@ -346,6 +405,20 @@ async def main():
 
         await run_search("first_full_search")
         await run_search("repeat_full_search")
+        parallel_results = await asyncio.gather(
+            run_search("parallel_search_a", "смартфоны"),
+            run_search("parallel_search_b", "ноутбуки"),
+        )
+        timeline["parallel_search_started_ts"] = min(
+            timeline["parallel_search_a_started_ts"],
+            timeline["parallel_search_b_started_ts"],
+        )
+        timeline["parallel_search_finished_ts"] = max(
+            timeline["parallel_search_a_finished_ts"],
+            timeline["parallel_search_b_finished_ts"],
+        )
+        result_records["parallel_search_metrics"] = cgroup_snapshot()
+        result_records["parallel_search_completed_requests"] = len(parallel_results)
 
     result = {
         "timeline": timeline,
@@ -356,8 +429,11 @@ async def main():
     if any(item.get("tool_error") for item in result_records.values() if isinstance(item, dict)):
         raise RuntimeError("compare_prices returned a top-level MCP tool error; RAM measurements are invalid")
     rss_missing = []
-    for phase in ("cold_metrics", "first_full_search", "repeat_full_search"):
-        snapshot = result_records["cold_metrics"] if phase == "cold_metrics" else result_records[phase]["metrics"]
+    for phase in ("cold_metrics", "first_full_search", "repeat_full_search", "parallel_search_metrics"):
+        if phase in ("cold_metrics", "parallel_search_metrics"):
+            snapshot = result_records[phase]
+        else:
+            snapshot = result_records[phase]["metrics"]
         required = ("python_rss_bytes", "chromium_rss_bytes")
         missing = [key for key in required if snapshot.get(key, 0) <= 0]
         if phase != "cold_metrics" and snapshot.get("renderer_rss_bytes", 0) <= 0:
@@ -403,6 +479,8 @@ PY
   MONITOR_PID=""
 
   docker logs "$name" >"$LOG_DIR/$mode-$rep-container.log" 2>&1 || true
+  if [ -n "$RSS_MONITOR_NAME" ]; then docker exec "$name" sh -c 'touch /tmp/buywise-ram-rss-stop' >/dev/null 2>&1 || true; fi
+  if [ -n "$RSS_MONITOR_PID" ]; then wait "$RSS_MONITOR_PID" >/dev/null 2>&1 || true; RSS_MONITOR_PID=""; RSS_MONITOR_NAME=""; fi
   state="$(docker inspect -f '{{.State.OOMKilled}};{{.RestartCount}};{{.State.Running}}' "$name")"
   docker stop --time 20 "$name" >/dev/null
   final="$(docker inspect -f '{{.State.OOMKilled}};{{.State.ExitCode}};{{.RestartCount}}' "$name")"
@@ -426,7 +504,7 @@ summary = {
     "baseline_sha": base_sha,
     "optimized_sha": opt_sha,
     "query": "смартфоны",
-    "scenario": "smartphones-49-source-two-sequential-searches",
+    "scenario": "49-source-two-sequential-searches-plus-two-parallel-mcp-searches",
     "conditions": {
         "python": "same Docker runner image; version recorded in runtime-versions.txt",
         "chromium": "same Docker runner image; version recorded in runtime-versions.txt",
@@ -439,7 +517,10 @@ summary = {
         "marketplace_sources": 49,
         "query": "смартфоны",
         "repetitions_per_variant": 3,
-        "sequence": "three baseline containers, then three optimized containers; one full search and one repeated search per container",
+        "sequence": "three baseline containers then three optimized containers; two sequential full searches followed by two independent concurrent full-source MCP searches per container",
+        "parallel_mcp_requests": 2,
+        "parallel_search_queries": ["смартфоны", "ноутбуки"],
+        "process_rss_sampling_interval_seconds": 1,
     },
     "runtime_versions": open(os.path.join(root, "runtime-versions.txt"), encoding="utf-8").read().splitlines(),
     "replicates": [],
@@ -490,11 +571,13 @@ for variant in ("baseline", "optimized"):
             "cold_start":stage_stats(samples[0][0] if samples else None,timeline.get("cold_end_ts")),
             "first_full_search":stage_stats(timeline.get("first_full_search_started_ts"),timeline.get("first_full_search_finished_ts")),
             "repeat_full_search":stage_stats(timeline.get("repeat_full_search_started_ts"),timeline.get("repeat_full_search_finished_ts")),
+            "parallel_search":stage_stats(timeline.get("parallel_search_started_ts"),timeline.get("parallel_search_finished_ts")),
         }
         rss_phases = {
             "cold_metrics": record.get("results", {}).get("cold_metrics", {}),
             "first_full_search": record.get("results", {}).get("first_full_search", {}).get("metrics", {}),
             "repeat_full_search": record.get("results", {}).get("repeat_full_search", {}).get("metrics", {}),
+            "parallel_search": record.get("results", {}).get("parallel_search_metrics", {}),
         }
         rss_missing = {}
         for phase, metrics in rss_phases.items():
@@ -503,6 +586,26 @@ for variant in ("baseline", "optimized"):
                 missing.append("renderer_rss_bytes")
             if missing:
                 rss_missing[phase] = missing
+        rss_samples = []
+        rss_path = prefix + "-process-rss.jsonl"
+        if os.path.exists(rss_path):
+            for line in open(rss_path, encoding="utf-8"):
+                try:
+                    row = json.loads(line)
+                    if isinstance(row, dict):
+                        rss_samples.append(row)
+                except (TypeError, ValueError):
+                    continue
+        record["process_rss_time_series"] = {
+            "sample_count": len(rss_samples),
+            "sampling_interval_seconds": 1,
+            "python_rss_peak_bytes": max((row.get("python_rss_bytes", 0) for row in rss_samples), default=None),
+            "chromium_rss_peak_bytes": max((row.get("chromium_rss_bytes", 0) for row in rss_samples), default=None),
+            "renderer_rss_peak_bytes": max((row.get("renderer_rss_bytes", 0) for row in rss_samples), default=None),
+            "process_scan_errors": sum(row.get("process_scan_errors", 0) for row in rss_samples),
+        }
+        if not rss_samples:
+            rss_missing["continuous_process_rss"] = ["no one-second samples"]
         record["rss_validation"] = {"complete": not rss_missing, "missing": rss_missing}
         summary["replicates"].append(record)
 # Summarize three matched repeats with absolute values and optimized-vs-baseline deltas.
@@ -512,6 +615,7 @@ def phase_metrics(record):
         results.get("cold_metrics", {}),
         results.get("first_full_search", {}).get("metrics", {}),
         results.get("repeat_full_search", {}).get("metrics", {}),
+        results.get("parallel_search_metrics", {}),
     ]
     def maximum(key):
         values = [snap.get(key) for snap in snapshots if isinstance(snap.get(key), (int, float))]
@@ -528,7 +632,7 @@ def phase_metrics(record):
     stages = record.get("stage_samples", {})
     cgroup_averages = [
         stages.get(label, {}).get("average_cgroup_current_mib")
-        for label in ("first_full_search", "repeat_full_search")
+        for label in ("first_full_search", "repeat_full_search", "parallel_search")
     ]
     cgroup_averages = [value for value in cgroup_averages if isinstance(value, (int, float))]
     peak_bytes = maximum("memory_peak_bytes")
@@ -541,19 +645,33 @@ def phase_metrics(record):
     except (ValueError, IndexError):
         pass
     startup_ms = record.get("startup_ms")
+    process_rss = record.get("process_rss_time_series", {})
+    parallel_start = record.get("timeline", {}).get("parallel_search_started_ts")
+    parallel_finish = record.get("timeline", {}).get("parallel_search_finished_ts")
     return {
         "container_startup_ms": startup_ms,
         "cgroup_current_average_mib_during_search": round(statistics.mean(cgroup_averages), 2) if cgroup_averages else None,
         "cgroup_peak_mib": round(peak_bytes / 1024**2, 2) if peak_bytes is not None else None,
         "python_rss_peak_mib": round(maximum("python_rss_bytes") / 1024**2, 2) if maximum("python_rss_bytes") is not None else None,
         "chromium_rss_peak_mib": round(maximum("chromium_rss_bytes") / 1024**2, 2) if maximum("chromium_rss_bytes") is not None else None,
-        "renderer_rss_peak_mib": round(maximum("renderer_rss_bytes") / 1024**2, 2) if maximum("renderer_rss_bytes") is not None else None,
+        "renderer_rss_peak_mib": round(process_rss.get("renderer_rss_peak_bytes") / 1024**2, 2) if isinstance(process_rss.get("renderer_rss_peak_bytes"), (int, float)) else (round(maximum("renderer_rss_bytes") / 1024**2, 2) if maximum("renderer_rss_bytes") is not None else None),
+        "python_rss_peak_mib": round(process_rss.get("python_rss_peak_bytes") / 1024**2, 2) if isinstance(process_rss.get("python_rss_peak_bytes"), (int, float)) else (round(maximum("python_rss_bytes") / 1024**2, 2) if maximum("python_rss_bytes") is not None else None),
+        "chromium_rss_peak_mib": round(process_rss.get("chromium_rss_peak_bytes") / 1024**2, 2) if isinstance(process_rss.get("chromium_rss_peak_bytes"), (int, float)) else (round(maximum("chromium_rss_bytes") / 1024**2, 2) if maximum("chromium_rss_bytes") is not None else None),
+        "process_rss_sample_count": process_rss.get("sample_count"),
         "first_search_duration_ms": duration("first_full_search"),
         "repeat_search_duration_ms": duration("repeat_full_search"),
         "first_search_offers": offers("first_full_search"),
         "repeat_search_offers": offers("repeat_full_search"),
         "first_search_responded_sources": responded("first_full_search"),
         "repeat_search_responded_sources": responded("repeat_full_search"),
+        "parallel_search_wall_duration_ms": round((parallel_finish - parallel_start) * 1000) if isinstance(parallel_start, (int, float)) and isinstance(parallel_finish, (int, float)) else None,
+        "parallel_search_a_duration_ms": duration("parallel_search_a"),
+        "parallel_search_b_duration_ms": duration("parallel_search_b"),
+        "parallel_search_a_offers": offers("parallel_search_a"),
+        "parallel_search_b_offers": offers("parallel_search_b"),
+        "parallel_search_a_responded_sources": responded("parallel_search_a"),
+        "parallel_search_b_responded_sources": responded("parallel_search_b"),
+        "parallel_search_completed_requests": results.get("parallel_search_completed_requests"),
         "oom_events": oom_events if isinstance(oom_events, dict) else None,
         "oom_kill_events": oom_events.get("oom_kill", 0) if isinstance(oom_events, dict) else None,
         "container_restart_count": restart_count,
