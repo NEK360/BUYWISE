@@ -1135,15 +1135,18 @@ async def test_compare_sources_reports_lazy_and_failed_states_without_importing(
 def test_resolve_compare_sources_keeps_registered_lazy_and_failed_sources_active(monkeypatch: pytest.MonkeyPatch) -> None:
     name = "wildberries"
     path = BY_NAME[name].module
+
+    # LazySourceRegistry captures its importer at construction time, so install
+    # the test importer before creating the registry (not after).
+    def broken_import(module_path: str, package: str | None = None):
+        raise ModuleNotFoundError("fixture dependency unavailable")
+    monkeypatch.setattr(source_registry, "_DEFAULT_IMPORTER", broken_import)
     registry = source_registry.LazySourceRegistry({name: path})
     monkeypatch.setattr(server, "SOURCES", registry)
     active, missing = server._resolve_compare_sources([name], None)
     assert active == [name] and missing == []
     assert registry.source_state(name)["status"] == "not_loaded"
 
-    def broken_import(module_path: str, package: str | None = None):
-        raise ModuleNotFoundError("fixture dependency unavailable")
-    monkeypatch.setattr(source_registry, "_DEFAULT_IMPORTER", broken_import)
     with pytest.raises(ModuleNotFoundError):
         registry[name]
     active, missing = server._resolve_compare_sources([name], None)
