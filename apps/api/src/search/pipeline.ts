@@ -101,6 +101,7 @@ export function normalizeSourceOutcomes(raw: unknown): SourceOutcomeInfo[] {
       offersReturned,
       elapsedMs: outcomeNumber(findField(obj, 'elapsed_ms', 'elapsedMs', 'elapsed')),
       errorCode: outcomeString(findField(obj, 'error_code', 'errorCode', 'code') ?? errorObject?.code, 120),
+      reasonCode: outcomeString(findField(obj, 'reason_code', 'reasonCode'), 120),
       errorMessage: outcomeString(findField(obj, 'message', 'error_message', 'errorMessage', 'error', 'detail')),
       retryAfterS: outcomeNumber(findField(obj, 'retry_after_s', 'retryAfterS', 'retry_after')),
       observedAt: outcomeString(findField(obj, 'observed_at', 'observedAt', 'checked_at', 'checkedAt'), 80),
