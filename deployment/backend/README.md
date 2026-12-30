@@ -8,8 +8,13 @@ Dockerfile.backend собирает один контейнер. Публичн�
 - Chromium CDP: 127.0.0.1:9222.
 - VNC и websockify: 127.0.0.1:5900 и 127.0.0.1:6080.
 
-CDP, VNC и MCP не публикуются наружу. Nginx проксирует API и, при включённом
-браузере, отдаёт noVNC по /browser/ только после HTTP Basic Auth.
+В combined-режиме CDP, VNC и MCP не публикуются наружу. Nginx проксирует API
+и, при включённом браузере, отдаёт noVNC по `/browser/` после проверки ticket;
+Basic Auth также действует как альтернативный способ доступа. В отдельном
+`BROWSER_WORKER_ONLY=true` режиме публично доступны только `/healthz`,
+защищённый MCP `/mcp` и защищённые `/browser/*`; CDP, VNC, websockify и локальный
+MCP порт остаются loopback-only. В обоих режимах `/api/internal/*` возвращает
+404 на публичном Nginx.
 
 ## Пользователи и экспериментальный режим Chromium
 
@@ -74,6 +79,11 @@ BROWSER_ACCESS_PASSWORD; не публикуйте его и не вставля
 |---|---|---|
 | MCP_HTTP_AUTH_TOKEN | Аутентификация API → MCP | да |
 | MCP_HTTP_TENANT_ID | Изоляция tenant MCP | приватное значение |
+| MCP_URL | API → MCP endpoint; в combined-режиме `http://127.0.0.1:8000/mcp` | нет |
+| BROWSER_WORKER_ONLY | Отдельный Worker без Node API | нет |
+| BROWSER_PUBLIC_URL | Публичный Worker URL для ticket-редиректа | нет |
+| BROWSER_AUTH_URL | Worker → приватный API verifier | нет |
+| BROWSER_HANDOFF_TOKEN_SECRET | Подпись browser ticket; только API | да |
 | WEB_ORIGINS | Origin фронтенда Hostiman | нет |
 | TRUST_PROXY | Учёт IP за Render proxy | нет |
 | REDIS_URL | Render Key Value для общего гостевого лимита | да |
@@ -85,6 +95,30 @@ BROWSER_ACCESS_PASSWORD; не публикуйте его и не вставля
 MCP_HTTP_AUTH_TOKEN, MCP_HTTP_TENANT_ID, WEB_ORIGINS задаются владельцем
 в Render Dashboard. Redis и HMAC-секрет генерируются/подключаются Blueprint.
 Никогда не коммитьте реальные ключи и пароли.
+
+## Разнесённый API и Browser Worker
+
+Для отдельного Worker используйте `Dockerfile.backend` с
+`BROWSER_WORKER_ONLY=true` и `BROWSER_ENABLED=true`; Node API в этом контейнере
+не запускается. Отдельный API можно собрать через `Dockerfile.api`. API должен
+обращаться к Worker через Streamable HTTP:
+
+- `MCP_URL=https://<worker-host>/mcp`;
+- `MCP_HTTP_AUTH_TOKEN` и `MCP_HTTP_TENANT_ID` совпадают на API и Worker;
+- `BROWSER_PUBLIC_URL=https://<worker-host>` — редирект API к Worker;
+- `BROWSER_AUTH_URL=https://<api-private-host>/api/internal/browser-auth` —
+  Worker проверяет короткоживущий ticket через прямой/private API listener;
+- `BROWSER_HANDOFF_TOKEN_SECRET` задаётся только API (или используется
+  генерируемый в combined-режиме файл ключа).
+
+**Не указывайте публичный URL combined backend Nginx в
+`BROWSER_AUTH_URL`:** этот Nginx намеренно возвращает 404 для
+`/api/internal/*`. Worker должен обращаться к API напрямую по внутреннему
+адресу/сети, а не открывать verifier публично. Секрет подписи ticket не должен
+попадать в Worker или браузерный UID. Значения MCP credentials должны быть
+одинаковыми на обеих службах; не генерируйте их независимо. Состояние job/handoff
+хранится в памяти API-процесса, поэтому для работы ticket нужен один API replica
+(либо отдельно спроектированное общее состояние).
 
 ## Локальная сборка и smoke
 

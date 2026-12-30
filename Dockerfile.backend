@@ -30,6 +30,7 @@ WORKDIR /opt/mcp
 ARG UPSTREAM_MCP_SHA=ea295dab487cdc222bf057e0c08094810056dc77
 COPY patches/upstream-currency-provenance.patch /tmp/upstream-currency-provenance.patch
 COPY patches/upstream-currency-provenance.base-sha /tmp/upstream-currency-provenance.base-sha
+COPY patches/upstream-browser-worker-http-auth.patch /tmp/upstream-browser-worker-http-auth.patch
 COPY deployment/backend/apply-preview-browser-handoff.py /tmp/apply-preview-browser-handoff.py
 COPY deployment/backend/apply-browser-worker-optimizations.py /tmp/apply-browser-worker-optimizations.py
 RUN apt-get update \
@@ -44,10 +45,14 @@ RUN apt-get update \
  && test "$(git rev-parse HEAD)" = "$UPSTREAM_MCP_SHA" \
  && patch_sha="$(sha256sum /tmp/upstream-currency-provenance.patch | cut -d ' ' -f 1)" \
  && test "$patch_sha" = "7a12137ba5a93f72562da56faf044929965fd5e9dcf6118fa4b74585fa4e1dc8" \
+ && auth_patch_sha="$(sha256sum /tmp/upstream-browser-worker-http-auth.patch | cut -d ' ' -f 1)" \
+ && test "$auth_patch_sha" = "ddbb9ea38c868d47f93d13b5104e1e325c2de54ab1c4c8822c7a927ae9beef14" \
  && git apply --check /tmp/upstream-currency-provenance.patch \
  && git apply /tmp/upstream-currency-provenance.patch \
  && python /tmp/apply-preview-browser-handoff.py /opt/mcp \
  && python /tmp/apply-browser-worker-optimizations.py /opt/mcp \
+ && git apply --check /tmp/upstream-browser-worker-http-auth.patch \
+ && git apply /tmp/upstream-browser-worker-http-auth.patch \
  && git diff --check \
  && uv sync --all-packages --locked --no-dev
 FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
