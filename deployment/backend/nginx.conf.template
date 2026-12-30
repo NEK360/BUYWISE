@@ -29,8 +29,12 @@ http {
     client_max_body_size 3m;
 
     # The internal browser-auth subrequest is proxied directly to Node.
-    # Never expose the verifier as a public API route.
+    # Never expose the verifier (or any other internal API route) publicly.
+    # The exact route is kept explicit; the prefix also closes trailing-path
+    # and future internal-route variants.
+    location = /api/internal { return 404; }
     location = /api/internal/browser-auth { return 404; }
+    location ^~ /api/internal/ { return 404; }
 
     include /run/buywise/browser-locations.conf;
 

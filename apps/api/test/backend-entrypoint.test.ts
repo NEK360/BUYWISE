@@ -298,3 +298,18 @@ browser_process_exited xvfb "$child_pid" process_exited
   assert.equal(parsed.exit_code, '143');
   assert.equal(parsed.reason, 'process_exited');
 });
+
+test('public Nginx templates keep the internal verifier private and bind ticket exchange to its URL', async () => {
+  const backendRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../deployment/backend');
+  const normal = await readFile(resolve(backendRoot, 'nginx.conf.template'), 'utf8');
+  const worker = await readFile(resolve(backendRoot, 'nginx-browser-worker.conf.template'), 'utf8');
+  for (const template of [normal, worker]) {
+    assert.match(template, /location = \/api\/internal\/browser-auth \{ return 404; \}/);
+    assert.match(template, /location = \/api\/internal \{ return 404; \}/);
+    assert.match(template, /location \^~ \/api\/internal\/ \{ return 404; \}/);
+  }
+  assert.match(worker, /location = \/_browser_ticket_auth \{[\s\S]*?proxy_set_header Authorization "";/);
+  assert.match(worker, /proxy_set_header X-Original-URI \$request_uri;/);
+  assert.doesNotMatch(worker, /Set-Cookie "buywise_browser_access=\$arg_ticket[^\n]*always/);
+  assert.match(worker, /location = \/mcp \{[\s\S]*?proxy_set_header X-MCP-Tenant \$http_x_mcp_tenant;/);
+});

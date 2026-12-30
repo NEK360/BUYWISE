@@ -24,7 +24,15 @@ services:
         value: info
       - key: BROWSER_ENABLED
         value: "true"
+      # Combined preview runtime. A separate Worker must use the explicit
+      # split-service settings documented in deployment/backend/README.md.
+      - key: BROWSER_WORKER_ONLY
+        value: "false"
+      - key: MCP_URL
+        value: http://127.0.0.1:8000/mcp
       - key: BROWSER_ACCESS_PASSWORD
+        generateValue: true
+      - key: BROWSER_HANDOFF_TOKEN_SECRET
         generateValue: true
       - key: CHROME_CDP_HOST
         value: 127.0.0.1

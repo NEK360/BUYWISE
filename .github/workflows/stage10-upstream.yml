@@ -6,6 +6,7 @@ on:
     paths:
       - "patches/upstream-currency-provenance.patch"
       - "patches/upstream-currency-provenance.base-sha"
+      - "patches/upstream-browser-worker-http-auth.patch"
       - "deployment/backend/apply-preview-browser-handoff.py"
       - "deployment/backend/apply-browser-worker-optimizations.py"
       - ".github/workflows/stage10-upstream.yml"
@@ -20,6 +21,7 @@ on:
     paths:
       - "patches/upstream-currency-provenance.patch"
       - "patches/upstream-currency-provenance.base-sha"
+      - "patches/upstream-browser-worker-http-auth.patch"
       - "deployment/backend/apply-preview-browser-handoff.py"
       - "deployment/backend/apply-browser-worker-optimizations.py"
       - ".github/workflows/stage10-upstream.yml"
@@ -110,6 +112,16 @@ jobs:
           git -C upstream diff --check
           python "$GITHUB_WORKSPACE/deployment/backend/apply-preview-browser-handoff.py" "$GITHUB_WORKSPACE/upstream"
           python "$GITHUB_WORKSPACE/deployment/backend/apply-browser-worker-optimizations.py" "$GITHUB_WORKSPACE/upstream"
+          auth_patch="$GITHUB_WORKSPACE/patches/upstream-browser-worker-http-auth.patch"
+          test -s "$auth_patch"
+          actual_auth_sha="$(sha256sum "$auth_patch" | awk '{print $1}')"
+          expected_auth_sha="ddbb9ea38c868d47f93d13b5104e1e325c2de54ab1c4c8822c7a927ae9beef14"
+          if [[ "$actual_auth_sha" != "$expected_auth_sha" ]]; then
+            echo "Browser-worker HTTP authentication patch checksum mismatch: $actual_auth_sha" >&2
+            exit 1
+          fi
+          git -C upstream apply --check "$auth_patch"
+          git -C upstream apply "$auth_patch"
           git -C upstream diff --check
           printf '%s\n' "$changes"
           echo "Applied unchanged Stage 10.4 patch $actual_patch_sha to upstream $actual"
@@ -140,6 +152,17 @@ jobs:
           python -c 'import sys; assert sys.version_info[:2] == (3, 12), sys.version'
           uv --version
           uv sync --all-packages --locked
+
+      - name: Run MCP HTTP authentication and CORS boundary regressions
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --signal=INT --kill-after=15s 5m uv run pytest -q \
+            packages/mcp-core/tests/test_http_runtime.py \
+            packages/mcp-core/tests/test_http_cors.py \
+            packages/mcp-core/tests/test_compose_runtime.py \
+            packages/mcp-core/tests/test_runtime.py
 
       - name: Re-run previously failing search/card/review regression in isolation
         working-directory: upstream
