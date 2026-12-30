@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+TICKET_PUBLIC_KEY_B64="$(openssl genpkey -algorithm ed25519 -outform DER | openssl pkey -pubout -inform DER -outform DER | base64 -w0)"
 
 IMAGE="buywise-browser-worker-only-benchmark"
 MCP_TOKEN="buywise-ci-worker-benchmark-token"
@@ -77,7 +78,8 @@ for limit in 4 6 8; do
     -e "WEB_ORIGINS=https://benchmark.invalid" \
     -e "BROWSER_ENABLED=true" \
     -e "BROWSER_WORKER_ONLY=true" \
-    -e "BROWSER_AUTH_URL=http://host.docker.internal:$AUTH_PORT/api/internal/browser-auth" \
+    -e "BROWSER_TICKET_PUBLIC_KEY_B64=$TICKET_PUBLIC_KEY_B64" \
+    -e "BROWSER_TICKET_AUDIENCE=https://benchmark.invalid" \
     -e "CHROME_RENDERER_PROCESS_LIMIT=1" \
     -e "BUYWISE_MAX_CONCURRENT_SOURCES=$limit" \
     -e "MARKETPLACE_SOURCES=wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,plati,ggsel,wmcentre,funpay,playerok" \

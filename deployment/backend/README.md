@@ -148,3 +148,89 @@ managers.
 При локальном запуске без BROWSER_ENABLED=true браузерный runtime отключён.
 Включать экспериментальный no-sandbox runtime следует только на хосте, где
 контейнерный supervisor может создавать пользователей и сбрасывать UID.
+
+## Split deployment: Render API + MWS Browser Worker (ticket contract)
+
+Scope: this section documents the **source** contract only. It does not change
+any Render service, environment variable, DNS record, firewall rule or MWS host.
+
+### Why `BROWSER_AUTH_URL` is no longer used
+
+The previous contract had the Worker call `BROWSER_AUTH_URL`
+(`/api/internal/browser-auth` on the API). That route is intentionally private:
+the public combined Nginx answers `/api/internal/*` with 404, and the MWS VM is
+not on Render's private network. Pointing the Worker at the public Render URL
+therefore fails, and publishing the route would expose an internal verifier.
+The verifier also depends on the API's in-memory `JobStore`, so it cannot run on
+the Worker without a different ticket design.
+
+### Chosen design: Ed25519 tickets verified locally on the Worker
+
+```text
+Render API (signs)                         MWS Worker (verifies)
+GET /api/search/jobs/:id/browser-access
+  -> 302 https://<worker>/browser/access?ticket=v2.<payload>.<sig>
+                                           Nginx /browser/access
+                                             auth_request -> 127.0.0.1:3002/ticket
+                                               (verify sig, aud, exp; consume jti once)
+                                           Set-Cookie buywise_browser_access (HttpOnly)
+                                           302 /browser/vnc.html
+                                           /browser/* auth_request -> 127.0.0.1:3002/session
+                                               (verify sig, aud, exp; no consume)
+```
+
+* Ticket = `v2.` + base64url(JSON claims) + `.` + base64url(Ed25519 signature).
+  Claims: `iss=buywise-api`, `aud` = Worker origin, `kid` = key fingerprint,
+  `sub` = job id, `iat`, `exp` (ms), `jti` (random, single use at exchange).
+* Lifetime ≤ 5 minutes and never beyond the earliest live upstream handoff expiry.
+* Only the **public** key is on the Worker. The private key lives only on Render
+  as `BROWSER_TICKET_PRIVATE_KEY_B64`. `BROWSER_HANDOFF_TOKEN_SECRET` is not used
+  and is not sent to the Worker.
+* The verifier listens on `127.0.0.1:3002` only. Nothing is published, and the
+  Worker exposes no new public route.
+* Combined mode is unchanged: without `BROWSER_PUBLIC_URL` the API still issues
+  the HMAC cookie and `/api/internal/browser-auth` stays protected (404 publicly).
+
+### Trade-offs (accepted)
+
+* Job cancellation or a restart of the API does not revoke an already issued
+  ticket before its ≤5-minute expiry. The upstream retained page on the Worker
+  still expires on its own handoff timer.
+* The `jti` registry is in-memory on the Worker. A Worker restart clears it; the
+  retained browser state is lost in the same restart, so no usable page survives.
+* Cookie `Max-Age` is fixed at 300 seconds in Nginx; a shorter ticket simply fails
+  verification after its own expiry.
+* Nginx `limit_req` on `/browser/access` is keyed by the Caddy proxy address, so
+  it is a global burst cap for the single operator page, not per-user.
+
+### Environment variables
+
+| Service | Variable | Value | Secret |
+|---|---|---|---|
+| Render API | `BROWSER_PUBLIC_URL` | `https://browser-worker.buy-wise.ru` (no path) | no |
+| Render API | `BROWSER_TICKET_PRIVATE_KEY_B64` | base64 PKCS#8 DER of the Ed25519 private key, one line | **yes** |
+| MWS Worker | `BROWSER_TICKET_PUBLIC_KEY_B64` | base64 SPKI DER of the matching public key, one line | no |
+| MWS Worker | `BROWSER_TICKET_AUDIENCE` | `https://browser-worker.buy-wise.ru` (must equal the API's `BROWSER_PUBLIC_URL` origin) | no |
+| MWS Worker | `BROWSER_WORKER_ONLY` | `true` | no |
+| MWS Worker | `BROWSER_ENABLED` | `true` | no |
+
+Generate a key pair once (store the private value only in the Render secret store):
+
+```bash
+openssl genpkey -algorithm ed25519 -outform DER | base64 -w0 > ticket-private.b64   # Render
+openssl pkey -pubout -inform DER -outform DER < <(base64 -d ticket-private.b64) | base64 -w0   # MWS
+```
+
+Delete local `ticket-private.b64` after the Render secret is saved. Do not commit it.
+Rotation: generate a new pair, deploy the new public key to the Worker first, then
+switch the Render private key. Tickets signed by the old key fail with `key_id`
+after the switch; they expire within 5 minutes anyway.
+
+### Verification
+
+`apps/api/test/browser-ticket.test.ts` covers valid, wrong-key, tampered, wrong
+audience, expired, future-issued, over-long lifetime, malformed, wrong-issuer,
+replayed exchange, registry capacity, and the verifier HTTP surface (405/404,
+exchange path and duplicate-parameter rejection). `apps/api/test/browser-worker-split.test.ts`
+checks the Nginx, supervisor, Compose and CI contract. These are offline tests;
+they are not a substitute for a controlled MWS check.

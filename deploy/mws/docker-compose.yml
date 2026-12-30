@@ -10,7 +10,10 @@ services:
       PORT: "10000"
       BROWSER_ENABLED: "true"
       BROWSER_WORKER_ONLY: "true"
-      BROWSER_AUTH_URL: ${BROWSER_AUTH_URL:?Set BROWSER_AUTH_URL to the HTTPS BUYWISE API browser-auth endpoint}
+      # Ed25519 PUBLIC key (base64 SPKI DER) and the Worker's public https origin.
+      # The matching private key exists only on the Render API. See README.
+      BROWSER_TICKET_PUBLIC_KEY_B64: ${BROWSER_TICKET_PUBLIC_KEY_B64:?Set BROWSER_TICKET_PUBLIC_KEY_B64 to the base64 SPKI DER of the API ticket-signing public key}
+      BROWSER_TICKET_AUDIENCE: ${BROWSER_TICKET_AUDIENCE:?Set BROWSER_TICKET_AUDIENCE to the public https origin of this Worker, e.g. https://browser-worker.buy-wise.ru}
       MCP_HTTP_AUTH_TOKEN: ${MCP_HTTP_AUTH_TOKEN:?Set MCP_HTTP_AUTH_TOKEN to the same token configured for the BUYWISE API}
       MCP_HTTP_TENANT_ID: ${MCP_HTTP_TENANT_ID:?Set MCP_HTTP_TENANT_ID to the same tenant configured for the BUYWISE API}
       MCP_TRANSPORT: http

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+TICKET_PUBLIC_KEY_B64="$(openssl genpkey -algorithm ed25519 -outform DER | openssl pkey -pubout -inform DER -outform DER | base64 -w0)"
 
 BASE_DIR="${1:?usage: $0 BASE_DIR OPTIMIZED_DIR}"
 OPT_DIR="${2:?usage: $0 BASE_DIR OPTIMIZED_DIR}"
@@ -119,7 +120,8 @@ run_one() {
     -e WEB_ORIGINS=https://benchmark.invalid \
     -e BROWSER_ENABLED=true \
     -e BROWSER_WORKER_ONLY=true \
-    -e BROWSER_AUTH_URL="http://host.docker.internal:$AUTH_PORT/api/internal/browser-auth" \
+    -e BROWSER_TICKET_PUBLIC_KEY_B64="$TICKET_PUBLIC_KEY_B64" \
+    -e BROWSER_TICKET_AUDIENCE=https://benchmark.invalid \
     -e CHROME_HEADLESS=0 \
     -e CHROME_RENDERER_PROCESS_LIMIT="$RENDERER_LIMIT" \
     -e CHROME_ISOLATE_CONTEXTS=true \

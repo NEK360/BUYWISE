@@ -20,14 +20,14 @@ MWS VM (buywise-network / buywise-subnet; 10.10.0.0/24)
       persistent Chrome profile volume
 ```
 
-This topology is a design proposal. The existing API-to-Worker connection is **not configured**. Worker Nginx forwards MCP requests to its local MCP server, preserving Bearer and tenant headers. Browser access tickets are checked against the existing API endpoint supplied as `BROWSER_AUTH_URL`.
+This topology is a design proposal. The existing API-to-Worker connection is **not configured**. Worker Nginx forwards MCP requests to its local MCP server, preserving Bearer and tenant headers. Browser access tickets are Ed25519-signed by the API and verified **locally** by a loopback verifier on this Worker (`127.0.0.1:3002`) using only the public key. See `deployment/backend/README.md`, section "Split deployment".
 
 **Later API cutover, not part of this branch:** configure the Render API with `MCP_URL=https://<worker-host>/mcp`, the matching `MCP_HTTP_AUTH_TOKEN` and `MCP_HTTP_TENANT_ID`, and `BROWSER_PUBLIC_URL=https://<worker-host>`; disable its local browser runtime. The current entrypoint still launches its own MCP process when the API is configured to a remote MCP URL, so this idle local process/lifecycle must be addressed in a separately reviewed cutover. No Render variables are changed here.
 
 ## Existing Worker audit
 
 - `Dockerfile.backend` already installs Chromium, Xvfb, x11vnc, noVNC, websockify, Nginx and `dumb-init`; Python 3.12 MCP dependencies and patches are built into the same image. No new Dockerfile is needed.
-- `BROWSER_ENABLED=true` starts the browser stack. `BROWSER_WORKER_ONLY=true` omits Node API but keeps MCP and browser. `BROWSER_AUTH_URL` is mandatory in this mode.
+- `BROWSER_ENABLED=true` starts the browser stack. `BROWSER_WORKER_ONLY=true` omits Node API but keeps MCP and browser. `BROWSER_TICKET_PUBLIC_KEY_B64` and `BROWSER_TICKET_AUDIENCE` are mandatory in this mode. `BROWSER_AUTH_URL` is no longer used.
 - Supervisor keeps API/MCP and browser in separate Linux UIDs; browser gets a clean environment, private Xauthority and profile. It starts headed Chromium, waits for loopback CDP `/json/version`, then asks the existing connector to attach. Loss of Chromium, Xvfb, VNC bridge, MCP or Nginx causes Worker exit; Docker restarts the container rather than allowing a hidden in-process fallback.
 - `dumb-init` is PID 1. Supervisor traps SIGTERM/SIGINT, signals children, waits up to 10 seconds, then kills leftovers. Compose gives the Worker a 30-second stop grace period.
 - MCP client in `apps/api/src/mcp.ts` uses Streamable HTTP and sends `Authorization: Bearer` plus `X-MCP-Tenant`; API MCP call gate defaults to two concurrent calls. This is separate from the upstream source/browser admission and semaphore queues. This deployment does not change `source_slot()`, source routing/grouping, the 49-source registry, renderer limit or source concurrency defaults.
@@ -94,7 +94,7 @@ cp deploy/mws/.env.example deploy/mws/.env
 chmod 600 deploy/mws/.env
 ```
 
-Required values: `BUYWISE_WORKER_SHA` (exact 40-char checked-out source SHA), `BROWSER_WORKER_PUBLIC_HOST` (public DNS name), `BROWSER_AUTH_URL` (HTTPS API browser-auth endpoint), `MCP_HTTP_AUTH_TOKEN` and `MCP_HTTP_TENANT_ID` (must match the API when cutover is approved). Optional `MWS_HTTP_PORT` and `MWS_HTTPS_PORT` default to 80 and 443. Do not invent token/tenant values or copy Render secrets into Git. Use separately managed secrets and coordinate the exact matching API values during the later cutover. The example contains placeholders only.
+Required values: `BUYWISE_WORKER_SHA` (exact 40-char checked-out source SHA), `BROWSER_WORKER_PUBLIC_HOST` (public DNS name), `BROWSER_TICKET_PUBLIC_KEY_B64` (public half of the API ticket key), `BROWSER_TICKET_AUDIENCE` (this Worker's `https://` origin), `MCP_HTTP_AUTH_TOKEN` and `MCP_HTTP_TENANT_ID` (must match the API when cutover is approved). Optional `MWS_HTTP_PORT` and `MWS_HTTPS_PORT` default to 80 and 443. Do not invent token/tenant values or copy Render secrets into Git. Use separately managed secrets and coordinate the exact matching API values during the later cutover. The example contains placeholders only.
 
 Avoid plain `docker compose config` in a recorded terminal because expanded output contains secrets. Scripts use `config --quiet`.
 
@@ -155,3 +155,54 @@ If outbound TCP 22 is not permitted, use an owner-approved GitHub access method 
 
 Ubuntu 26.04 is listed by Docker's current official Ubuntu install guide as supported. Caddy automatic TLS requires correct public DNS and inbound 80/443 ([Caddy Automatic HTTPS](https://caddyserver.com/docs/automatic-https)). No VM or public IP has been checked. The GitHub Actions smoke workflow builds and runs this exact existing Worker image, verifies Worker health (Chromium/CDP/Xvfb/VNC/websockify/MCP), TLS edge, authenticated MCP tool listing, rejection of invalid credentials, SIGTERM exit, restart recovery and absence of the MCP token from container logs. It does not execute search tools. A successful CI smoke is not a replacement for the first controlled check on the 4 GiB VM.
 
+
+## Environment tables (exact)
+
+### Render API (`buywise-api`) — changes required only at the cutover, not by this PR
+
+| Variable | Required for split | Value / source | Secret |
+|---|---|---|---|
+| `BROWSER_ENABLED` | must be `false` after cutover (Worker owns the browser) | `false` | no |
+| `BROWSER_WORKER_ONLY` | not used by the API service | unset | no |
+| `MCP_URL` | yes | `https://browser-worker.buy-wise.ru/mcp` | no |
+| `MCP_HTTP_AUTH_TOKEN` | yes | same value as Worker | **yes** |
+| `MCP_HTTP_TENANT_ID` | yes | same value as Worker | yes |
+| `BROWSER_PUBLIC_URL` | yes | `https://browser-worker.buy-wise.ru` | no |
+| `BROWSER_TICKET_PRIVATE_KEY_B64` | yes | Ed25519 PKCS#8 DER, base64, one line | **yes** |
+| `BROWSER_HANDOFF_TOKEN_SECRET` | not required in split (HMAC path unused) | keep unset on the split API | yes |
+| `WEB_ORIGINS`, `REDIS_URL`, `GUEST_QUOTA_HMAC_SECRET`, … | unchanged | existing values | per existing policy |
+
+### MWS Browser Worker (`deploy/mws/.env`)
+
+| Variable | Value | Secret |
+|---|---|---|
+| `BUYWISE_WORKER_SHA` | exact 40-char SHA checked out at `/opt/buywise/src` | no |
+| `BROWSER_WORKER_PUBLIC_HOST` | DNS name A-record to the VM (`browser-worker.buy-wise.ru`) | no |
+| `BROWSER_TICKET_PUBLIC_KEY_B64` | matching SPKI DER public key, base64, one line | no |
+| `BROWSER_TICKET_AUDIENCE` | `https://browser-worker.buy-wise.ru` | no |
+| `MCP_HTTP_AUTH_TOKEN` | same as Render API | **yes** |
+| `MCP_HTTP_TENANT_ID` | same as Render API | yes |
+| `MWS_HTTP_PORT` / `MWS_HTTPS_PORT` | `80` / `443` (defaults) | no |
+
+## Deployment order (future, after separate approval)
+
+1. Merge only after review and green CI; no merge is performed by this branch.
+2. Generate the Ed25519 pair locally; store the private value in the Render secret store only.
+3. Prepare the MWS VM and `.env` with the **public** key and audience (Worker first, so it can verify before the API signs).
+4. Deploy the Worker at the exact SHA; confirm `/healthz`, authenticated `/mcp` tool listing, and that `/browser/access` without a ticket returns 401.
+5. Only then set Render `BROWSER_PUBLIC_URL`, `BROWSER_TICKET_PRIVATE_KEY_B64`, `MCP_URL`, and the MCP token/tenant. Keep the old Render values recorded for rollback.
+6. Run one controlled search that requires a human check; complete it manually in the Worker window.
+
+## Rollback plan
+
+* **Worker:** `.env` back to the previous approved `BUYWISE_WORKER_SHA`, detach-checkout that SHA, run `deploy.sh` again. Keep the previous image until the window closes.
+* **API:** restore the previous Render env values (remove `BROWSER_PUBLIC_URL` and `MCP_URL` to return to the local runtime, restore `BROWSER_ENABLED`). Unset `BROWSER_TICKET_PRIVATE_KEY_B64` to immediately stop issuing split tickets; the browser-access route then returns 503 `browser_handoff_not_configured` instead of issuing an unverifiable ticket.
+* **Key compromise:** unset the Render private key, generate a new pair, deploy the new public key to the Worker, then set the new private key on Render. Restart the Worker to clear its in-memory `jti` registry.
+* Rollback never requires a public exposure of `/api/internal/*`.
+
+## Remaining actions that need MWS or Render access (not performed here)
+
+* Confirm VM `vm-buywise-worker-02`, public DNS for `browser-worker.buy-wise.ru`, firewall (80/443 public only), and SSH allowlist.
+* Generate and store the ticket key pair; set the Render private key and the Worker public key.
+* Run `deploy.sh` on the VM and the smoke checks on the real host (none were run here).
+* Verify the MCP bearer/tenant gate on the Worker. The ASGI 401/403 boundary is in PR #36 and is **not** on this branch.
