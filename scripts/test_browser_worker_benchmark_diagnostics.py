@@ -376,6 +376,21 @@ class RuntimeProcessDiscoveryTests(unittest.TestCase):
         self.assertFalse(v["ok"])
         self.assertIn("mcp_environ_unreadable", v["error_codes"])
 
+    def test_probe_target_that_is_not_python_fails(self):
+        probe = _full_probe(5, 16)
+        probe.update({"error": "mcp_process_not_python", "exe": "sh"})
+        v = diag.verify_native_runtime("baseline", _startup_log(5), probe, None)
+        self.assertFalse(v["ok"])
+        self.assertIn("mcp_process_not_python", v["error_codes"])
+
+    def test_environ_unreadable_is_reported_as_code_not_as_unknown_pass(self):
+        v = diag.verify_native_runtime("baseline", _startup_log(5),
+                                       _full_probe(5, None, override=None, readable=False,
+                                                   error="mcp_environ_unreadable"), None)
+        self.assertFalse(v["ok"])
+        self.assertIn("mcp_environ_unreadable", v["error_codes"])
+        self.assertIsNone(v["runtime_concurrency"]["observed"])
+
     def test_missing_pid_in_probe_fails(self):
         v = diag.verify_native_runtime("baseline", _startup_log(5),
                                        {"pid": None, "alive": False, "environ_readable": False,

@@ -386,9 +386,22 @@ PY
     BENCH_MCP_TOKEN="$MCP_TOKEN" python3 "$DIAG_SCRIPT" redact-file --in "$startup_raw" --out "$LOG_DIR/$mode-$rep-startup.log" --secret-env BENCH_MCP_TOKEN
     rm -f "$startup_raw"
     echo "MCP_PID_FROM_STARTUP_LOG mode=$mode replicate=$rep pid=${mcp_pid:-none}" | tee -a "$log"
+    # The MCP process runs as the unprivileged app uid (entrypoint setpriv), while docker exec
+    # defaults to root. Root without CAP_SYS_PTRACE cannot read another uid's /proc/PID/environ,
+    # so the probe runs as the MCP process's own real uid/gid (read from /proc/PID/status, which
+    # is world-readable). It still fails closed if environ is unreadable.
+    mcp_uid=""; mcp_gid=""
+    if [ -n "$mcp_pid" ]; then
+      read -r mcp_uid mcp_gid <<<"$(docker exec "$name" sh -c "awk '/^Uid:/{u=\$2} /^Gid:/{g=\$2} END{print u, g}' /proc/$mcp_pid/status" 2>>"$log" || true)"
+    fi
+    case "${mcp_uid:-x}" in ''|*[!0-9]*) mcp_uid="" ;; esac
+    case "${mcp_gid:-x}" in ''|*[!0-9]*) mcp_gid="" ;; esac
+    echo "MCP_PROCESS_IDENTITY mode=$mode replicate=$rep uid=${mcp_uid:-unknown} gid=${mcp_gid:-unknown}" | tee -a "$log"
+    probe_user=()
+    if [ -n "$mcp_uid" ] && [ -n "$mcp_gid" ]; then probe_user=(-u "$mcp_uid:$mcp_gid"); fi
     # Runtime probe inside the same container. It reads /proc/<pid>/environ of THAT PID and
     # evaluates _configured_source_concurrency() with it. Prints only integers/booleans/codes.
-    docker exec -i -e EXPECT_MCP_PID="$mcp_pid" "$name" /opt/mcp/.venv/bin/python - <<'PY' | tee -a "$log" || true
+    docker exec -i ${probe_user[@]+"${probe_user[@]}"} -e EXPECT_MCP_PID="$mcp_pid" "$name" /opt/mcp/.venv/bin/python - <<'PY' | tee -a "$log" || true
 import json, os, subprocess
 PROBE_PYTHON = "/opt/mcp/.venv/bin/python"
 out = {"pid": None, "alive": False, "environ_readable": False, "error": None,
@@ -399,6 +412,7 @@ if not pid_text.isdigit():
 else:
     pid = int(pid_text)
     out["pid"] = pid
+    out["probe_uid"] = os.getuid()
     try:
         stat = open(f"/proc/{pid}/stat", encoding="utf-8").read()
         state = stat.rsplit(")", 1)[1].split()[0]
@@ -408,6 +422,17 @@ else:
     if not out["alive"]:
         out["error"] = "mcp_process_not_alive"
     else:
+        try:
+            out["process_uid"] = int(next(l.split()[1] for l in open(f"/proc/{pid}/status", encoding="utf-8") if l.startswith("Uid:")))
+        except (OSError, StopIteration, ValueError, IndexError):
+            out["process_uid"] = None
+        try:
+            out["exe"] = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+        except OSError:
+            out["exe"] = None
+        if not (isinstance(out["exe"], str) and out["exe"].startswith("python")):
+            out["error"] = "mcp_process_not_python"
+    if out["alive"] and out["error"] is None:
         raw = None
         try:
             raw = open(f"/proc/{pid}/environ", "rb").read()

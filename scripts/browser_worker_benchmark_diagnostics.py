@@ -254,6 +254,7 @@ PROBE_ERROR_CODES = (
     "mcp_pid_not_provided",
     "mcp_process_not_alive",
     "mcp_environ_unreadable",
+    "mcp_process_not_python",
     "concurrency_evaluation_failed",
 )
 
