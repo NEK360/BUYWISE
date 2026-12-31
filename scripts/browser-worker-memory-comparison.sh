@@ -6,7 +6,7 @@ BASE_DIR="${1:?usage: $0 BASE_DIR OPTIMIZED_DIR}"
 OPT_DIR="${2:?usage: $0 BASE_DIR OPTIMIZED_DIR}"
 BASE_SHA="$(git -C "$BASE_DIR" rev-parse HEAD)"
 OPT_SHA="$(git -C "$OPT_DIR" rev-parse HEAD)"
-DIAG_SCRIPT="$OPT_DIR/scripts/browser_worker_benchmark_diagnostics.py"
+DIAG_SCRIPT="${HARNESS_DIR:-$OPT_DIR}/scripts/browser_worker_benchmark_diagnostics.py"
 RUN_TAG="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
 BASE_IMAGE="buywise-ram-baseline:$RUN_TAG"
 OPT_IMAGE="buywise-ram-optimized:$RUN_TAG"
@@ -26,7 +26,34 @@ OPT_SOURCE_CONCURRENCY_OVERRIDE=4
 # patch (applied by Dockerfile.backend), so their native defaults are both 4. This run
 # therefore compares 16 vs 4 by explicit override and is NOT a native-default comparison;
 # it must not be cited as evidence of stock-version memory differences.
-EXPERIMENT_KIND="explicit_concurrency_override_comparison"
+BENCHMARK_MODE="${BENCHMARK_MODE:-explicit_override}"
+case "$BENCHMARK_MODE" in
+  explicit_override)
+    # Explicit concurrency override comparison (original experiment): 16 vs 4 forced by env.
+    EXPERIMENT_KIND="explicit_concurrency_override_comparison"
+    NATIVE_DEFAULT_COMPARISON=false
+    BASE_OVERRIDE_DISPLAY="$BASE_SOURCE_CONCURRENCY_OVERRIDE"
+    OPT_OVERRIDE_DISPLAY="$OPT_SOURCE_CONCURRENCY_OVERRIDE"
+    BASE_EXPECTED_CONCURRENCY="$BASE_SOURCE_CONCURRENCY_OVERRIDE"
+    OPT_EXPECTED_CONCURRENCY="$OPT_SOURCE_CONCURRENCY_OVERRIDE"
+    SOURCE_CONCURRENCY_MODE="explicit_override"
+    ;;
+  native_default)
+    # Native-default comparison: BUYWISE_MAX_CONCURRENT_SOURCES is passed to NO container.
+    # Expected native defaults: baseline dc3e664 = upstream 16 (unpatched); optimized 1e192ab = patched 4.
+    EXPERIMENT_KIND="native_default_comparison"
+    NATIVE_DEFAULT_COMPARISON=true
+    BASE_OVERRIDE_DISPLAY=none
+    OPT_OVERRIDE_DISPLAY=none
+    BASE_EXPECTED_CONCURRENCY=16
+    OPT_EXPECTED_CONCURRENCY=4
+    SOURCE_CONCURRENCY_MODE="native_default"
+    ;;
+  *)
+    echo "ERROR: BENCHMARK_MODE must be explicit_override or native_default (got '$BENCHMARK_MODE')" >&2
+    exit 2
+    ;;
+esac
 # f512b6e requires BROWSER_AUTH_URL in browser-worker mode; it is only the proxy target of
 # the old browser-auth routes (/_browser_auth, /_browser_ticket_auth). The optimized Worker
 # does not read it. Benchmark-only closed loopback port: no request in this benchmark uses
@@ -43,11 +70,11 @@ RSS_MONITOR_NAME=""
 FAILED=0
 
 mkdir -p "$LOG_DIR"
-printf 'BASE_SHA=%s\nOPTIMIZED_SHA=%s\nQUERY=%s\nSOURCES=%s\nSOURCE_CONCURRENCY_MODE=explicit_override\nBASE_SOURCE_CONCURRENCY_OVERRIDE=%s\nOPTIMIZED_SOURCE_CONCURRENCY_OVERRIDE=%s\nSOURCE_TIMEOUT=%s\nMEMORY_LIMIT=%s\nCPU_LIMIT=%s\nRENDERER_LIMIT=%s\n' \
-  "$BASE_SHA" "$OPT_SHA" "$QUERY" "$SOURCES" "$BASE_SOURCE_CONCURRENCY_OVERRIDE" "$OPT_SOURCE_CONCURRENCY_OVERRIDE" "$SOURCE_TIMEOUT" "$MEMORY_LIMIT" "$CPU_LIMIT" "$RENDERER_LIMIT" | tee "$LOG_DIR/experiment.txt"
+printf 'BASE_SHA=%s\nOPTIMIZED_SHA=%s\nQUERY=%s\nSOURCES=%s\nSOURCE_CONCURRENCY_MODE=%s\nBASE_SOURCE_CONCURRENCY_OVERRIDE=%s\nOPTIMIZED_SOURCE_CONCURRENCY_OVERRIDE=%s\nSOURCE_TIMEOUT=%s\nMEMORY_LIMIT=%s\nCPU_LIMIT=%s\nRENDERER_LIMIT=%s\n' \
+  "$BASE_SHA" "$OPT_SHA" "$QUERY" "$SOURCES" "$SOURCE_CONCURRENCY_MODE" "$BASE_OVERRIDE_DISPLAY" "$OPT_OVERRIDE_DISPLAY" "$SOURCE_TIMEOUT" "$MEMORY_LIMIT" "$CPU_LIMIT" "$RENDERER_LIMIT" | tee "$LOG_DIR/experiment.txt"
 {
   echo "EXPERIMENT_KIND=$EXPERIMENT_KIND"
-  echo "NATIVE_DEFAULT_COMPARISON=false"
+  echo "NATIVE_DEFAULT_COMPARISON=$NATIVE_DEFAULT_COMPARISON"
   echo "BASE_BROWSER_AUTH_URL=$BASE_BROWSER_AUTH_URL (benchmark-only; baseline contract requires a value; not contacted by this benchmark)"
   echo "UPSTREAM_NATIVE_SOURCE_CONCURRENCY_REFERENCE=$UPSTREAM_NATIVE_SOURCE_CONCURRENCY_REFERENCE (upstream ea295dab; not built by this experiment)"
 } | tee -a "$LOG_DIR/experiment.txt"
@@ -86,9 +113,15 @@ OPT_NATIVE_DEFAULT="$(read_source_default "$OPT_IMAGE")"
 {
   echo "BASE_NATIVE_SOURCE_CONCURRENCY_DEFAULT=$BASE_NATIVE_DEFAULT"
   echo "OPTIMIZED_NATIVE_SOURCE_CONCURRENCY_DEFAULT=$OPT_NATIVE_DEFAULT"
-  echo "BASE_EXPLICIT_SOURCE_CONCURRENCY_OVERRIDE=$BASE_SOURCE_CONCURRENCY_OVERRIDE"
-  echo "OPTIMIZED_EXPLICIT_SOURCE_CONCURRENCY_OVERRIDE=$OPT_SOURCE_CONCURRENCY_OVERRIDE"
+  echo "BASE_EXPLICIT_SOURCE_CONCURRENCY_OVERRIDE=$BASE_OVERRIDE_DISPLAY"
+  echo "OPTIMIZED_EXPLICIT_SOURCE_CONCURRENCY_OVERRIDE=$OPT_OVERRIDE_DISPLAY"
 } | tee "$LOG_DIR/source-concurrency-defaults.txt"
+if [ "$BENCHMARK_MODE" = "native_default" ]; then
+  if [ "$BASE_NATIVE_DEFAULT" != "16" ] || [ "$OPT_NATIVE_DEFAULT" != "4" ]; then
+    echo "ERROR: native defaults are baseline=$BASE_NATIVE_DEFAULT optimized=$OPT_NATIVE_DEFAULT; expected 16 and 4. Experiment stopped before any run." >&2
+    exit 1
+  fi
+fi
 
 # Readiness failure: keep the full container log, classify it, and print only a
 # redacted excerpt to the Actions log. Returns non-zero so the experiment stops; the
@@ -113,7 +146,7 @@ print(json.dumps(state))' >"$prefix-inspect.json" 2>/dev/null || echo '{}' >"$pr
   rm -f "$prefix-container.raw.log"
   echo "FAIL $mode rep=$rep did not become ready: category=$category" | tee "$log"
   echo "::error title=Browser Worker $mode rep=$rep not ready::category=$category (see $mode-$rep-startup-diagnosis.txt in the artifact)"
-  EXPERIMENT_KIND="$EXPERIMENT_KIND" FAIL_MODE="$mode" FAIL_REP="$rep" FAIL_CATEGORY="$category" \
+  BENCHMARK_MODE="$BENCHMARK_MODE" EXPERIMENT_KIND="$EXPERIMENT_KIND" FAIL_MODE="$mode" FAIL_REP="$rep" FAIL_CATEGORY="$category" \
   LOG_DIR="$LOG_DIR" BASE_SHA="$BASE_SHA" OPT_SHA="$OPT_SHA" python3 - <<'FAILSUMMARY'
 import json, os
 root = os.environ["LOG_DIR"]
@@ -125,7 +158,7 @@ except OSError:
     pass
 summary = {
     "experiment_kind": os.environ["EXPERIMENT_KIND"],
-    "native_default_comparison": False,
+    "native_default_comparison": os.environ.get("BENCHMARK_MODE") == "native_default",
     "baseline_sha": os.environ["BASE_SHA"],
     "optimized_sha": os.environ["OPT_SHA"],
     "comparison_valid": False,
@@ -145,8 +178,12 @@ FAILSUMMARY
 run_one() {
   local mode="$1" image="$2" rep="$3"
   local name="buywise-ram-$mode-$rep"
-  local concurrency="$BASE_SOURCE_CONCURRENCY_OVERRIDE"
-  if [ "$mode" = "optimized" ]; then concurrency="$OPT_SOURCE_CONCURRENCY_OVERRIDE"; fi
+  local expected="$BASE_EXPECTED_CONCURRENCY"
+  if [ "$mode" = "optimized" ]; then expected="$OPT_EXPECTED_CONCURRENCY"; fi
+  local concurrency_env=()
+  if [ "$BENCHMARK_MODE" = "explicit_override" ]; then
+    concurrency_env=(-e "BUYWISE_MAX_CONCURRENT_SOURCES=$expected")
+  fi
   local port
   if [ "$mode" = "optimized" ]; then port="$((14110 + rep))"; else port="$((14100 + rep))"; fi
   local log="$LOG_DIR/$mode-$rep.log"
@@ -177,9 +214,16 @@ run_one() {
     -e CHROME_SINGLE_BROWSER_SESSION=true \
     -e COMPARE_SOURCE_TIMEOUT="$SOURCE_TIMEOUT" \
     -e MARKETPLACE_SOURCES="$SOURCES" \
-    -e BUYWISE_MAX_CONCURRENT_SOURCES="$concurrency" \
+    ${concurrency_env[@]+"${concurrency_env[@]}"} \
     ${extra_env[@]+"${extra_env[@]}"} \
     "$image" >/dev/null
+  # Names only (never values): the container environment must not carry the override in native mode.
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$name" | sed 's/=.*$//' >"$LOG_DIR/$mode-$rep-container-env-names.txt"
+  if [ "$BENCHMARK_MODE" = "native_default" ] && grep -qx 'BUYWISE_MAX_CONCURRENT_SOURCES' "$LOG_DIR/$mode-$rep-container-env-names.txt"; then
+    echo "ERROR: $mode replicate $rep container environment contains BUYWISE_MAX_CONCURRENT_SOURCES; native-default run stopped" | tee -a "$log"
+    docker rm -f "$name" >/dev/null 2>&1 || true
+    exit 1
+  fi
 
   (
     while [ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null || true)" = "true" ]; do
@@ -268,7 +312,44 @@ PY
 
   docker exec "$name" python3 -c 'import json,urllib.request; print("CHROMIUM_CDP", json.load(urllib.request.urlopen("http://127.0.0.1:9222/json/version",timeout=5)).get("Browser","unknown"))' | tee "$log"
   echo "CONTAINER_STARTUP_MS $startup_ms" | tee -a "$log"
-  echo "RUNTIME_CONFIG cpu=$CPU_LIMIT memory=$MEMORY_LIMIT renderer=$RENDERER_LIMIT source_concurrency_mode=explicit_override source_concurrency_override=$concurrency source_timeout=$SOURCE_TIMEOUT" | tee -a "$log"
+  if [ "$BENCHMARK_MODE" = "native_default" ]; then
+    # Runtime probe: reads /proc/<compare-mcp>/environ of the live MCP process and evaluates
+    # _configured_source_concurrency() with that exact environment. The value is what sizes
+    # the process-wide source semaphore. Prints only integers and booleans, never env values.
+    docker exec -i "$name" /opt/mcp/.venv/bin/python - <<'PY' | tee -a "$log" || true
+import json, os, subprocess
+found = []
+for entry in os.listdir("/proc"):
+    if not entry.isdigit():
+        continue
+    try:
+        cmd = open(f"/proc/{entry}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace")
+        raw = open(f"/proc/{entry}/environ", "rb").read()
+    except OSError:
+        continue
+    if "compare-mcp" not in cmd:
+        continue
+    env = {}
+    for item in raw.split(b"\0"):
+        if b"=" in item:
+            key, value = item.split(b"=", 1)
+            env[key.decode(errors="replace")] = value.decode(errors="replace")
+    done = subprocess.run(
+        ["/opt/mcp/.venv/bin/python", "-c",
+         "from compare_connector.isolation import _configured_source_concurrency as f; print(f())"],
+        env=env, cwd="/", capture_output=True, text=True, timeout=60)
+    text = done.stdout.strip()
+    value = int(text) if done.returncode == 0 and text.isdigit() else None
+    found.append({"pid": int(entry), "value": value, "override": "BUYWISE_MAX_CONCURRENT_SOURCES" in env})
+print("NATIVE_RUNTIME_PROBE " + json.dumps({
+    "mcp_process_count": len(found),
+    "pids": [item["pid"] for item in found],
+    "values": [item["value"] for item in found],
+    "override_in_mcp_env": any(item["override"] for item in found) if found else None,
+}, sort_keys=True))
+PY
+  fi
+  echo "RUNTIME_CONFIG cpu=$CPU_LIMIT memory=$MEMORY_LIMIT renderer=$RENDERER_LIMIT source_concurrency_mode=$SOURCE_CONCURRENCY_MODE source_concurrency_expected=$expected source_timeout=$SOURCE_TIMEOUT" | tee -a "$log"
 
   docker exec -i \
     -e MCP_HTTP_AUTH_TOKEN="$MCP_TOKEN" \
@@ -567,13 +648,21 @@ PY
   docker logs "$name" >"$LOG_DIR/$mode-$rep-container.raw.log" 2>&1 || true
   BENCH_MCP_TOKEN="$MCP_TOKEN" python3 "$DIAG_SCRIPT" redact-file --in "$LOG_DIR/$mode-$rep-container.raw.log" --out "$LOG_DIR/$mode-$rep-container.log" --secret-env BENCH_MCP_TOKEN
   rm -f "$LOG_DIR/$mode-$rep-container.raw.log"
-  observed_source_default="$(python3 "$DIAG_SCRIPT" concurrency --log "$LOG_DIR/$mode-$rep-container.log")"
-  if [ "$observed_source_default" != "$concurrency" ]; then
-    echo "ERROR: $mode Worker reported source concurrency '$observed_source_default', expected explicit override $concurrency" >&2
-    FAILED=1
+  if [ "$BENCHMARK_MODE" = "explicit_override" ]; then
+    observed_source_default="$(python3 "$DIAG_SCRIPT" concurrency --log "$LOG_DIR/$mode-$rep-container.log")"
+    if [ "$observed_source_default" != "$expected" ]; then
+      echo "ERROR: $mode Worker reported source concurrency '$observed_source_default', expected explicit override $expected" >&2
+      FAILED=1
+    fi
+    actual_source_default="$observed_source_default"
+    echo "EFFECTIVE_SOURCE_CONCURRENCY mode=$mode effective=$actual_source_default override=$expected" | tee -a "$log"
+  else
+    # Native runtime verdict: in-process probe (MCP environment) + compare.source_concurrency_configured if emitted.
+    if ! python3 "$DIAG_SCRIPT" verify-native --variant "$mode" --container-log "$LOG_DIR/$mode-$rep-container.log" --probe-log "$log" --out "$LOG_DIR/$mode-$rep-runtime-verification.json" | tee -a "$log"; then
+      echo "ERROR: $mode replicate $rep failed native runtime concurrency verification (expected $expected)" >&2
+      FAILED=1
+    fi
   fi
-  actual_source_default="$observed_source_default"
-  echo "EFFECTIVE_SOURCE_CONCURRENCY mode=$mode effective=$actual_source_default override=$concurrency" | tee -a "$log"
   if [ -n "$RSS_MONITOR_NAME" ]; then docker exec "$name" sh -c 'touch /tmp/buywise-ram-rss-stop' >/dev/null 2>&1 || true; fi
   if [ -n "$RSS_MONITOR_PID" ]; then wait "$RSS_MONITOR_PID" >/dev/null 2>&1 || true; RSS_MONITOR_PID=""; RSS_MONITOR_NAME=""; fi
   state="$(docker inspect -f '{{.State.OOMKilled}};{{.RestartCount}};{{.State.Running}}' "$name")"
@@ -592,18 +681,27 @@ for rep in 1 2 3; do run_one optimized "$OPT_IMAGE" "$rep"; done
 
 # Create one machine-readable bundle from each replicate's result line, sampled
 # cgroup/CPU trace, runtime state and pinned source SHAs.
-EXPERIMENT_KIND="$EXPERIMENT_KIND" BASE_OVERRIDE="$BASE_SOURCE_CONCURRENCY_OVERRIDE" OPT_OVERRIDE="$OPT_SOURCE_CONCURRENCY_OVERRIDE" \
+EXPERIMENT_KIND="$EXPERIMENT_KIND" BENCHMARK_MODE="$BENCHMARK_MODE" BASE_EXPECTED="$BASE_EXPECTED_CONCURRENCY" OPT_EXPECTED="$OPT_EXPECTED_CONCURRENCY" BASE_OVERRIDE="$BASE_SOURCE_CONCURRENCY_OVERRIDE" OPT_OVERRIDE="$OPT_SOURCE_CONCURRENCY_OVERRIDE" \
 BASE_NATIVE="$BASE_NATIVE_DEFAULT" OPT_NATIVE="$OPT_NATIVE_DEFAULT" BASE_AUTH_URL="$BASE_BROWSER_AUTH_URL" UPSTREAM_REF="$UPSTREAM_NATIVE_SOURCE_CONCURRENCY_REFERENCE" \
 python3 - "$LOG_DIR" "$BASE_SHA" "$OPT_SHA" <<'PY'
 import csv, json, os, re, statistics, sys
 root, base_sha, opt_sha = sys.argv[1:]
-EXP_OVERRIDE = {"baseline": int(os.environ["BASE_OVERRIDE"]), "optimized": int(os.environ["OPT_OVERRIDE"])}
+NATIVE = os.environ["BENCHMARK_MODE"] == "native_default"
+EXP_OVERRIDE = None if NATIVE else {"baseline": int(os.environ["BASE_OVERRIDE"]), "optimized": int(os.environ["OPT_OVERRIDE"])}
+EXP_EXPECTED = {"baseline": int(os.environ["BASE_EXPECTED"]), "optimized": int(os.environ["OPT_EXPECTED"])}
+NOTE_TEXT = ("No BUYWISE_MAX_CONCURRENT_SOURCES in any container. Expected native defaults: baseline dc3e664 = 16 (upstream ea295dab, unpatched), "
+             "optimized 1e192ab = 4 (patched). Runtime value from an in-process probe of the live MCP environment; optimized also emits the runtime event. "
+             "Historical end-to-end comparison: the two commits differ in more than concurrency.") if NATIVE else (
+             "Both images natively default to 4 (baseline image already contains the optimization patch); concurrency is an explicit, log-verified override.")
 EXP_NATIVE_BY_VARIANT = {"baseline": int(os.environ["BASE_NATIVE"]), "optimized": int(os.environ["OPT_NATIVE"])}
 summary = {
     "experiment_kind": os.environ["EXPERIMENT_KIND"],
-    "native_default_comparison": False,
+    "native_default_comparison": NATIVE,
+    "native_source_concurrency_default": EXP_NATIVE_BY_VARIANT,
     "native_source_concurrency_defaults_image": EXP_NATIVE_BY_VARIANT,
+    "explicit_source_concurrency_override": EXP_OVERRIDE,
     "explicit_source_concurrency_overrides": EXP_OVERRIDE,
+    "expected_source_concurrency": EXP_EXPECTED,
     "upstream_native_source_concurrency_reference": int(os.environ["UPSTREAM_REF"]),
     "baseline_browser_auth_url": {"value": os.environ["BASE_AUTH_URL"], "benchmark_only": True,
         "note": "required by the f512b6e browser-worker entrypoint; proxy target of old browser-auth routes that this benchmark never calls"},
@@ -619,10 +717,10 @@ summary = {
         "memory_limit": "2g",
         "cpu_limit": 1.0,
         "renderer_limit": 1,
-        "source_concurrency_mode": "explicit_override",
-        "base_source_concurrency_override": EXP_OVERRIDE["baseline"],
-        "optimized_source_concurrency_override": EXP_OVERRIDE["optimized"],
-        "note": "Both images natively default to 4 (baseline image already contains the optimization patch); concurrency is an explicit, log-verified override.",
+        "source_concurrency_mode": "native_default" if NATIVE else "explicit_override",
+        "base_source_concurrency_override": None if NATIVE else EXP_OVERRIDE["baseline"],
+        "optimized_source_concurrency_override": None if NATIVE else EXP_OVERRIDE["optimized"],
+        "note": NOTE_TEXT,
         "source_timeout_seconds": 20,
         "marketplace_sources": 49,
         "query": "смартфоны",
@@ -659,10 +757,30 @@ for variant in ("baseline", "optimized"):
                     tally[key] = tally.get(key, 0) + 1
                 status_counts[label] = tally
         record["source_status_counts_by_search"] = status_counts
-        effective = re.search(r"EFFECTIVE_SOURCE_CONCURRENCY mode=\S+ effective=(\d+) override=(\d+)", log)
-        record["observed_runtime_source_concurrency"] = int(effective.group(1)) if effective else None
-        record["explicit_source_concurrency_override"] = int(effective.group(2)) if effective else None
-        record["native_source_concurrency_default_image"] = EXP_NATIVE_BY_VARIANT[variant]
+        if NATIVE:
+            verdict_path = os.path.join(root, f"{variant}-{rep}-runtime-verification.json")
+            verdict = json.load(open(verdict_path, encoding="utf-8")) if os.path.exists(verdict_path) else None
+            record["runtime_concurrency_verification"] = verdict
+            record["observed_runtime_source_concurrency"] = verdict.get("observed") if isinstance(verdict, dict) else None
+            record["explicit_source_concurrency_override"] = None
+        else:
+            effective = re.search(r"EFFECTIVE_SOURCE_CONCURRENCY mode=\S+ effective=(\d+) override=(\d+)", log)
+            record["observed_runtime_source_concurrency"] = int(effective.group(1)) if effective else None
+            record["explicit_source_concurrency_override"] = int(effective.group(2)) if effective else None
+        env_names_path = os.path.join(root, f"{variant}-{rep}-container-env-names.txt")
+        env_names = open(env_names_path, encoding="utf-8").read().split() if os.path.exists(env_names_path) else None
+        record["container_env_has_concurrency_override"] = None if env_names is None else ("BUYWISE_MAX_CONCURRENT_SOURCES" in env_names)
+        record["native_source_concurrency_default"] = EXP_NATIVE_BY_VARIANT[variant]
+        # Marketplace outcomes for WB and Ozon, per search: status, error code, elapsed time. Never remapped.
+        record["marketplace_outcomes"] = {
+            label: {
+                src: next(({"status": it.get("status"), "error_code": it.get("error_code"), "elapsed_ms": it.get("elapsed_ms")}
+                           for it in block["source_outcomes"] if isinstance(it, dict) and it.get("source") == src), None)
+                for src in ("wildberries", "ozon")
+            }
+            for label, block in (record.get("results") or {}).items()
+            if isinstance(block, dict) and isinstance(block.get("source_outcomes"), list)
+        }
         startup = re.search(r"CONTAINER_STARTUP_MS (\d+)", log)
         record["startup_ms"] = int(startup.group(1)) if startup else None
         rss = re.search(r"FINAL_PROCESS_RSS (\{.+\})", log)
@@ -789,7 +907,8 @@ def phase_metrics(record):
     return {
         "observed_runtime_source_concurrency": record.get("observed_runtime_source_concurrency"),
         "explicit_source_concurrency_override": record.get("explicit_source_concurrency_override"),
-        "native_source_concurrency_default_image": record.get("native_source_concurrency_default_image"),
+        "native_source_concurrency_default": record.get("native_source_concurrency_default"),
+        "container_env_has_concurrency_override": record.get("container_env_has_concurrency_override"),
         "source_status_counts_by_search": record.get("source_status_counts_by_search"),
         "container_startup_ms": startup_ms,
         "cgroup_current_average_mib_during_search": round(cgroup_average_mib, 2) if cgroup_average_mib is not None else None,
@@ -832,10 +951,12 @@ for variant in ("baseline", "optimized"):
         raise SystemExit(f"Expected exactly 3 valid {variant} replicates, got {len(variant_rows)}")
     measures = [phase_metrics(row) for row in variant_rows]
     medians = {}
+    spread = {}
     for key in measures[0]:
         values = [item[key] for item in measures if isinstance(item.get(key), (int, float))]
         medians[key] = round(statistics.median(values), 2) if values else None
-    metrics_by_variant[variant] = {"replicate_count": len(variant_rows), "median": medians}
+        spread[key] = {"min": round(min(values), 2), "max": round(max(values), 2)} if values else None
+    metrics_by_variant[variant] = {"replicate_count": len(variant_rows), "median": medians, "min_max_of_three": spread}
 
 comparison = {}
 for key, baseline_value in metrics_by_variant["baseline"]["median"].items():
@@ -860,6 +981,8 @@ summary["comparison"] = {
 # Do not call the comparison valid if any replicate OOMed, restarted, skipped
 # one request, failed to overlap the two independent MCP sessions, or missed RSS.
 validation_failures = []
+if NATIVE and EXP_NATIVE_BY_VARIANT != {"baseline": 16, "optimized": 4}:
+    validation_failures.append({"reason": "native defaults are not 16 (baseline) and 4 (optimized)", "observed": EXP_NATIVE_BY_VARIANT})
 for row in summary["replicates"]:
     variant = row.get("variant")
     replicate = row.get("replicate")
@@ -867,11 +990,20 @@ for row in summary["replicates"]:
     if not results:
         validation_failures.append({"variant": variant, "replicate": replicate, "reason": "missing benchmark results"})
         continue
-    expected_source_default = EXP_OVERRIDE.get(variant)
+    expected_source_default = EXP_EXPECTED.get(variant)
+    if NATIVE:
+        verdict = row.get("runtime_concurrency_verification")
+        if not isinstance(verdict, dict) or verdict.get("ok") is not True:
+            validation_failures.append({"variant": variant, "replicate": replicate,
+                                        "reason": "native runtime concurrency verification failed or is missing",
+                                        "reasons": verdict.get("reasons") if isinstance(verdict, dict) else None})
+        if row.get("container_env_has_concurrency_override") is not False:
+            validation_failures.append({"variant": variant, "replicate": replicate,
+                                        "reason": "container environment does not prove absence of BUYWISE_MAX_CONCURRENT_SOURCES"})
     if row.get("observed_runtime_source_concurrency") != expected_source_default:
         validation_failures.append({
             "variant": variant, "replicate": replicate,
-            "reason": "observed runtime source concurrency did not match the explicit override",
+            "reason": "observed runtime source concurrency did not match the expected value",
             "expected": expected_source_default, "observed": row.get("observed_runtime_source_concurrency"),
         })
     for label in ("first_full_search", "repeat_full_search", "parallel_search_a", "parallel_search_b"):

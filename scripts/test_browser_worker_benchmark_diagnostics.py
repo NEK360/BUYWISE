@@ -187,5 +187,117 @@ class CliTests(unittest.TestCase):
             self.assertEqual(proc.stdout.strip(), "4")
 
 
+HARNESS = Path(__file__).resolve().parent / "browser-worker-memory-comparison.sh"
+
+
+def _probe(values, override=False):
+    return {"values": values, "override_in_mcp_env": override}
+
+
+class NativeConcurrencyTests(unittest.TestCase):
+    def test_expected_native_defaults(self):
+        self.assertEqual(diag.NATIVE_EXPECTED_SOURCE_CONCURRENCY, {"baseline": 16, "optimized": 4})
+
+    def test_baseline_native_16_without_event_is_ok(self):
+        v = diag.verify_native_concurrency("baseline", _probe([16]), None)
+        self.assertTrue(v["ok"], v["reasons"])
+        self.assertEqual(v["observed"], 16)
+
+    def test_optimized_native_4_with_event_is_ok(self):
+        v = diag.verify_native_concurrency("optimized", _probe([4]), 4)
+        self.assertTrue(v["ok"], v["reasons"])
+
+    def test_optimized_without_runtime_event_fails(self):
+        v = diag.verify_native_concurrency("optimized", _probe([4]), None)
+        self.assertFalse(v["ok"])
+        self.assertTrue(any("event" in r and "missing" in r for r in v["reasons"]))
+
+    def test_missing_probe_fails(self):
+        for variant in ("baseline", "optimized"):
+            v = diag.verify_native_concurrency(variant, None, 16 if variant == "baseline" else 4)
+            self.assertFalse(v["ok"])
+            self.assertTrue(any("probe missing" in r for r in v["reasons"]))
+
+    def test_wrong_runtime_value_fails(self):
+        self.assertFalse(diag.verify_native_concurrency("baseline", _probe([4]), None)["ok"])
+        self.assertFalse(diag.verify_native_concurrency("optimized", _probe([16]), 4)["ok"])
+
+    def test_wrong_event_value_fails(self):
+        v = diag.verify_native_concurrency("optimized", _probe([4]), 16)
+        self.assertFalse(v["ok"])
+        self.assertTrue(any("event" in r for r in v["reasons"]))
+
+    def test_override_in_mcp_environment_fails(self):
+        v = diag.verify_native_concurrency("baseline", _probe([16], override=True), None)
+        self.assertFalse(v["ok"])
+        self.assertTrue(any("BUYWISE_MAX_CONCURRENT_SOURCES is set" in r for r in v["reasons"]))
+
+    def test_unknown_override_state_fails(self):
+        v = diag.verify_native_concurrency("baseline", {"values": [16]}, None)
+        self.assertFalse(v["ok"])
+
+    def test_no_process_or_disagreeing_processes_fail(self):
+        self.assertFalse(diag.verify_native_concurrency("baseline", _probe([]), None)["ok"])
+        self.assertFalse(diag.verify_native_concurrency("baseline", _probe([16, 4]), None)["ok"])
+
+    def test_bool_and_null_values_are_not_counts(self):
+        self.assertFalse(diag.verify_native_concurrency("baseline", _probe([True]), None)["ok"])
+        self.assertFalse(diag.verify_native_concurrency("baseline", _probe([None]), None)["ok"])
+
+    def test_probe_line_is_parsed_and_absent_probe_is_none(self):
+        text = "noise\nNATIVE_RUNTIME_PROBE {\"values\": [16], \"override_in_mcp_env\": false}\n"
+        self.assertEqual(diag.parse_runtime_probe(text), {"values": [16], "override_in_mcp_env": False})
+        self.assertIsNone(diag.parse_runtime_probe("no probe here"))
+        self.assertIsNone(diag.parse_runtime_probe("NATIVE_RUNTIME_PROBE {not json"))
+
+    def test_cli_verify_native_writes_verdict_and_exit_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctr = Path(tmp, "container.log")
+            ctr.write_text("")
+            probe = Path(tmp, "result.log")
+            probe.write_text('NATIVE_RUNTIME_PROBE {"values": [16], "override_in_mcp_env": false}\n')
+            out = Path(tmp, "verdict.json")
+            proc = subprocess.run([sys.executable, str(SCRIPT), "verify-native", "--variant", "baseline",
+                                   "--container-log", str(ctr), "--probe-log", str(probe), "--out", str(out)],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertTrue(json.loads(out.read_text())["ok"])
+            probe.write_text('NATIVE_RUNTIME_PROBE {"values": [4], "override_in_mcp_env": false}\n')
+            proc = subprocess.run([sys.executable, str(SCRIPT), "verify-native", "--variant", "baseline",
+                                   "--container-log", str(ctr), "--probe-log", str(probe), "--out", str(out)],
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("NATIVE_CONCURRENCY_FAIL", proc.stdout)
+            self.assertFalse(json.loads(out.read_text())["ok"])
+
+
+class HarnessNativeModeStaticTests(unittest.TestCase):
+    """Static guards on the shell harness: the native path must never pass an override."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = HARNESS.read_text(encoding="utf-8")
+        cls.lines = cls.text.splitlines()
+
+    def test_override_literal_only_in_explicit_branch(self):
+        hits = [i for i, line in enumerate(self.lines) if "BUYWISE_MAX_CONCURRENT_SOURCES=" in line]
+        self.assertEqual(len(hits), 1, "override must be assigned in exactly one guarded place")
+        self.assertIn("concurrency_env", self.lines[hits[0]])
+
+    def test_docker_run_block_does_not_hardcode_override(self):
+        start = next(i for i, line in enumerate(self.lines) if line.strip() == "docker run -d \\")
+        end = next(i for i in range(start, len(self.lines)) if self.lines[i].strip().endswith('"$image" >/dev/null'))
+        block = "\n".join(self.lines[start:end + 1])
+        self.assertNotIn("BUYWISE_MAX_CONCURRENT_SOURCES", block)
+        self.assertIn("${concurrency_env[@]+", block)
+
+    def test_auth_stub_only_for_baseline(self):
+        hits = [line for line in self.lines if "BROWSER_AUTH_URL=" in line and "-e" in line]
+        self.assertTrue(hits)
+        for line in hits:
+            self.assertIn("baseline", line)
+            self.assertNotIn("optimized", line)
+
+
 if __name__ == "__main__":
     unittest.main()

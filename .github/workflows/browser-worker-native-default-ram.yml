@@ -1,0 +1,99 @@
+name: Browser Worker native-default RAM comparison
+
+# Historical end-to-end comparison of two pinned BUYWISE revisions with their NATIVE
+# concurrency defaults (no BUYWISE_MAX_CONCURRENT_SOURCES in any container):
+#   baseline  dc3e6646b77a09c3668f1af18a22c7c48c05d9e1  -> native default 16 (upstream, unpatched)
+#   optimized 1e192abda54d6b45874eebf3af4bb31240d14956  -> native default 4 (patched)
+# The two commits differ in more than concurrency; this is not a single-variable experiment.
+# The separate explicit-override workflow (browser-worker-memory-comparison.yml) is unchanged.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/browser-worker-native-default-ram.yml"
+      - "scripts/browser-worker-memory-comparison.sh"
+      - "scripts/browser_worker_benchmark_diagnostics.py"
+      - "scripts/test_browser_worker_benchmark_diagnostics.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-worker-native-ram-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+env:
+  BASELINE_SHA: dc3e6646b77a09c3668f1af18a22c7c48c05d9e1
+  OPTIMIZED_SHA: 1e192abda54d6b45874eebf3af4bb31240d14956
+
+jobs:
+  native-default-baseline-vs-optimized:
+    name: Native defaults — dc3e664 (16) vs 1e192ab (4) — 49 sources × 3 repeats
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Checkout benchmark harness (revision under test of this workflow)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: harness
+          persist-credentials: false
+
+      - name: Checkout pinned baseline (native default 16)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BASELINE_SHA }}
+          path: baseline
+          persist-credentials: false
+
+      - name: Checkout pinned optimized (native default 4)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.OPTIMIZED_SHA }}
+          path: optimized
+          persist-credentials: false
+
+      - name: Verify pinned SHAs and record runner details
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = "$BASELINE_SHA"
+          test "$(git -C optimized rev-parse HEAD)" = "$OPTIMIZED_SHA"
+          {
+            echo "BASELINE_SHA=$BASELINE_SHA"
+            echo "OPTIMIZED_SHA=$OPTIMIZED_SHA"
+            echo "HARNESS_SHA=$(git -C harness rev-parse HEAD)"
+            echo "BENCHMARK_MODE=native_default"
+          } | tee "$RUNNER_TEMP/ram-comparison-revisions.txt"
+          uname -a | tee "$RUNNER_TEMP/ram-comparison-runner.txt"
+          docker version | tee -a "$RUNNER_TEMP/ram-comparison-runner.txt"
+          docker info --format 'CPUs={{.NCPU}} MemoryBytes={{.MemTotal}}' | tee -a "$RUNNER_TEMP/ram-comparison-runner.txt"
+
+      - name: Validate harness syntax and unit-test runtime concurrency verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n harness/scripts/browser-worker-memory-comparison.sh
+          python3 harness/scripts/test_browser_worker_benchmark_diagnostics.py -v
+
+      - name: Run native-default comparison (3 repeats per version, no concurrency override)
+        shell: bash
+        env:
+          BENCHMARK_MODE: native_default
+          HARNESS_DIR: ${{ github.workspace }}/harness
+        run: |
+          set -euo pipefail
+          bash harness/scripts/browser-worker-memory-comparison.sh "$GITHUB_WORKSPACE/baseline" "$GITHUB_WORKSPACE/optimized"
+
+      - name: Upload native-default evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buywise-native-default-ram-${{ github.run_id }}-base-dc3e664-opt-1e192ab
+          path: |
+            ${{ runner.temp }}/buywise-ram-comparison-*
+            ${{ runner.temp }}/ram-comparison-revisions.txt
+            ${{ runner.temp }}/ram-comparison-runner.txt
+          if-no-files-found: warn
+          retention-days: 30

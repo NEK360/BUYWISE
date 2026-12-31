@@ -167,6 +167,80 @@ def observed_source_concurrency(log_text: str) -> int | None:
     return value
 
 
+# Native-default comparison: the value each image must use WITHOUT any env override.
+# Upstream ea295dab natively defines 16; the optimization patch changes the default to 4.
+NATIVE_EXPECTED_SOURCE_CONCURRENCY = {"baseline": 16, "optimized": 4}
+CONCURRENCY_ENV_NAME = "BUYWISE_MAX_CONCURRENT_SOURCES"
+PROBE_MARKER = "NATIVE_RUNTIME_PROBE "
+
+
+def parse_runtime_probe(text: str) -> dict | None:
+    """Last NATIVE_RUNTIME_PROBE JSON object printed by the in-container probe, or None."""
+    found: dict | None = None
+    for line in text.splitlines():
+        if line.startswith(PROBE_MARKER):
+            try:
+                payload = json.loads(line[len(PROBE_MARKER):])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(payload, dict):
+                found = payload
+    return found
+
+
+def verify_native_concurrency(
+    variant: str,
+    probe: dict | None,
+    event_value: int | None,
+    expected: int | None = None,
+) -> dict:
+    """Decide whether one replicate used the native default (no override) at runtime.
+
+    `probe` is evaluated inside the MCP process environment (see the harness probe).
+    `event_value` is the compare.source_concurrency_configured value, if the image emits it.
+    The native upstream baseline does NOT emit that event, so its absence is accepted
+    only for the baseline; for the optimized image the event is required.
+    """
+    if expected is None:
+        expected = NATIVE_EXPECTED_SOURCE_CONCURRENCY.get(variant)
+    reasons: list[str] = []
+    if expected is None:
+        reasons.append(f"no native default expected for variant {variant!r}")
+    if probe is None:
+        reasons.append("runtime probe missing: MCP process not evaluated")
+        probe_value = None
+        override_in_env = None
+    else:
+        values = probe.get("values")
+        override_in_env = probe.get("override_in_mcp_env")
+        if not isinstance(values, list) or not values:
+            reasons.append("runtime probe found no compare-mcp process")
+            probe_value = None
+        elif any(not isinstance(v, int) or isinstance(v, bool) for v in values) or len(set(values)) != 1:
+            reasons.append(f"compare-mcp processes disagree or returned no value: {values}")
+            probe_value = None
+        else:
+            probe_value = values[0]
+        if override_in_env is not False:
+            reasons.append(f"{CONCURRENCY_ENV_NAME} is set (or unknown) in the MCP process environment")
+    if probe_value is not None and expected is not None and probe_value != expected:
+        reasons.append(f"runtime concurrency {probe_value} != native default {expected}")
+    if event_value is not None and expected is not None and event_value != expected:
+        reasons.append(f"runtime event max_concurrent_sources {event_value} != native default {expected}")
+    if variant == "optimized" and event_value is None:
+        reasons.append("runtime event compare.source_concurrency_configured missing for optimized image")
+    return {
+        "ok": not reasons,
+        "variant": variant,
+        "expected": expected,
+        "observed": probe_value,
+        "event_value": event_value,
+        "event_required": variant == "optimized",
+        "override_in_mcp_env": override_in_env,
+        "reasons": reasons,
+    }
+
+
 def _main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -185,6 +259,12 @@ def _main(argv: list[str]) -> int:
     conc = sub.add_parser("concurrency", help="print observed concurrency from a container log")
     conc.add_argument("--log", required=True)
 
+    nat = sub.add_parser("verify-native", help="verify runtime concurrency for a native-default replicate")
+    nat.add_argument("--variant", required=True, choices=sorted(NATIVE_EXPECTED_SOURCE_CONCURRENCY))
+    nat.add_argument("--container-log", required=True, help="redacted container log (runtime event)")
+    nat.add_argument("--probe-log", required=True, help="result log containing the NATIVE_RUNTIME_PROBE line")
+    nat.add_argument("--out", required=True, help="JSON verification output file")
+
     args = parser.parse_args(argv)
     if args.cmd == "redact-file":
         secrets = [os.environ.get(name, "") for name in args.secret_env]
@@ -193,6 +273,16 @@ def _main(argv: list[str]) -> int:
         with open(args.out, "w", encoding="utf-8") as fh:
             fh.write(masked)
         return 0
+    if args.cmd == "verify-native":
+        with open(args.container_log, encoding="utf-8", errors="replace") as fh:
+            event_value = observed_source_concurrency(fh.read())
+        with open(args.probe_log, encoding="utf-8", errors="replace") as fh:
+            probe = parse_runtime_probe(fh.read())
+        verdict = verify_native_concurrency(args.variant, probe, event_value)
+        with open(args.out, "w", encoding="utf-8") as fh:
+            json.dump(verdict, fh, ensure_ascii=False, indent=2)
+        print(("NATIVE_CONCURRENCY_OK " if verdict["ok"] else "NATIVE_CONCURRENCY_FAIL ") + "; ".join(verdict["reasons"]))
+        return 0 if verdict["ok"] else 1
     if args.cmd == "concurrency":
         with open(args.log, encoding="utf-8", errors="replace") as fh:
             value = observed_source_concurrency(fh.read())
