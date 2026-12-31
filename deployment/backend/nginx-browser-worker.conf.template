@@ -71,7 +71,7 @@ http {
       limit_req zone=buywise_browser_exchange burst=10 nodelay;
       auth_request /_browser_ticket_auth;
       # Success-only cookie: a rejected exchange (401) must not leave a cookie.
-      add_header Set-Cookie "buywise_browser_access=$arg_ticket; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Strict";
+      add_header Set-Cookie "buywise_browser_access=$arg_ticket; Path=/browser/; Max-Age=300; HttpOnly; Secure; SameSite=Strict";
       add_header Cache-Control "no-store" always;
       add_header Referrer-Policy "no-referrer" always;
       return 302 /browser/vnc.html?autoconnect=1&path=browser/websockify;
