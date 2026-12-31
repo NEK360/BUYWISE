@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
-TICKET_PUBLIC_KEY_B64="$(openssl genpkey -algorithm ed25519 -outform DER | openssl pkey -pubout -inform DER -outform DER | base64 -w0)"
 
 IMAGE="buywise-browser-runtime-smoke"
 CONTAINER="buywise-browser-runtime-smoke"
@@ -11,7 +10,30 @@ ACTIVE_SEARCH_PID=""
 OLD_CHROMIUM_PID=""
 MONITOR_PID=""
 AUTH_PID=""
-MOCK_BROWSER_TICKET="buywise-ci-browser-ticket"
+TICKET_AUDIENCE="https://smoke.invalid"
+TICKET_DIR="$(mktemp -d)"
+# Disposable Ed25519 pair for this CI run only. The private key never leaves
+# this runner's temp directory; the Worker receives only the public key.
+openssl genpkey -algorithm ed25519 -out "$TICKET_DIR/ticket-private.pem" 2>/dev/null
+TICKET_PUBLIC_KEY_B64="$(openssl pkey -in "$TICKET_DIR/ticket-private.pem" -pubout -outform DER | base64 -w0)"
+
+# Mint a v2 browser ticket exactly as apps/api/src/browser-ticket.ts does:
+# v2.<base64url(claims)>.<base64url(Ed25519 signature over "v2.<payload>")>
+mint_browser_ticket() {
+  local job_id now exp kid jti claims payload input sig
+  job_id="$(cat /proc/sys/kernel/random/uuid)"
+  now="$(( $(date +%s) * 1000 ))"
+  exp="$(( now + 120000 ))"
+  kid="$(openssl pkey -in "$TICKET_DIR/ticket-private.pem" -pubout -outform DER | sha256sum | cut -c1-16)"
+  jti="$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=\n')"
+  claims="{\"iss\":\"buywise-api\",\"aud\":\"$TICKET_AUDIENCE\",\"kid\":\"$kid\",\"sub\":\"$job_id\",\"iat\":$now,\"exp\":$exp,\"jti\":\"$jti\"}"
+  payload="$(printf '%s' "$claims" | base64 -w0 | tr '+/' '-_' | tr -d '=')"
+  input="v2.$payload"
+  printf '%s' "$input" > "$TICKET_DIR/input.txt"
+  openssl pkeyutl -sign -rawin -inkey "$TICKET_DIR/ticket-private.pem" -in "$TICKET_DIR/input.txt" -out "$TICKET_DIR/sig.bin"
+  sig="$(base64 -w0 < "$TICKET_DIR/sig.bin" | tr '+/' '-_' | tr -d '=')"
+  printf '%s.%s' "$input" "$sig"
+}
 MCP_TOKEN="buywise-ci-mcp-token-not-for-production"
 MCP_TENANT="buywise-ci-tenant"
 AUTH_PORT="13001"
@@ -68,43 +90,10 @@ PY
   docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   docker image rm "$IMAGE" >/dev/null 2>&1 || true
 }
-trap cleanup EXIT
+trap 'cleanup; rm -rf "${TICKET_DIR:-/nonexistent}"' EXIT
 
-# Production Browser Worker has no Node API in its cgroup. Mock only the
-# API's browser-ticket verification endpoint on the CI host; keep the browser
-# and MCP in the exact Worker-only process topology used by Render.
-python3 - "$MOCK_BROWSER_TICKET" "$AUTH_PORT" <<'PY' >/tmp/buywise-smoke-auth.log 2>&1 &
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from urllib.parse import parse_qs, urlsplit
-import sys
-
-ticket, port = sys.argv[1], int(sys.argv[2])
-
-class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path == "/healthz":
-            self.send_response(200)
-            self.end_headers()
-            return
-        bearer = self.headers.get("Authorization", "")
-        original = self.headers.get("X-Original-URI", "")
-        query = parse_qs(urlsplit(original).query)
-        allowed = bearer == f"Bearer {ticket}" or query.get("ticket", [None])[0] == ticket
-        self.send_response(204 if allowed else 401)
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-
-    def log_message(self, *_args):
-        pass
-
-HTTPServer(("0.0.0.0", int(port)), Handler).serve_forever()
-PY
-AUTH_PID=$!
-for attempt in $(seq 1 30); do
-  if curl --silent --fail "http://127.0.0.1:${AUTH_PORT}/healthz" >/dev/null 2>&1; then break; fi
-  sleep 0.1
-done
-
+# Production Browser Worker has no Node API in its cgroup. The Worker verifies
+# split-deployment tickets locally with the public key below; no API mock runs.
 echo "Worker-only smoke resource limits: memory=${SMOKE_MEMORY_LIMIT}, CPU=${SMOKE_CPU_LIMIT}, renderer-limit=${CHROME_RENDERER_LIMIT}"
 docker build -f Dockerfile.backend -t "$IMAGE" .
 docker run -d \
@@ -120,7 +109,7 @@ docker run -d \
   -e "BROWSER_ENABLED=true" \
   -e "BROWSER_WORKER_ONLY=true" \
   -e "BROWSER_TICKET_PUBLIC_KEY_B64=${TICKET_PUBLIC_KEY_B64}" \
-  -e "BROWSER_TICKET_AUDIENCE=https://smoke.invalid" \
+  -e "BROWSER_TICKET_AUDIENCE=${TICKET_AUDIENCE}" \
   -e "CHROME_RENDERER_PROCESS_LIMIT=${CHROME_RENDERER_LIMIT}" \
   -e "MARKETPLACE_SOURCES=wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,plati,ggsel,wmcentre,funpay,playerok" \
   "$IMAGE" >/dev/null
@@ -323,7 +312,8 @@ docker exec "$CONTAINER" sh -c '
   fi
 '
 echo "Checking Worker-only browser ticket gate and noVNC route..."
-ticket_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:${PORT}/browser/access?ticket=$MOCK_BROWSER_TICKET")"
+BROWSER_TICKET="$(mint_browser_ticket)"
+ticket_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:${PORT}/browser/access?ticket=$BROWSER_TICKET")"
 echo "Valid browser ticket response: HTTP ${ticket_status}"
 if [ "$ticket_status" != "302" ]; then
   docker logs "$CONTAINER" >&2 || true
@@ -337,8 +327,25 @@ if [ "$unauth_status" != "401" ]; then
   echo "Expected HTTP 401 from the Worker-only noVNC route without a ticket cookie" >&2
   exit 1
 fi
+# One-time exchange: the same ticket must now be refused by the Worker.
+replay_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:${PORT}/browser/access?ticket=$BROWSER_TICKET")"
+echo "Replayed browser ticket response: HTTP ${replay_status}"
+if [ "$replay_status" != "401" ]; then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Expected HTTP 401 when a one-time browser ticket is replayed" >&2
+  exit 1
+fi
+forged_ticket="$(mint_browser_ticket)"
+forged_status="$(curl --silent --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:${PORT}/browser/access?ticket=${forged_ticket%.*}.AAAA")"
+echo "Forged browser ticket response: HTTP ${forged_status}"
+if [ "$forged_status" != "401" ]; then
+  docker logs "$CONTAINER" >&2 || true
+  echo "Expected HTTP 401 for a ticket with an invalid signature" >&2
+  exit 1
+fi
+
 auth_status="$(curl --silent --output /dev/null --write-out '%{http_code}' \
-  -H "Cookie: buywise_browser_access=$MOCK_BROWSER_TICKET" \
+  -H "Cookie: buywise_browser_access=$BROWSER_TICKET" \
   "http://127.0.0.1:${PORT}/browser/vnc.html?host=127.0.0.1&port=${PORT}&path=browser/websockify&autoconnect=1")"
 echo "Ticket-authenticated noVNC response: HTTP ${auth_status}"
 if [ "$auth_status" != "200" ]; then
