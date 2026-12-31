@@ -20,10 +20,15 @@ on:
   pull_request:
     paths:
       - ".github/workflows/browser-worker-native-default-ram.yml"
+      - ".github/workflows/browser-worker-memory-comparison.yml"
       - "scripts/browser-worker-memory-comparison.sh"
       - "scripts/browser_worker_benchmark_status.py"
       - "scripts/browser_worker_benchmark_diagnostics.py"
+      - "scripts/test_browser_worker_benchmark_status.py"
       - "scripts/test_browser_worker_benchmark_diagnostics.py"
+      - "scripts/test_harness_summary_e2e.py"
+      - "scripts/test_harness_shell_mocked.py"
+      - "scripts/test_ram_workflow_triggers.py"
       - "scripts/ram-run-mode.sh"
   workflow_dispatch:
     inputs:
@@ -96,12 +101,15 @@ jobs:
           docker version | tee -a "$RUNNER_TEMP/ram-comparison-runner.txt"
           docker info --format 'CPUs={{.NCPU}} MemoryBytes={{.MemTotal}}' | tee -a "$RUNNER_TEMP/ram-comparison-runner.txt"
 
-      - name: Validate harness syntax and unit-test runtime concurrency verification
+      - name: Validate harness syntax and unit-test runtime concurrency, status, summary and shell lifecycle
         shell: bash
         run: |
           set -euo pipefail
           bash -n harness/scripts/browser-worker-memory-comparison.sh
           python3 harness/scripts/test_browser_worker_benchmark_diagnostics.py -v
+          python3 harness/scripts/test_browser_worker_benchmark_status.py -v
+          python3 harness/scripts/test_harness_summary_e2e.py -v
+          python3 harness/scripts/test_harness_shell_mocked.py -v
 
       - name: Run native-default comparison (preflight or full, no concurrency override)
         shell: bash

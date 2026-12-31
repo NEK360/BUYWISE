@@ -28,8 +28,9 @@ PASS, FAIL, INC = bws.PASS, bws.FAIL, bws.INC
 
 
 def extract_summary_heredoc() -> str:
+    """The real summary builder: the heredoc the harness writes to $SUMMARY_SCRIPT (no copy)."""
     lines = open(HARNESS, encoding="utf-8").read().splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("REQUESTED_SOURCES=") and line.endswith("<<'PY'"))
+    start = next(i for i, line in enumerate(lines) if line.startswith('cat >"$SUMMARY_SCRIPT" <<') and line.endswith("<<'PY'"))
     end = next(i for i in range(start + 1, len(lines)) if lines[i] == "PY")
     return "\n".join(lines[start + 1:end]) + "\n"
 
@@ -67,7 +68,8 @@ def write_replicate(root: str, variant: str, rep: int, row: dict) -> None:
         fh.write("2147483648;2147483648;1000000000;sha256:" + "c" * 12 + "\n")
     # Effective renderer limit as the harness reads it from the running browser command line.
     with open(prefix + "-renderer-limit.txt", "w", encoding="utf-8") as fh:
-        fh.write(str(row.get("effective_renderer_process_limit", 1)) + "\n")
+        fh.write(f"configured={row.get('configured_renderer_process_limit', 2)}\n")
+        fh.write(f"effective={row.get('observed_renderer_process_limit', 2)}\n")
     with open(prefix + "-container-env-names.txt", "w", encoding="utf-8") as fh:
         fh.write("PATH\nPORT\n")
     # Native verdict produced by the real diagnostics module from a startup log and probe.
@@ -112,7 +114,7 @@ def build_and_summarize(mutate=None, pins=True):
             "BASE_EXPECTED": "16", "OPT_EXPECTED": "4", "BASE_NATIVE": "16", "OPT_NATIVE": "4",
             "BASE_AUTH_URL": "https://127.0.0.1:9", "UPSTREAM_REF": "16",
             "EXPERIMENT_KIND": "native_default_comparison", "REQUESTED_SOURCES": ",".join(synth.REQUESTED),
-            "DOCKER_SERVER_VERSION": "27.0.1", "RENDERER_LIMIT": "1",
+            "DOCKER_SERVER_VERSION": "27.0.1", "RENDERER_LIMIT": "2", "EXPECTED_RENDERER_LIMIT": "2",
         })
         script = os.path.join(root, "summary_heredoc.py")
         with open(script, "w", encoding="utf-8") as fh:
@@ -160,7 +162,7 @@ class HarnessSummaryE2E(unittest.TestCase):
     def test_marketplace_table_is_built_from_real_outcome_records(self):
         s = self._run()
         table = s["marketplace_outcomes_table"]
-        self.assertEqual(table["baseline"]["wildberries"]["total_requests"], 12)
+        self.assertEqual(table["baseline"]["wildberries"]["total"], 12)
         self.assertEqual(table["optimized"]["ozon"]["ok_with_offers"], 12)
         self.assertTrue(table["optimized"]["ozon"]["accounted"])
 
@@ -220,20 +222,30 @@ class HarnessSummaryE2E(unittest.TestCase):
         s = self._run(mutate)
         self.assertNotEqual(s["statuses"]["overall_status"], PASS)
 
-    def test_hardcoded_baseline_renderer_limit_is_reported_as_fail(self):
-        """The dc3e664 baseline hard-codes --renderer-process-limit=2 while the harness asks for 1."""
+    def test_renderer_2_2_passes_for_both_variants(self):
+        s = self._run()
+        self.assertEqual(s["configured_renderer_limit"], 2)
+        for row in s["replicates"]:
+            self.assertEqual(row["configured_renderer_process_limit"], 2)
+            self.assertEqual(row["observed_renderer_process_limit"], 2)
+        self.assertEqual(s["statuses"]["measurement_status"], PASS)
+
+    def test_configured_1_observed_2_is_measurement_fail_from_real_files(self):
         def mutate(root):
-            open(os.path.join(root, "baseline-1-renderer-limit.txt"), "w", encoding="utf-8").write("2\n")
+            with open(os.path.join(root, "baseline-1-renderer-limit.txt"), "w", encoding="utf-8") as fh:
+                fh.write("configured=1\neffective=2\n")
         s = self._run(mutate)
+        self.assertEqual(s["statuses"]["measurement_status"], FAIL)
         self.assertEqual(s["statuses"]["overall_status"], FAIL)
         self.assertFalse(s["comparison_valid"])
-        self.assertTrue(any(f["check"] == "renderer_limit_applied" for f in s["status_reasons"]["comparability"]))
 
-    def test_renderer_limit_is_read_from_runtime_file_not_plan(self):
-        s = self._run()
-        self.assertEqual(s["configured_renderer_limit"], 1)
-        for row in s["replicates"]:
-            self.assertEqual(row["effective_renderer_process_limit"], 1)
+    def test_unknown_observed_renderer_limit_is_inconclusive(self):
+        def mutate(root):
+            with open(os.path.join(root, "optimized-2-renderer-limit.txt"), "w", encoding="utf-8") as fh:
+                fh.write("configured=2\neffective=\n")
+        s = self._run(mutate)
+        self.assertEqual(s["statuses"]["measurement_status"], INC)
+        self.assertNotEqual(s["statuses"]["overall_status"], PASS)
 
     def test_no_secrets_or_env_values_in_summary(self):
         s = self._run()

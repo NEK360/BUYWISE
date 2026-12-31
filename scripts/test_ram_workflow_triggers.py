@@ -121,8 +121,16 @@ class TriggerMatrixTests(unittest.TestCase):
     def test_native_workflow_file_triggers_native_only(self):
         self.check([".github/workflows/browser-worker-native-default-ram.yml"], native=True, explicit=False)
 
-    def test_explicit_workflow_file_triggers_neither(self):
-        self.check([".github/workflows/browser-worker-memory-comparison.yml"], native=False, explicit=False)
+    def test_explicit_workflow_file_triggers_native_preflight_only(self):
+        # D8: benchmark workflows are covered by the native preflight filter. The explicit run never starts.
+        self.check([".github/workflows/browser-worker-memory-comparison.yml"], native=True, explicit=False)
+
+    def test_status_tests_and_shell_tests_trigger_native_preflight(self):
+        for path in ("scripts/browser_worker_benchmark_status.py", "scripts/test_browser_worker_benchmark_status.py",
+                     "scripts/test_harness_summary_e2e.py", "scripts/test_harness_shell_mocked.py",
+                     "scripts/test_ram_workflow_triggers.py"):
+            with self.subTest(path=path):
+                self.check([path], native=True, explicit=False)
 
     def test_dockerfile_and_deployment_changes_trigger_neither_ram_workflow(self):
         self.check(["Dockerfile.backend"], native=False, explicit=False)
@@ -241,6 +249,94 @@ class ExplicitDispatchTests(unittest.TestCase):
         script = step_run_text(self.doc, "matched-baseline-optimized", "Confirm explicit opt-in")
         self.assertNotIn("secrets.", script)
         self.assertNotIn("MCP_", script)
+
+
+class ExplicitPinTests(unittest.TestCase):
+    """D7: the explicit run is pinned to fixed full SHAs, with no moving-branch fallback."""
+
+    BASE = "f512b6e309cff807c3bcea6059d18566f03a37d0"
+    OPT = "1e192abda54d6b45874eebf3af4bb31240d14956"
+
+    def setUp(self):
+        self.doc = load(EXPLICIT)
+        self.text = EXPLICIT.read_text(encoding="utf-8")
+
+    def test_pins_are_fixed_full_40_hex_shas_matching_experiment_a(self):
+        env = self.doc["env"]
+        self.assertEqual(env["EXPLICIT_BASELINE_SHA"], self.BASE)
+        self.assertEqual(env["EXPLICIT_OPTIMIZED_SHA"], self.OPT)
+        for key in ("EXPLICIT_BASELINE_SHA", "EXPLICIT_OPTIMIZED_SHA"):
+            self.assertRegex(env[key], r"^[0-9a-f]{40}$")
+
+    def test_no_dynamic_fallback_or_pr_dependency_anywhere(self):
+        self.assertNotIn("fix/search-images-upstream-stage10", self.text)
+        self.assertNotIn("|| '", self.text)
+        self.assertNotIn("github.event.pull_request", self.text)
+
+    def test_checkouts_use_the_pinned_env_values(self):
+        steps = self.doc["jobs"]["matched-baseline-optimized"]["steps"]
+        refs = {s.get("with", {}).get("path"): s.get("with", {}).get("ref") for s in steps if "checkout" in str(s.get("uses", ""))}
+        self.assertEqual(refs["baseline"], "${{ env.EXPLICIT_BASELINE_SHA }}")
+        self.assertEqual(refs["optimized"], "${{ env.EXPLICIT_OPTIMIZED_SHA }}")
+        self.assertEqual(refs["harness"], "${{ github.sha }}")
+
+    def test_sha_verification_precedes_the_benchmark_step(self):
+        steps = self.doc["jobs"]["matched-baseline-optimized"]["steps"]
+        names = [s.get("name", "") for s in steps]
+        verify = next(i for i, n in enumerate(names) if n.startswith("Verify pinned SHAs"))
+        bench = next(i for i, n in enumerate(names) if n.startswith("Run matched 49-source"))
+        self.assertLess(verify, bench)
+        verify_run = steps[verify]["run"]
+        self.assertIn('test "$(git -C baseline rev-parse HEAD)" = "$EXPLICIT_BASELINE_SHA"', verify_run)
+        self.assertIn('test "$(git -C optimized rev-parse HEAD)" = "$EXPLICIT_OPTIMIZED_SHA"', verify_run)
+
+    def test_benchmark_runs_the_harness_from_this_revision_with_pinned_expectations(self):
+        steps = self.doc["jobs"]["matched-baseline-optimized"]["steps"]
+        bench = next(s for s in steps if s.get("name", "").startswith("Run matched 49-source"))
+        self.assertIn("harness/scripts/browser-worker-memory-comparison.sh", bench["run"])
+        self.assertEqual(bench["env"]["EXPECTED_BASE_SHA"], "${{ env.EXPLICIT_BASELINE_SHA }}")
+        self.assertEqual(bench["env"]["EXPECTED_OPTIMIZED_SHA"], "${{ env.EXPLICIT_OPTIMIZED_SHA }}")
+        self.assertEqual(bench["env"]["BENCHMARK_MODE"], "explicit_override")
+
+    def test_explicit_workflow_still_dispatch_only_with_confirm(self):
+        self.assertEqual(list(triggers(self.doc).keys()), ["workflow_dispatch"])
+        self.assertIn("RUN-EXPLICIT-49-SOURCE-RAM", self.text)
+
+
+class ContinuousCoverageTests(unittest.TestCase):
+    """D8: the native preflight path filter covers every file that can change the RAM verdict."""
+
+    REQUIRED = (
+        "scripts/browser_worker_benchmark_status.py",
+        "scripts/browser_worker_benchmark_diagnostics.py",
+        "scripts/browser-worker-memory-comparison.sh",
+        "scripts/test_browser_worker_benchmark_status.py",
+        "scripts/test_browser_worker_benchmark_diagnostics.py",
+        "scripts/test_harness_summary_e2e.py",
+        "scripts/test_harness_shell_mocked.py",
+        "scripts/test_ram_workflow_triggers.py",
+        "scripts/ram-run-mode.sh",
+        ".github/workflows/browser-worker-native-default-ram.yml",
+        ".github/workflows/browser-worker-memory-comparison.yml",
+    )
+
+    def test_native_path_filter_lists_every_required_file(self):
+        paths = triggers(load(NATIVE))["pull_request"]["paths"]
+        for required in self.REQUIRED:
+            with self.subTest(path=required):
+                self.assertIn(required, paths)
+
+    def test_ci_runs_status_e2e_shell_and_trigger_tests_but_never_the_full_benchmark(self):
+        ci = load(CI)
+        run_text = "\n".join(step.get("run", "") for step in ci["jobs"]["verify"]["steps"])
+        for needle in ("scripts/test_ram_workflow_triggers.py",
+                       "scripts/test_browser_worker_benchmark_diagnostics.py",
+                       "scripts/test_browser_worker_benchmark_status.py",
+                       "scripts/test_harness_summary_e2e.py",
+                       "scripts/test_harness_shell_mocked.py"):
+            with self.subTest(test=needle):
+                self.assertIn(needle, run_text)
+        self.assertNotIn("browser-worker-memory-comparison.sh", run_text.replace("bash -n scripts/browser-worker-memory-comparison.sh", ""))
 
 
 class ConcurrencyTests(unittest.TestCase):

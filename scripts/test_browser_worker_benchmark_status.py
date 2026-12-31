@@ -26,7 +26,7 @@ EXPECTED = {"baseline": 16, "optimized": 4}
 SHAS = {"baseline": BASE_SHA, "optimized": OPT_SHA}
 
 
-RSS = {"python_rss_bytes": 1000, "chromium_rss_bytes": 2000, "renderer_rss_bytes": 500}
+RSS = {"python_rss_bytes": 1000, "chromium_rss_bytes": 2000, "renderer_rss_bytes": 500, "process_scan_errors": 0}
 
 
 def outcome(source, status="ok", offers=2, **extra):
@@ -42,6 +42,7 @@ def search_result():
     metrics = {**RSS, "memory_peak_bytes": 900_000_000, "memory_current_bytes": 800_000_000,
                "oom_events": {"oom": 0, "oom_kill": 0, "oom_group_kill": 0}}
     return {
+        "rss_metrics_available": {"python_process_scan_errors": 0, "chromium_processes": 3, "renderer_processes": 1},
         "tool_error": False,
         "sources_queried": list(REQUESTED),
         "sources_queried_count": 49,
@@ -71,15 +72,16 @@ def replicate(variant, rep, native=True):
         "timeline": {"parallel_search_overlap_ms": 5000},
         "startup_ms": 4000,
         "rss_validation": {"complete": True, "missing": {}},
-        "process_rss_time_series": {"sample_count": 60},
+        "process_rss_time_series": {"sample_count": 60, "python_rss_peak_bytes": 1000, "chromium_rss_peak_bytes": 2000,
+                                    "renderer_rss_peak_bytes": 500, "process_scan_errors": 0},
         "cgroup_sampling": {"rows": 100, "unreadable": 0},
         "runtime_config": {"memory_limit_bytes": GIB2, "nano_cpus": 1_000_000_000,
                            "docker_server_version": "27.0.1", "image_id": "sha256:" + "c" * 12},
         "final_cgroup": {"memory_current_bytes": 800_000_000, "memory_peak_bytes": 950_000_000,
                          "memory_limit_bytes": GIB2, "oom_events": {"oom": 0, "oom_kill": 0, "oom_group_kill": 0}},
-        "final_process_rss": {"python_rss_bytes": 1, "chromium_rss_bytes": 2, "renderer_rss_bytes": 1},
+        "final_process_rss": {"python_rss_bytes": 1, "chromium_rss_bytes": 2, "renderer_rss_bytes": 1, "process_scan_errors": 0},
         "final_metrics": {**RSS, "memory_current_bytes": 800_000_000, "oom_events": {"oom": 0, "oom_kill": 0, "oom_group_kill": 0}},
-        "effective_renderer_process_limit": 1,
+        "observed_renderer_process_limit": 2,
         "container_state_before_stop": "false;0;true",
         "container_state_after_stop": "false;0;0",
         "runtime_concurrency_verification": None,
@@ -105,8 +107,9 @@ def summary(native=True):
         "optimized_sha": OPT_SHA,
         "expected_baseline_sha": BASE_SHA,
         "expected_optimized_sha": OPT_SHA,
-        "configured_renderer_limit": 1,
-        "validation_failures": [],
+        "configured_renderer_limit": 2,
+        "expected_renderer_limit": 2,
+        "harness_events": [],
         "replicates": rows,
     }
 
@@ -467,42 +470,252 @@ class ProvenanceAndOverall(unittest.TestCase):
 
 
 class Comparability(unittest.TestCase):
-    """Renderer limit is read from the running browser. A hard-coded baseline limit is a confirmed FAIL."""
+    """D1: renderer limit is reported INSIDE measurement_status, configured and observed kept apart."""
 
-    def test_baseline_hardcoded_renderer_2_against_configured_1_fails_overall(self):
-        s = summary()
-        row_of(s, "baseline", 1)["effective_renderer_process_limit"] = 2
-        st = statuses(s)
-        self.assertEqual(st["concurrency_status"], PASS)
-        self.assertEqual(st["measurement_status"], PASS)
-        self.assertEqual(st["oom_safety_status"], PASS)
-        self.assertEqual(st["overall_status"], FAIL)
-        self.assertTrue(any(f["check"] == "renderer_limit_applied" and f["status"] == FAIL
-                            for f in bws.compute_statuses(s)["reasons"]["comparability"]))
+    def _m(self, s):
+        return bws.compute_statuses(s)["statuses"]["measurement_status"]
 
-    def test_variants_with_different_effective_limits_fail_matched_check(self):
+    def test_baseline_configured_2_observed_2_passes(self):
         s = summary()
-        s["configured_renderer_limit"] = 2
-        row_of(s, "baseline", 2)["effective_renderer_process_limit"] = 2
-        row_of(s, "optimized", 2)["effective_renderer_process_limit"] = 1
-        reasons = bws.compute_statuses(s)["reasons"]["comparability"]
-        self.assertTrue(any(f["check"] == "renderer_limit_matched" and f["status"] == FAIL and f["replicate"] == 2
-                            for f in reasons))
+        self.assertEqual(row_of(s, "baseline", 1)["observed_renderer_process_limit"], 2)
+        self.assertEqual(self._m(s), PASS)
+
+    def test_optimized_configured_2_observed_2_passes(self):
+        s = summary()
+        self.assertEqual(row_of(s, "optimized", 1)["observed_renderer_process_limit"], 2)
+        self.assertEqual(self._m(s), PASS)
+
+    def test_configured_1_observed_2_is_measurement_fail(self):
+        s = summary()
+        s["configured_renderer_limit"] = 1
+        row_of(s, "baseline", 1)["observed_renderer_process_limit"] = 2
+        self.assertEqual(self._m(s), FAIL)
         self.assertEqual(statuses(s)["overall_status"], FAIL)
+        self.assertTrue(any(f["check"] == "renderer_limit_applied" and f["status"] == FAIL
+                            for f in bws.compute_statuses(s)["reasons"]["measurement"]))
 
-    def test_unreadable_effective_limit_is_inconclusive(self):
+    def test_unknown_observed_is_measurement_inconclusive(self):
         s = summary()
-        row_of(s, "optimized", 3)["effective_renderer_process_limit"] = None
+        row_of(s, "optimized", 2)["observed_renderer_process_limit"] = None
+        self.assertEqual(self._m(s), INC)
         self.assertEqual(statuses(s)["overall_status"], INC)
 
-    def test_configured_limit_missing_is_inconclusive(self):
+    def test_pinned_mismatch_is_fail_even_when_observed_matches_configured(self):
         s = summary()
-        del s["configured_renderer_limit"]
+        s["configured_renderer_limit"] = 1
+        s["expected_renderer_limit"] = 2
+        for row in s["replicates"]:
+            row["observed_renderer_process_limit"] = 1
+        self.assertEqual(self._m(s), FAIL)
+
+    def test_missing_pinned_value_is_inconclusive(self):
+        s = summary()
+        del s["expected_renderer_limit"]
+        self.assertEqual(self._m(s), INC)
+
+    def test_variants_observed_differ_in_same_replicate_is_fail(self):
+        s = summary()
+        row_of(s, "baseline", 2)["observed_renderer_process_limit"] = 1
+        row_of(s, "optimized", 2)["observed_renderer_process_limit"] = 2
+        reasons = bws.compute_statuses(s)["reasons"]["measurement"]
+        self.assertTrue(any(f["check"] == "renderer_limit_matched" and f["status"] == FAIL for f in reasons))
+
+
+class ProcessScanErrors(unittest.TestCase):
+    """D6: process_scan_errors must be a confirmed zero; any other value is INCONCLUSIVE."""
+
+    def _m(self, s):
+        return bws.compute_statuses(s)["statuses"]["measurement_status"]
+
+    def test_zero_passes(self):
+        self.assertEqual(self._m(summary()), PASS)
+
+    def test_positive_is_inconclusive(self):
+        s = summary()
+        row_of(s, "baseline", 1)["results"]["first_full_search"]["metrics"]["process_scan_errors"] = 3
+        self.assertEqual(self._m(s), INC)
         self.assertEqual(statuses(s)["overall_status"], INC)
 
-    def test_matched_limits_at_configured_value_pass(self):
+    def test_positive_final_scan_is_inconclusive(self):
         s = summary()
-        self.assertEqual(statuses(s)["overall_status"], PASS)
+        row_of(s, "optimized", 3)["final_process_rss"]["process_scan_errors"] = 1
+        self.assertEqual(self._m(s), INC)
+
+    def test_missing_field_is_inconclusive(self):
+        s = summary()
+        del row_of(s, "optimized", 1)["results"]["cold_metrics"]["process_scan_errors"]
+        self.assertEqual(self._m(s), INC)
+
+    def test_corrupt_value_is_inconclusive(self):
+        s = summary()
+        row_of(s, "optimized", 1)["results"]["parallel_search_metrics"]["process_scan_errors"] = "x"
+        self.assertEqual(self._m(s), INC)
+
+    def test_negative_value_is_inconclusive(self):
+        s = summary()
+        row_of(s, "optimized", 1)["process_rss_time_series"]["process_scan_errors"] = -1
+        self.assertEqual(self._m(s), INC)
+
+    def test_rss_metrics_available_without_scan_field_is_inconclusive(self):
+        s = summary()
+        del row_of(s, "baseline", 2)["results"]["repeat_full_search"]["rss_metrics_available"]["python_process_scan_errors"]
+        self.assertEqual(self._m(s), INC)
+
+    def test_rss_series_without_peaks_is_inconclusive(self):
+        s = summary()
+        del row_of(s, "baseline", 1)["process_rss_time_series"]["renderer_rss_peak_bytes"]
+        self.assertEqual(self._m(s), INC)
+
+
+class HarnessEventsAndLegacy(unittest.TestCase):
+    """D3: one classification path. Severity comes from the code, never from message text."""
+
+    def _ev(self, code, **extra):
+        s = summary()
+        s["harness_events"] = [dict({"code": code, "variant": "baseline", "replicate": 1, "detail": "x"}, **extra)]
+        return bws.compute_statuses(s)["statuses"]
+
+    def test_every_fail_code_is_fail_in_its_category(self):
+        expected = {
+            "container_oom_killed": "oom_safety_status", "container_restarted": "oom_safety_status",
+            "clean_shutdown_violation": "oom_safety_status", "memory_limit_violation": "oom_safety_status",
+            "sha_mismatch": "overall_status", "concurrency_violation": "concurrency_status",
+            "native_default_mismatch": "concurrency_status", "renderer_limit_violation": "measurement_status",
+            "runtime_version_mismatch": "measurement_status", "source_set_violation": "measurement_status",
+            "duplicate_outcome": "measurement_status", "tool_error": "measurement_status",
+        }
+        for code, key in expected.items():
+            with self.subTest(code=code):
+                st = self._ev(code)
+                self.assertEqual(st[key], FAIL)
+                self.assertEqual(st["overall_status"], FAIL)
+
+    def test_every_inconclusive_code_is_inconclusive_not_fail(self):
+        for code in ("docker_build_failed", "docker_run_failed", "docker_exec_failed", "container_not_ready",
+                     "result_missing", "sampler_failed", "cgroup_read_failed", "summary_failed", "finalize_failed",
+                     "redaction_failed", "probe_failed", "events_unreadable"):
+            with self.subTest(code=code):
+                st = self._ev(code)
+                self.assertEqual(st["overall_status"], INC)
+                self.assertNotEqual(st["overall_status"], FAIL)
+
+    def test_unknown_code_is_inconclusive_never_pass(self):
+        st = self._ev("something_new_and_unlisted")
+        self.assertEqual(st["overall_status"], INC)
+
+    def test_message_text_alone_does_not_fail(self):
+        s = summary()
+        s["harness_events"] = [{"code": None, "detail": "OOM sha_mismatch container_restarted"}]
+        self.assertEqual(bws.compute_statuses(s)["statuses"]["overall_status"], INC)
+
+    def test_legacy_item_with_fail_code_is_fail(self):
+        s = summary()
+        s["validation_failures"] = [{"code": "sha_mismatch", "reason": "anything"}]
+        self.assertEqual(bws.compute_statuses(s)["statuses"]["overall_status"], FAIL)
+
+    def test_legacy_item_without_code_is_inconclusive_even_with_scary_text(self):
+        s = summary()
+        s["validation_failures"] = [{"reason": "non-zero or missing oom_kill: OOM SHA mismatch"}]
+        st = bws.compute_statuses(s)["statuses"]
+        self.assertEqual(st["overall_status"], INC)
+        self.assertEqual(st["oom_safety_status"], PASS)
+
+    def test_legacy_non_dict_item_is_inconclusive(self):
+        s = summary()
+        s["validation_failures"] = ["plain string"]
+        self.assertEqual(bws.compute_statuses(s)["statuses"]["overall_status"], INC)
+
+    def test_fail_dominates_inconclusive_across_sources(self):
+        s = summary()
+        s["harness_events"] = [{"code": "docker_run_failed", "variant": "baseline", "replicate": 2},
+                               {"code": "container_restarted", "variant": "baseline", "replicate": 3}]
+        self.assertEqual(bws.compute_statuses(s)["statuses"]["overall_status"], FAIL)
+
+
+class FinalizeFailures(unittest.TestCase):
+    def test_internal_finalize_error_exits_2_not_a_verdict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "in.json")
+            out = os.path.join(tmp, "out.json")
+            with open(src, "w", encoding="utf-8") as fh:
+                fh.write("[1, 2, 3]")  # valid JSON, not an object
+            old = dict(os.environ)
+            try:
+                os.environ["EXPECTED_BASE_SHA"] = BASE_SHA
+                os.environ["EXPECTED_OPTIMIZED_SHA"] = OPT_SHA
+                rc = bws._main(["finalize", "--summary", src, "--out", out])
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+            self.assertEqual(rc, 2)
+            self.assertFalse(os.path.exists(out))
+
+    def test_atomic_write_leaves_no_partial_output_on_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "in.json")
+            out = os.path.join(tmp, "out.json")
+            with open(src, "w", encoding="utf-8") as fh:
+                json.dump(summary(), fh)
+            rc = bws._main(["finalize", "--summary", src, "--out", out, "--markdown-out", os.path.join(tmp, "m.md")])
+            self.assertIn(rc, (0, 1))
+            self.assertFalse(os.path.exists(out + ".tmp"))
+            self.assertTrue(os.path.exists(os.path.join(tmp, "m.md")))
+
+
+class MarkdownTable(unittest.TestCase):
+    """D5: the WB/Ozon table has the required columns, per variant and per source."""
+
+    HEADER = ("| Variant | Source | Total | OK | Timeout | Blocked | Error | Unhealthy | Not installed "
+              "| Zero-result | CAPTCHA/WAF | Missing |")
+
+    def test_header_matches_required_columns_exactly(self):
+        md = bws.marketplace_markdown(bws.marketplace_table(summary()))
+        self.assertEqual(md.splitlines()[0], self.HEADER)
+
+    def test_one_row_per_variant_and_source(self):
+        md = bws.marketplace_markdown(bws.marketplace_table(summary()))
+        rows = [l for l in md.splitlines() if l.startswith("| baseline ") or l.startswith("| optimized ")]
+        self.assertEqual(len(rows), 4)
+        self.assertTrue(any(l.startswith("| baseline | wildberries |") for l in rows))
+        self.assertTrue(any(l.startswith("| optimized | ozon |") for l in rows))
+
+    def test_values_come_from_recorded_outcomes(self):
+        s = summary()
+        r = row_of(s, "baseline", 1)["results"]
+        r["first_full_search"]["source_outcomes"][0] = outcome("wildberries", "unhealthy", 0)
+        r["repeat_full_search"]["source_outcomes"][0] = outcome("wildberries", "not_installed", 0)
+        r["parallel_search_a"]["source_outcomes"][0] = outcome("wildberries", "blocked", 0, challenge_type="captcha")
+        md = bws.marketplace_markdown(bws.marketplace_table(s))
+        row = next(l for l in md.splitlines() if l.startswith("| baseline | wildberries |"))
+        cells = [c.strip() for c in row.strip("|").split("|")]
+        self.assertEqual(cells[2], "12")   # Total
+        self.assertEqual(cells[7], "1")    # Unhealthy
+        self.assertEqual(cells[8], "1")    # Not installed
+        self.assertEqual(cells[10], "1")   # CAPTCHA/WAF
+        self.assertEqual(cells[11], "0")   # Missing
+
+    def test_ozon_missing_is_missing_not_error(self):
+        s = summary()
+        r = row_of(s, "optimized", 2)["results"]["first_full_search"]
+        r["source_outcomes"] = [o for o in r["source_outcomes"] if o["source"] != "ozon"]
+        md = bws.marketplace_markdown(bws.marketplace_table(s))
+        row = next(l for l in md.splitlines() if l.startswith("| optimized | ozon |"))
+        cells = [c.strip() for c in row.strip("|").split("|")]
+        self.assertEqual(cells[11], "1")
+        self.assertEqual(cells[6], "0")
+
+
+class EachCategoryTable(unittest.TestCase):
+    def test_every_upstream_status_has_its_own_category(self):
+        expect = {"ok": None, "timeout": "timeout", "blocked": "blocked", "error": "error",
+                  "unhealthy": "unhealthy", "not_installed": "not_installed"}
+        for status, cat in expect.items():
+            with self.subTest(status=status):
+                got = bws.classify_outcome(outcome("ozon", status, 0 if status == "ok" else 1))
+                if cat is None:
+                    self.assertEqual(got, "zero_result")
+                else:
+                    self.assertEqual(got, cat)
 
 
 class OutcomeClassification(unittest.TestCase):
@@ -535,10 +748,10 @@ class OutcomeClassification(unittest.TestCase):
     def test_login_challenge_alone_is_blocked_not_captcha(self):
         self.assertEqual(bws.classify_outcome(outcome("ozon", "blocked", 0, challenge_type="login")), "blocked")
 
-    def test_error_statuses(self):
-        for status in ("error", "unhealthy", "not_installed"):
+    def test_error_statuses_are_distinct_categories(self):
+        for status in ("error", "unhealthy", "not_installed", "timeout"):
             with self.subTest(status=status):
-                self.assertEqual(bws.classify_outcome(outcome("ozon", status, 0)), "error")
+                self.assertEqual(bws.classify_outcome(outcome("ozon", status, 0)), status)
 
     def test_unknown_status_and_non_dict(self):
         self.assertEqual(bws.classify_outcome(outcome("ozon", "no_offers", 0)), "unknown_status")
@@ -552,7 +765,7 @@ class MarketplaceTable(unittest.TestCase):
             for marketplace in bws.MARKETPLACES:
                 entry = table[variant][marketplace]
                 with self.subTest(variant=variant, marketplace=marketplace):
-                    self.assertEqual(entry["total_requests"], 12)
+                    self.assertEqual(entry["total"], 12)
                     self.assertEqual(entry["ok_with_offers"], 12)
                     self.assertEqual(entry["zero_result"], 0)
                     self.assertEqual(entry["missing"], 0)
@@ -569,7 +782,7 @@ class MarketplaceTable(unittest.TestCase):
         entry = bws.marketplace_table(s)["baseline"]["wildberries"]
         self.assertEqual(entry["zero_result"], 1)
         self.assertEqual(entry["ok_with_offers"], 8)
-        self.assertEqual(entry["ok_status_total"], 9)
+        self.assertEqual(entry["ok"], 9)
         self.assertEqual(entry["timeout"], 1)
         self.assertEqual(entry["captcha_waf"], 1)
         self.assertEqual(entry["missing"], 1)
@@ -587,7 +800,7 @@ class MarketplaceTable(unittest.TestCase):
         s = summary()
         s["replicates"] = [r for r in s["replicates"] if not (r["variant"] == "baseline" and r["replicate"] == 3)]
         entry = bws.marketplace_table(s)["baseline"]["ozon"]
-        self.assertEqual(entry["total_requests"], 12)
+        self.assertEqual(entry["total"], 12)
         self.assertEqual(entry["missing"], 4)
         self.assertTrue(entry["accounted"])
 
@@ -639,6 +852,55 @@ class FinalizeCli(unittest.TestCase):
         _, out = self._run(s, BASE_SHA, OPT_SHA)
         reasons = [f for f in out["status_reasons"]["oom_safety"] if f["status"] == FAIL]
         self.assertTrue(any(f["replicate"] == 3 and f["variant"] == "baseline" for f in reasons))
+
+
+class OomCounterEachKey(unittest.TestCase):
+    """Each memory.events counter alone is a confirmed OOM, at every snapshot where it is read."""
+
+    def test_each_counter_alone_is_fail_at_final_and_search_snapshots(self):
+        for key in ("oom", "oom_kill", "oom_group_kill"):
+            for where in ("final", "search", "cold", "parallel"):
+                with self.subTest(counter=key, where=where):
+                    s = summary()
+                    row = row_of(s, "optimized", 2)
+                    events = {"oom": 0, "oom_kill": 0, "oom_group_kill": 0, key: 1}
+                    if where == "final":
+                        row["final_metrics"]["oom_events"] = events
+                    elif where == "search":
+                        row["results"]["repeat_full_search"]["metrics"]["oom_events"] = events
+                    elif where == "cold":
+                        row["results"]["cold_metrics"]["oom_events"] = events
+                    else:
+                        row["results"]["parallel_search_metrics"]["oom_events"] = events
+                    self.assertEqual(statuses(s)["oom_safety_status"], FAIL)
+                    self.assertEqual(statuses(s)["overall_status"], FAIL)
+
+    def test_missing_oom_group_kill_is_inconclusive(self):
+        s = summary()
+        del row_of(s, "baseline", 2)["final_metrics"]["oom_events"]["oom_group_kill"]
+        self.assertEqual(statuses(s)["oom_safety_status"], INC)
+
+
+class RestartAndExitCode(unittest.TestCase):
+    def test_nonzero_restart_count_before_stop_is_fail(self):
+        s2 = summary()
+        row_of(s2, "optimized", 1)["container_state_before_stop"] = "false;1;true"
+        self.assertEqual(statuses(s2)["oom_safety_status"], FAIL)
+
+    def test_nonzero_exit_code_after_stop_is_fail(self):
+        s = summary()
+        row_of(s, "baseline", 1)["container_state_after_stop"] = "false;137;0"
+        self.assertEqual(statuses(s)["oom_safety_status"], FAIL)
+
+    def test_clean_stop_exit_code_zero_passes(self):
+        s = summary()
+        self.assertEqual(row_of(s, "baseline", 1)["container_state_after_stop"], "false;0;0")
+        self.assertEqual(statuses(s)["oom_safety_status"], PASS)
+
+    def test_unreadable_restart_count_is_inconclusive(self):
+        s = summary()
+        row_of(s, "baseline", 1)["container_state_before_stop"] = "false;x;true"
+        self.assertEqual(statuses(s)["oom_safety_status"], INC)
 
 
 if __name__ == "__main__":

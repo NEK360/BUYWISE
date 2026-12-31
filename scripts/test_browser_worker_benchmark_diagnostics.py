@@ -491,6 +491,7 @@ class RuntimeProcessDiscoveryTests(unittest.TestCase):
             def write(variant, verdict, state):
                 Path(tmp, f"{variant}-1-runtime-verification.json").write_text(json.dumps(verdict))
                 Path(tmp, f"{variant}-1-preflight-state.json").write_text(json.dumps(state))
+                Path(tmp, f"{variant}-1-renderer-limit.txt").write_text("configured=2\neffective=2\n")
             clean = {"status": "exited", "exit_code": 143, "oom_killed": False, "restart_count": 0}
             ok_verdict = {"ok": True, "error_codes": [], "pid": {"probe_pid": 5}, "runtime_concurrency": {"observed": 16}, "override_absent": True, "event": {"value": None}}
             write("baseline", ok_verdict, clean)
@@ -500,6 +501,63 @@ class RuntimeProcessDiscoveryTests(unittest.TestCase):
             self.assertFalse(diag.preflight_summary(tmp)["ok"])
             Path(tmp, "baseline-1-runtime-verification.json").unlink()
             self.assertFalse(diag.preflight_summary(tmp)["ok"])
+
+
+class PreflightRendererLimit(unittest.TestCase):
+    """D4: preflight reads configured and effective renderer limits; both must be 2. Synthetic inputs."""
+
+    CLEAN = {"status": "exited", "exit_code": 143, "oom_killed": False, "restart_count": 0}
+    OK = {"ok": True, "error_codes": []}
+
+    def _dir(self, renderer_text=None, skip_renderer=False):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for variant in ("baseline", "optimized"):
+            Path(tmp.name, f"{variant}-1-runtime-verification.json").write_text(json.dumps(self.OK))
+            Path(tmp.name, f"{variant}-1-preflight-state.json").write_text(json.dumps(self.CLEAN))
+            if skip_renderer:
+                continue
+            text = renderer_text if isinstance(renderer_text, str) else "configured=2\neffective=2\n"
+            Path(tmp.name, f"{variant}-1-renderer-limit.txt").write_text(text)
+        return tmp.name
+
+    def test_configured_and_effective_2_both_variants_pass(self):
+        out = diag.preflight_summary(self._dir())
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["renderer_limit_status"], "PASS")
+        for variant in ("baseline", "optimized"):
+            self.assertEqual(out["variants"][variant]["renderer_limit"]["status"], "PASS")
+
+    def test_configured_1_effective_2_is_fail_not_ok(self):
+        out = diag.preflight_summary(self._dir("configured=1\neffective=2\n"))
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["renderer_limit_status"], "FAIL")
+
+    def test_configured_2_effective_1_is_fail(self):
+        out = diag.preflight_summary(self._dir("configured=2\neffective=1\n"))
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["renderer_limit_status"], "FAIL")
+
+    def test_unknown_effective_value_is_inconclusive(self):
+        out = diag.preflight_summary(self._dir("configured=2\neffective=\n"))
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["renderer_limit_status"], "INCONCLUSIVE")
+
+    def test_missing_renderer_file_is_inconclusive(self):
+        out = diag.preflight_summary(self._dir(skip_renderer=True))
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["renderer_limit_status"], "INCONCLUSIVE")
+        self.assertEqual(out["variants"]["baseline"]["renderer_limit"]["reason"], "renderer-limit.txt missing")
+
+    def test_corrupt_renderer_file_is_inconclusive(self):
+        out = diag.preflight_summary(self._dir("configured=two\n"))
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["renderer_limit_status"], "INCONCLUSIVE")
+
+    def test_no_six_replica_requirement(self):
+        # Preflight only needs replicate 1 of each variant.
+        out = diag.preflight_summary(self._dir())
+        self.assertTrue(out["ok"])
 
 
 class HarnessRuntimeProbeStaticTests(unittest.TestCase):

@@ -389,6 +389,41 @@ def _startup_pid_cli(log_path: str) -> int:
     return 0
 
 
+REQUIRED_RENDERER_LIMIT = 2
+
+
+def renderer_limit_verdict(log_dir: str, variant: str) -> dict:
+    """Renderer limit of one preflight container, from renderer-limit.txt (configured and effective).
+
+    configured: the limit the harness asked for (`configured=N`).
+    effective:  the limit read from the running browser command line (`effective=N`).
+    Both must equal REQUIRED_RENDERER_LIMIT. A mismatch is FAIL; a missing or unreadable value is
+    INCONCLUSIVE. Nothing here is inferred from the plan or from the image.
+    """
+    path = os.path.join(log_dir, f"{variant}-1-renderer-limit.txt")
+    if not os.path.exists(path):
+        return {"status": "INCONCLUSIVE", "configured": None, "effective": None, "reason": "renderer-limit.txt missing"}
+    values: dict[str, str] = {}
+    with open(path, encoding="utf-8") as fh:
+        for line in fh.read().splitlines():
+            key, sep, value = line.partition("=")
+            if sep:
+                values[key.strip()] = value.strip()
+
+    def as_int(text):
+        return int(text) if text is not None and text.isdigit() else None
+
+    configured = as_int(values.get("configured"))
+    effective = as_int(values.get("effective"))
+    if configured is None or effective is None:
+        return {"status": "INCONCLUSIVE", "configured": configured, "effective": effective,
+                "reason": "configured or effective renderer limit unreadable"}
+    if configured != REQUIRED_RENDERER_LIMIT or effective != REQUIRED_RENDERER_LIMIT:
+        return {"status": "FAIL", "configured": configured, "effective": effective,
+                "reason": f"renderer limit must be {REQUIRED_RENDERER_LIMIT} for both values"}
+    return {"status": "PASS", "configured": configured, "effective": effective, "reason": ""}
+
+
 def preflight_summary(log_dir: str) -> dict:
     """Combine per-replicate runtime verdicts into one preflight verdict (no workload)."""
     variants: dict[str, dict] = {}
@@ -396,6 +431,7 @@ def preflight_summary(log_dir: str) -> dict:
         path = os.path.join(log_dir, f"{variant}-1-runtime-verification.json")
         state_path = os.path.join(log_dir, f"{variant}-1-preflight-state.json")
         entry: dict = {"verdict_present": os.path.exists(path)}
+        entry["renderer_limit"] = renderer_limit_verdict(log_dir, variant)
         if entry["verdict_present"]:
             with open(path, encoding="utf-8") as fh:
                 entry["verdict"] = json.load(fh)
@@ -411,8 +447,11 @@ def preflight_summary(log_dir: str) -> dict:
             state.get("exit_code") in (0, 143) and state.get("oom_killed") is False and state.get("restart_count") == 0
         )
         variants[variant] = entry
-    ok = all(v["verdict"].get("ok") is True and v["clean_shutdown"] for v in variants.values())
-    return {"ok": ok, "variants": variants}
+    ok = all(v["verdict"].get("ok") is True and v["clean_shutdown"] and v["renderer_limit"]["status"] == "PASS"
+             for v in variants.values())
+    statuses = {v["renderer_limit"]["status"] for v in variants.values()}
+    renderer_status = "FAIL" if "FAIL" in statuses else ("INCONCLUSIVE" if "INCONCLUSIVE" in statuses else "PASS")
+    return {"ok": ok, "renderer_limit_status": renderer_status, "variants": variants}
 
 
 def _main(argv: list[str]) -> int:

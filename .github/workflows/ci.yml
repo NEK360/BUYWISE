@@ -21,7 +21,9 @@ jobs:
           python3 scripts/test_browser_worker_benchmark_diagnostics.py -v
           python3 scripts/test_browser_worker_benchmark_status.py -v
           python3 scripts/test_harness_summary_e2e.py -v
+          python3 scripts/test_harness_shell_mocked.py -v
           bash -n scripts/ram-run-mode.sh
+          bash -n scripts/browser-worker-memory-comparison.sh
       - uses: actions/setup-node@v7
         with:
           node-version: 22

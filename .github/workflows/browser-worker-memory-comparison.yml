@@ -7,6 +7,12 @@ name: Browser Worker full 49-source RAM comparison
 # workflow manually and type the exact confirmation string RUN-EXPLICIT-49-SOURCE-RAM.
 # A missing or different confirmation fails the run before any checkout or benchmark step.
 # Concurrency group browser-worker-ram-benchmarks is shared with the native-default workflow.
+#
+# Pinned pair (experiment A, documented in README): baseline f512b6e309cff807c3bcea6059d18566f03a37d0,
+# optimized 1e192abda54d6b45874eebf3af4bb31240d14956. Both are fixed full SHAs. The workflow checks
+# out exactly these SHAs and refuses to start the benchmark if either checkout differs. There is no
+# branch fallback and no dependency on the pull request event (manual dispatch has no PR SHAs).
+# The harness scripts come from the revision of this workflow, not from the benchmarked images.
 
 on:
   workflow_dispatch:
@@ -23,6 +29,10 @@ permissions:
 concurrency:
   group: browser-worker-ram-benchmarks
   cancel-in-progress: false
+
+env:
+  EXPLICIT_BASELINE_SHA: f512b6e309cff807c3bcea6059d18566f03a37d0
+  EXPLICIT_OPTIMIZED_SHA: 1e192abda54d6b45874eebf3af4bb31240d14956
 
 jobs:
   matched-baseline-optimized:
@@ -42,56 +52,70 @@ jobs:
           fi
           echo "Explicit-override 49-source run confirmed by manual dispatch."
 
-      - name: Checkout exact optimized PR revision
+      - name: Checkout benchmark harness (revision of this workflow)
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          path: optimized
+          ref: ${{ github.sha }}
+          path: harness
           persist-credentials: false
 
-      - name: Checkout exact base revision
+      - name: Checkout pinned baseline (f512b6e)
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.base.sha || 'fix/search-images-upstream-stage10' }}
+          ref: ${{ env.EXPLICIT_BASELINE_SHA }}
           path: baseline
           persist-credentials: false
 
-      - name: Record immutable comparison SHAs and runner details
+      - name: Checkout pinned optimized (1e192ab)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.EXPLICIT_OPTIMIZED_SHA }}
+          path: optimized
+          persist-credentials: false
+
+      - name: Verify pinned SHAs before the benchmark and record runner details
         shell: bash
         run: |
           set -euo pipefail
-          echo "BASELINE_SHA=$(git -C baseline rev-parse HEAD)" | tee "$RUNNER_TEMP/ram-comparison-revisions.txt"
-          echo "OPTIMIZED_SHA=$(git -C optimized rev-parse HEAD)" | tee -a "$RUNNER_TEMP/ram-comparison-revisions.txt"
+          test "$(git -C baseline rev-parse HEAD)" = "$EXPLICIT_BASELINE_SHA"
+          test "$(git -C optimized rev-parse HEAD)" = "$EXPLICIT_OPTIMIZED_SHA"
+          {
+            echo "BASELINE_SHA=$EXPLICIT_BASELINE_SHA"
+            echo "OPTIMIZED_SHA=$EXPLICIT_OPTIMIZED_SHA"
+            echo "HARNESS_SHA=$(git -C harness rev-parse HEAD)"
+            echo "BENCHMARK_MODE=explicit_override"
+          } | tee "$RUNNER_TEMP/ram-comparison-revisions.txt"
           uname -a | tee "$RUNNER_TEMP/ram-comparison-runner.txt"
           docker version | tee -a "$RUNNER_TEMP/ram-comparison-runner.txt"
           docker info --format 'CPUs={{.NCPU}} MemoryBytes={{.MemTotal}}' | tee -a "$RUNNER_TEMP/ram-comparison-runner.txt"
 
-      - name: Validate RAM comparison shell syntax
-        shell: bash
-        run: bash -n optimized/scripts/browser-worker-memory-comparison.sh
-
-      - name: Unit-test readiness diagnostics and runtime concurrency parsing
+      - name: Validate harness syntax and run harness unit and mocked tests
         shell: bash
         run: |
           set -euo pipefail
-          python3 optimized/scripts/test_browser_worker_benchmark_diagnostics.py -v
+          bash -n harness/scripts/browser-worker-memory-comparison.sh
+          python3 harness/scripts/test_browser_worker_benchmark_diagnostics.py
+          python3 harness/scripts/test_browser_worker_benchmark_status.py
+          python3 harness/scripts/test_harness_summary_e2e.py
+          python3 harness/scripts/test_harness_shell_mocked.py
 
       - name: Run matched 49-source sequential and parallel comparison (3 repeats per version)
         shell: bash
         env:
-          # The base is the PR base SHA and the optimized is the PR head SHA. On a manual dispatch
-          # these are empty, so the provenance check is INCONCLUSIVE and the run cannot be PASS.
-          EXPECTED_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          EXPECTED_OPTIMIZED_SHA: ${{ github.event.pull_request.head.sha }}
+          BENCHMARK_MODE: explicit_override
+          HARNESS_DIR: ${{ github.workspace }}/harness
+          # Pinned expectations: a provenance FAIL on any mismatch, INCONCLUSIVE if a pin is missing.
+          EXPECTED_BASE_SHA: ${{ env.EXPLICIT_BASELINE_SHA }}
+          EXPECTED_OPTIMIZED_SHA: ${{ env.EXPLICIT_OPTIMIZED_SHA }}
         run: |
           set -euo pipefail
-          bash optimized/scripts/browser-worker-memory-comparison.sh "$GITHUB_WORKSPACE/baseline" "$GITHUB_WORKSPACE/optimized"
+          bash harness/scripts/browser-worker-memory-comparison.sh "$GITHUB_WORKSPACE/baseline" "$GITHUB_WORKSPACE/optimized"
 
       - name: Upload full RAM comparison evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: buywise-49-source-baseline-vs-optimized-parallel-ram-${{ github.sha }}
+          name: buywise-49-source-explicit-ram-${{ github.run_id }}-base-f512b6e-opt-1e192ab
           path: |
             ${{ runner.temp }}/buywise-ram-comparison-*
             ${{ runner.temp }}/ram-comparison-revisions.txt

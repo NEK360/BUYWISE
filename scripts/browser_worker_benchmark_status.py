@@ -1,26 +1,33 @@
 #!/usr/bin/env python3
 """Independent verdicts for the Browser Worker RAM benchmark summary (no Docker).
 
-Four separate statuses, each one of PASS / FAIL / INCONCLUSIVE:
+Three statuses, each one of PASS / FAIL / INCONCLUSIVE, plus provenance:
 
   concurrency_status  runtime source concurrency, override presence/absence, runtime event
-  measurement_status  per-replicate completeness of the required measurements
+  measurement_status  per-replicate completeness of measurements, renderer-limit comparability,
+                      process-scan errors, RSS provenance, WB/Ozon outcome integrity, and harness
+                      collection events
   oom_safety_status   cgroup OOM counters, container OOM/restart/stop state, memory limit
-  overall_status      PASS only when every required status and the provenance check are PASS
+  overall_status      PASS only when every category has no FAIL and no INCONCLUSIVE finding
+
+Every problem becomes one finding {status, category, check, reason}. There is exactly one
+classification path for all of them: built-in checks, harness events (`harness_events`), and
+legacy `validation_failures`. A legacy or harness item is never trusted as a bare string:
+its `code` decides its severity. An unknown code is INCONCLUSIVE, never PASS.
 
 Rules (the same for every category):
   FAIL          a violation that is actually observed (wrong value present, counter > 0,
-                wrong SHA, container OOM-killed or restarted).
-  INCONCLUSIVE  data is missing, unparsed, unknown, or an expected replicate row is absent.
-  PASS          every check of the category passed for every expected replicate.
+                wrong SHA, container OOM-killed or restarted, renderer limit not applied)
+  INCONCLUSIVE  data is missing, unparsed, unknown, unreadable, or a collection step failed
+  PASS          every check of the category passed for every expected replicate
 
-Missing data is never PASS. Zero-result is never inferred from `ok`: a marketplace outcome
-is zero-result only when its status is `ok` and `offers_returned` is exactly 0.
+Missing data is never PASS and never zero. Zero-result is decided only from an `ok` outcome
+whose `offers_returned` is exactly 0.
 
 Upstream SourceOutcome.status vocabulary (ru-marketplace-mcp ea295dab, models_output.py):
-ok, blocked, timeout, error, unhealthy, not_installed. CAPTCHA/WAF is not a status; it is
-read from `challenge_type` (captcha, login_or_captcha) or from an `error_code` containing
-captcha or waf, on a `blocked` outcome.
+ok, blocked, timeout, error, unhealthy, not_installed. CAPTCHA/WAF is not a status: it is a
+`blocked` outcome whose `challenge_type` is captcha or login_or_captcha, or whose `error_code`
+contains captcha or waf.
 """
 from __future__ import annotations
 
@@ -39,24 +46,82 @@ MEMORY_LIMIT_BYTES = 2 * 1024**3
 NANO_CPUS = 1_000_000_000
 OOM_KEYS = ("oom", "oom_kill", "oom_group_kill")
 FINAL_CLEAN_STOP = "false;0;0"  # OOMKilled;ExitCode;RestartCount after `docker stop`
-BEFORE_STOP_RUNNING = ("false", "0", "true")  # OOMKilled;RestartCount;Running before stop
 CONCURRENCY_MISMATCH_CODES = {"runtime_concurrency_mismatch", "runtime_event_mismatch"}
+# Upstream SourceOutcome.status values (ea295dab). Anything else is an unknown outcome.
+UPSTREAM_STATUSES = ("ok", "blocked", "timeout", "error", "unhealthy", "not_installed")
+CHALLENGE_TYPES_CAPTCHA = ("captcha", "login_or_captcha")
+# Category keys of one outcome. Blocked and CAPTCHA/WAF are disjoint; `ok` counts both zero-result
+# and ok-with-offers. `unknown_status` covers a malformed or undecidable record.
 OUTCOME_CATEGORIES = (
-    "ok_with_offers", "zero_result", "timeout", "blocked", "captcha_waf",
-    "error", "unknown_status", "duplicate", "missing",
+    "ok_with_offers", "zero_result", "timeout", "blocked", "captcha_waf", "error",
+    "unhealthy", "not_installed", "unknown_status", "duplicate", "missing",
 )
 COMPARISON_SCOPE = (
     "The two images differ in production components beyond source concurrency (patch chain, "
     "MCP auth, entrypoint, nginx template, package.json). RAM deltas are NOT attributable "
     "solely to concurrency."
 )
+EXPECTED_RENDERER_LIMIT_KEY = "expected_renderer_limit"
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _CAPTCHA_WAF_RE = re.compile(r"captcha|waf", re.IGNORECASE)
 
 PASS, FAIL, INC = "PASS", "FAIL", "INCONCLUSIVE"
+CATEGORIES = ("concurrency", "measurement", "oom_safety", "provenance")
+
+# Harness events and legacy validation items: code -> category. FAIL codes are confirmed
+# violations; INCONCLUSIVE codes are collection or parsing problems that prevent a verdict.
+FAIL_CODES = {
+    "container_oom_killed": "oom_safety",
+    "container_restarted": "oom_safety",
+    "clean_shutdown_violation": "oom_safety",
+    "memory_limit_violation": "oom_safety",
+    "sha_mismatch": "provenance",
+    "concurrency_violation": "concurrency",
+    "native_default_mismatch": "concurrency",
+    "renderer_limit_violation": "measurement",
+    "runtime_version_mismatch": "measurement",
+    "source_set_violation": "measurement",
+    "duplicate_outcome": "measurement",
+    "tool_error": "measurement",
+    "runtime_verification_failed": "concurrency",
+    "parallel_no_overlap": "measurement",
+    "oom_event_nonzero": "oom_safety",
+    "container_state_violation": "oom_safety",
+}
+INCONCLUSIVE_CODES = {
+    "docker_build_failed": "measurement",
+    "docker_run_failed": "measurement",
+    "docker_exec_failed": "measurement",
+    "docker_inspect_failed": "measurement",
+    "docker_stop_failed": "measurement",
+    "docker_logs_failed": "measurement",
+    "docker_rm_failed": "measurement",
+    "docker_state_unavailable": "measurement",
+    "container_not_ready": "measurement",
+    "replicate_skipped": "measurement",
+    "result_missing": "measurement",
+    "result_parse_error": "measurement",
+    "sampler_failed": "measurement",
+    "cgroup_read_failed": "oom_safety",
+    "final_capture_failed": "measurement",
+    "cdp_probe_failed": "measurement",
+    "probe_failed": "concurrency",
+    "renderer_limit_unreadable": "measurement",
+    "redaction_failed": "measurement",
+    "summary_failed": "measurement",
+    "finalize_failed": "measurement",
+    "events_unreadable": "measurement",
+    "replicate_failed": "measurement",
+    "override_unknown": "concurrency",
+    "parallel_incomplete": "measurement",
+    "rss_incomplete": "measurement",
+    "container_state_unreadable": "oom_safety",
+    "result_missing": "measurement",
+    "result_parse_error": "measurement",
+}
 
 
-def _finding(status: str, category: str, variant: str | None, replicate: int | None, check: str, reason: str) -> dict:
+def _finding(status: str, category: str, variant, replicate, check: str, reason: str) -> dict:
     return {"status": status, "category": category, "variant": variant, "replicate": replicate,
             "check": check, "reason": reason}
 
@@ -65,19 +130,22 @@ def _num(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _row_map(summary: dict) -> dict:
-    """(variant, replicate) -> row. Duplicated rows make the key ambiguous; they are reported."""
+    """(variant, replicate) -> list of rows. Duplicated rows make the key ambiguous; they are reported."""
     rows: dict = {}
     for row in summary.get("replicates", []) or []:
         if not isinstance(row, dict):
             continue
-        key = (row.get("variant"), row.get("replicate"))
-        rows.setdefault(key, []).append(row)
+        rows.setdefault((row.get("variant"), row.get("replicate")), []).append(row)
     return rows
 
 
 def _select_rows(summary: dict, category: str, findings: list) -> dict:
-    """Return the single row per expected (variant, replicate); report missing/duplicate/unparsed."""
+    """Return the single parsed row per expected (variant, replicate); report missing/duplicate/unparsed."""
     grouped = _row_map(summary)
     selected: dict = {}
     for variant in VARIANTS:
@@ -101,6 +169,40 @@ def _select_rows(summary: dict, category: str, findings: list) -> dict:
 def _expected_concurrency(summary: dict, variant: str):
     value = (summary.get("expected_source_concurrency") or {}).get(variant)
     return value if _num(value) else None
+
+
+# --------------------------------------------------------------------------- harness events
+def harness_event_findings(summary: dict) -> list:
+    """Classify harness events and legacy validation items by their code, never by their text."""
+    findings: list = []
+    for ev in summary.get("harness_events") or []:
+        if not isinstance(ev, dict):
+            findings.append(_finding(INC, "measurement", None, None, "harness_event", "malformed harness event"))
+            continue
+        findings.append(_classify_coded(ev, "harness_event"))
+    for item in summary.get("validation_failures") or []:
+        if not isinstance(item, dict):
+            findings.append(_finding(INC, "measurement", None, None, "legacy_validation",
+                                     "malformed validation item"))
+            continue
+        findings.append(_classify_coded(item, "legacy_validation"))
+    return findings
+
+
+def _classify_coded(item: dict, check: str) -> dict:
+    code = item.get("code")
+    variant, rep = item.get("variant"), item.get("replicate")
+    detail = str(item.get("detail") or item.get("reason") or "")[:300]
+    if code in FAIL_CODES:
+        return _finding(FAIL, FAIL_CODES[code], variant, rep, str(code), detail or str(code))
+    if code in INCONCLUSIVE_CODES:
+        return _finding(INC, INCONCLUSIVE_CODES[code], variant, rep, str(code), detail or str(code))
+    return _finding(INC, "measurement", variant, rep, check,
+                    f"unrecognized diagnostic code {code!r}; cannot be treated as PASS")
+
+
+def _by_category(findings: list, category: str) -> list:
+    return [f for f in findings if f["category"] == category]
 
 
 # --------------------------------------------------------------------------- concurrency
@@ -162,7 +264,7 @@ def concurrency_findings(summary: dict) -> list:
     return findings
 
 
-# --------------------------------------------------------------------------- measurement
+# --------------------------------------------------------------------------- outcomes
 def classify_outcome(item) -> str:
     """Map one worker SourceOutcome to exactly one category. Never maps ok to 'has offers'."""
     if not isinstance(item, dict):
@@ -170,19 +272,17 @@ def classify_outcome(item) -> str:
     status = item.get("status")
     if status == "ok":
         offers = item.get("offers_returned")
-        if not isinstance(offers, int) or isinstance(offers, bool):
+        if not _int(offers):
             return "unknown_status"  # zero-result cannot be decided without the count
         return "zero_result" if offers == 0 else "ok_with_offers"
-    if status == "timeout":
-        return "timeout"
     if status == "blocked":
         challenge = item.get("challenge_type")
         code = str(item.get("error_code") or "")
-        if challenge in ("captcha", "login_or_captcha") or _CAPTCHA_WAF_RE.search(code):
+        if challenge in CHALLENGE_TYPES_CAPTCHA or _CAPTCHA_WAF_RE.search(code):
             return "captcha_waf"
         return "blocked"
-    if status in ("error", "unhealthy", "not_installed"):
-        return "error"
+    if status in ("timeout", "error", "unhealthy", "not_installed"):
+        return status
     return "unknown_status"
 
 
@@ -190,6 +290,61 @@ def _outcomes_for(result: dict, marketplace: str) -> list:
     return [o for o in (result.get("source_outcomes") or []) if isinstance(o, dict) and o.get("source") == marketplace]
 
 
+def _check_scan_errors(findings: list, cat: str, variant, rep, name: str, snap) -> None:
+    """process_scan_errors must be a confirmed zero. Missing, corrupt or >0 is INCONCLUSIVE."""
+    if not isinstance(snap, dict) or "process_scan_errors" not in snap:
+        findings.append(_finding(INC, cat, variant, rep, f"{name}_scan_errors", "process_scan_errors missing"))
+        return
+    value = snap.get("process_scan_errors")
+    if not _int(value) or value < 0:
+        findings.append(_finding(INC, cat, variant, rep, f"{name}_scan_errors", f"process_scan_errors unreadable: {value!r}"))
+    elif value > 0:
+        findings.append(_finding(INC, cat, variant, rep, f"{name}_scan_errors",
+                                 f"{value} process scan errors at {name}; RSS totals may be understated"))
+
+
+def _rss_series_findings(findings: list, cat: str, variant, rep, row: dict) -> None:
+    series = row.get("process_rss_time_series") or {}
+    if not isinstance(series, dict) or not _num(series.get("sample_count")) or series.get("sample_count") < 2:
+        findings.append(_finding(INC, cat, variant, rep, "rss_samples", "fewer than two one-second RSS samples"))
+        return
+    for field in ("python_rss_peak_bytes", "chromium_rss_peak_bytes", "renderer_rss_peak_bytes"):
+        if not _num(series.get(field)) or series.get(field) <= 0:
+            findings.append(_finding(INC, cat, variant, rep, f"rss_{field}", f"RSS series peak unavailable: {field}"))
+    _check_scan_errors(findings, cat, variant, rep, "rss_series", series)
+
+
+def _find_outcome_records(result: dict, findings: list, cat, variant, rep, label: str) -> None:
+    outcomes = result.get("source_outcomes")
+    if not isinstance(outcomes, list):
+        findings.append(_finding(INC, cat, variant, rep, f"{label}_outcomes", "source_outcomes missing"))
+        return
+    if result.get("source_outcomes_count") is None:
+        findings.append(_finding(INC, cat, variant, rep, f"{label}_outcome_count", "outcome count missing"))
+    elif result.get("source_outcomes_count") != EXPECTED_SOURCES:
+        findings.append(_finding(INC, cat, variant, rep, f"{label}_outcome_count",
+                                 f"incomplete outcomes: count {result.get('source_outcomes_count')}, expected {EXPECTED_SOURCES}"))
+    names = [o.get("source") for o in outcomes if isinstance(o, dict)]
+    if len(set(names)) != len(names):
+        findings.append(_finding(FAIL, cat, variant, rep, f"{label}_outcome_records",
+                                 f"duplicated outcome records ({len(names)} records, {len(set(names))} unique sources)"))
+    elif len(outcomes) != EXPECTED_SOURCES:
+        findings.append(_finding(INC, cat, variant, rep, f"{label}_outcome_records",
+                                 f"incomplete outcome records: {len(outcomes)} of {EXPECTED_SOURCES}"))
+    for item in outcomes:
+        if classify_outcome(item) == "unknown_status":
+            findings.append(_finding(INC, cat, variant, rep, f"{label}_outcome_status",
+                                     "unknown or corrupt outcome record, or undecidable zero-result"))
+            break
+    for marketplace in MARKETPLACES:
+        found = _outcomes_for(result, marketplace)
+        if not found:
+            findings.append(_finding(INC, cat, variant, rep, f"{label}_{marketplace}", f"{marketplace} outcome missing"))
+        elif len(found) > 1:
+            findings.append(_finding(FAIL, cat, variant, rep, f"{label}_{marketplace}", f"{marketplace} outcome duplicated"))
+
+
+# --------------------------------------------------------------------------- measurement
 def measurement_findings(summary: dict) -> list:
     cat = "measurement"
     findings: list = []
@@ -200,6 +355,8 @@ def measurement_findings(summary: dict) -> list:
         if not results:
             findings.append(_finding(INC, cat, variant, rep, "results_present", "results block missing"))
             continue
+        if not isinstance(requested, list) or len(requested) != EXPECTED_SOURCES or len(set(requested)) != EXPECTED_SOURCES:
+            findings.append(_finding(INC, cat, variant, rep, "requested_sources", "requested source list not recorded"))
         for label in SEARCH_LABELS:
             result = results.get(label)
             if not isinstance(result, dict):
@@ -207,57 +364,33 @@ def measurement_findings(summary: dict) -> list:
                 continue
             if result.get("tool_error") is True:
                 findings.append(_finding(FAIL, cat, variant, rep, f"{label}_tool_error", "top-level MCP tool error"))
-            if not isinstance(requested, list) or len(requested) != EXPECTED_SOURCES:
-                findings.append(_finding(INC, cat, variant, rep, "requested_sources", "requested source list not recorded"))
             queried = result.get("sources_queried")
             if not isinstance(queried, list):
                 findings.append(_finding(INC, cat, variant, rep, f"{label}_queried", "sources_queried missing"))
             elif isinstance(requested, list) and (set(queried) != set(requested) or len(queried) != EXPECTED_SOURCES):
                 findings.append(_finding(FAIL, cat, variant, rep, f"{label}_queried",
                                          f"queried {len(queried)} sources, expected {EXPECTED_SOURCES} exact set"))
-            outcomes = result.get("source_outcomes")
-            if not isinstance(outcomes, list):
-                findings.append(_finding(INC, cat, variant, rep, f"{label}_outcomes", "source_outcomes missing"))
-                outcomes = []
-            # Incomplete outcomes (count or records missing) are INCONCLUSIVE: the cause cannot be
-            # attributed from the record alone. A duplicated outcome is a confirmed aggregation fault.
-            if result.get("source_outcomes_count") is None:
-                findings.append(_finding(INC, cat, variant, rep, f"{label}_outcome_count", "outcome count missing"))
-            elif result.get("source_outcomes_count") != EXPECTED_SOURCES:
-                findings.append(_finding(INC, cat, variant, rep, f"{label}_outcome_count",
-                                         f"incomplete outcomes: count {result.get('source_outcomes_count')}, expected {EXPECTED_SOURCES}"))
-            if outcomes:
-                names = [o.get("source") for o in outcomes if isinstance(o, dict)]
-                if len(set(names)) != len(names):
-                    findings.append(_finding(FAIL, cat, variant, rep, f"{label}_outcome_records",
-                                             f"duplicated outcome records ({len(names)} records, {len(set(names))} unique sources)"))
-                elif len(outcomes) != EXPECTED_SOURCES:
-                    findings.append(_finding(INC, cat, variant, rep, f"{label}_outcome_records",
-                                             f"incomplete outcome records: {len(outcomes)} of {EXPECTED_SOURCES}"))
-            for item in outcomes:
-                if classify_outcome(item) == "unknown_status":
-                    findings.append(_finding(INC, cat, variant, rep, f"{label}_outcome_status",
-                                             "unknown outcome status or undecidable zero-result"))
-                    break
-            for marketplace in MARKETPLACES:
-                found = _outcomes_for(result, marketplace)
-                if not found:
-                    findings.append(_finding(INC, cat, variant, rep, f"{label}_{marketplace}",
-                                             f"{marketplace} outcome missing"))
-                elif len(found) > 1:
-                    findings.append(_finding(FAIL, cat, variant, rep, f"{label}_{marketplace}",
-                                             f"{marketplace} outcome duplicated"))
+            _find_outcome_records(result, findings, cat, variant, rep, label)
             if not _num(result.get("duration_ms")):
                 findings.append(_finding(INC, cat, variant, rep, f"{label}_duration", "search duration missing"))
             metrics = result.get("metrics")
             if not isinstance(metrics, dict) or not _num(metrics.get("memory_peak_bytes")) or not _num(metrics.get("memory_current_bytes")):
                 findings.append(_finding(INC, cat, variant, rep, f"{label}_cgroup", "cgroup memory snapshot missing"))
+                _check_scan_errors(findings, cat, variant, rep, label, {})
+            else:
+                _check_scan_errors(findings, cat, variant, rep, label, metrics)
+            available = result.get("rss_metrics_available")
+            if not isinstance(available, dict) or not _int(available.get("python_process_scan_errors")):
+                findings.append(_finding(INC, cat, variant, rep, f"{label}_rss_available",
+                                         "rss_metrics_available.python_process_scan_errors missing"))
         cold = results.get("cold_metrics")
         if not isinstance(cold, dict) or not _num(cold.get("memory_current_bytes")):
             findings.append(_finding(INC, cat, variant, rep, "cold_cgroup", "cold cgroup snapshot missing"))
+        _check_scan_errors(findings, cat, variant, rep, "cold", cold)
         parallel = results.get("parallel_search_metrics")
         if not isinstance(parallel, dict) or not _num(parallel.get("memory_current_bytes")):
             findings.append(_finding(INC, cat, variant, rep, "parallel_cgroup", "parallel cgroup snapshot missing"))
+        _check_scan_errors(findings, cat, variant, rep, "parallel", parallel)
         if results.get("parallel_search_completed_requests") != 2:
             findings.append(_finding(INC, cat, variant, rep, "parallel_completed", "parallel completion count missing or not 2"))
         overlap = (row.get("timeline") or {}).get("parallel_search_overlap_ms")
@@ -270,17 +403,20 @@ def measurement_findings(summary: dict) -> list:
         rss = row.get("rss_validation") or {}
         if rss.get("complete") is not True:
             findings.append(_finding(INC, cat, variant, rep, "rss_complete", f"RSS evidence incomplete: {rss.get('missing')}"))
-        series = row.get("process_rss_time_series") or {}
-        if not _num(series.get("sample_count")) or series.get("sample_count") < 2:
-            findings.append(_finding(INC, cat, variant, rep, "rss_samples", "fewer than two one-second RSS samples"))
+        _rss_series_findings(findings, cat, variant, rep, row)
+        final_rss = row.get("final_process_rss")
+        if not isinstance(final_rss, dict):
+            findings.append(_finding(INC, cat, variant, rep, "final_process_rss", "final process RSS missing"))
+        else:
+            _check_scan_errors(findings, cat, variant, rep, "final_rss", final_rss)
         sampling = row.get("cgroup_sampling") or {}
         if not _num(sampling.get("rows")) or sampling.get("rows") <= 0:
             findings.append(_finding(INC, cat, variant, rep, "cgroup_sampling", "no cgroup/CPU sampling rows"))
-        elif _num(sampling.get("unreadable")) and sampling.get("unreadable") > 0:
-            findings.append(_finding(INC, cat, variant, rep, "cgroup_sampling",
-                                     f"{sampling.get('unreadable')} of {sampling.get('rows')} sampling rows unreadable"))
         elif not _num(sampling.get("unreadable")):
             findings.append(_finding(INC, cat, variant, rep, "cgroup_sampling", "unreadable count missing"))
+        elif sampling.get("unreadable") > 0:
+            findings.append(_finding(INC, cat, variant, rep, "cgroup_sampling",
+                                     f"{sampling.get('unreadable')} of {sampling.get('rows')} sampling rows unreadable"))
         config = row.get("runtime_config") or {}
         if not _num(config.get("nano_cpus")):
             findings.append(_finding(INC, cat, variant, rep, "cpu_limit", "CPU limit not read from Docker"))
@@ -292,10 +428,46 @@ def measurement_findings(summary: dict) -> list:
             findings.append(_finding(INC, cat, variant, rep, "image_id", "image id not recorded"))
         if not isinstance(row.get("final_cgroup"), dict):
             findings.append(_finding(INC, cat, variant, rep, "final_cgroup", "final cgroup snapshot unreadable"))
-        if not isinstance(row.get("final_process_rss"), dict):
-            findings.append(_finding(INC, cat, variant, rep, "final_process_rss", "final process RSS missing"))
         if not isinstance(row.get("container_state_after_stop"), str):
             findings.append(_finding(INC, cat, variant, rep, "stop_state", "container stop state not recorded"))
+    return findings
+
+
+# --------------------------------------------------------------------------- comparability
+def comparability_findings(summary: dict) -> list:
+    """Renderer-limit comparability. Reported inside measurement_status.
+
+    configured: the limit the harness asked for (summary level, pinned per mode).
+    observed:   the limit read from each running browser command line (row level).
+    observed != configured -> FAIL. Unknown observed or unknown configured -> INCONCLUSIVE.
+    """
+    cat = "measurement"
+    findings: list = []
+    configured = summary.get("configured_renderer_limit")
+    expected = summary.get(EXPECTED_RENDERER_LIMIT_KEY)
+    rows = _select_rows(summary, cat, [])  # missing rows are already reported by measurement
+    if not _int(configured) or configured <= 0:
+        findings.append(_finding(INC, cat, None, None, "renderer_limit_configured", "configured renderer limit not recorded"))
+    elif not _int(expected):
+        findings.append(_finding(INC, cat, None, None, "renderer_limit_expected", "pinned renderer limit not recorded"))
+    elif configured != expected:
+        findings.append(_finding(FAIL, cat, None, None, "renderer_limit_pinned",
+                                 f"configured renderer limit {configured}, pinned {expected}"))
+    for (variant, rep), row in rows.items():
+        observed = row.get("observed_renderer_process_limit")
+        if observed is None:
+            findings.append(_finding(INC, cat, variant, rep, "renderer_limit_observed", "observed renderer limit unknown"))
+        elif _int(configured) and observed != configured:
+            findings.append(_finding(FAIL, cat, variant, rep, "renderer_limit_applied",
+                                     f"configured renderer limit {configured} not applied; observed {observed}"))
+    for rep in REPLICATES:
+        base, opt = rows.get(("baseline", rep)), rows.get(("optimized", rep))
+        if base is None or opt is None:
+            continue
+        b, o = base.get("observed_renderer_process_limit"), opt.get("observed_renderer_process_limit")
+        if b is not None and o is not None and b != o:
+            findings.append(_finding(FAIL, cat, None, rep, "renderer_limit_matched",
+                                     f"observed renderer limit differs between variants: baseline {b}, optimized {o}"))
     return findings
 
 
@@ -375,11 +547,10 @@ def provenance_findings(summary: dict) -> list:
             findings.append(_finding(INC, cat, variant, None, "recorded_sha", "recorded SHA missing or malformed"))
         elif isinstance(expected, str) and _SHA_RE.match(expected) and recorded != expected:
             findings.append(_finding(FAIL, cat, variant, None, "sha_matches_pin", f"recorded {recorded}, pinned {expected}"))
-    rows = _row_map(summary)
-    for (variant, rep), matches in rows.items():
+    for (variant, rep), matches in _row_map(summary).items():
+        if variant not in VARIANTS:
+            continue
         for row in matches:
-            if variant not in VARIANTS:
-                continue
             row_sha = row.get("variant_sha")
             if not isinstance(row_sha, str) or not _SHA_RE.match(row_sha):
                 findings.append(_finding(INC, cat, variant, rep, "row_sha", "replicate SHA missing"))
@@ -388,22 +559,26 @@ def provenance_findings(summary: dict) -> list:
     return findings
 
 
-# --------------------------------------------------------------------------- marketplace table
+# --------------------------------------------------------------------------- WB/Ozon table
 def marketplace_table(summary: dict) -> dict:
-    """WB/Ozon outcomes per variant: every search of every replicate is one request."""
+    """WB/Ozon outcomes per variant and source: every search of every replicate is one request.
+
+    Values come only from the recorded outcomes. A missing row or outcome is `missing`, never a
+    source error. A corrupt outcome is `unknown_status` (INCONCLUSIVE).
+    """
     table: dict = {}
     grouped = _row_map(summary)
     for variant in VARIANTS:
         table[variant] = {}
         for marketplace in MARKETPLACES:
             counts = {key: 0 for key in OUTCOME_CATEGORIES}
-            counts["total_requests"] = 0
+            counts["total"] = 0
             for rep in REPLICATES:
                 matches = grouped.get((variant, rep), [])
                 row = matches[0] if len(matches) == 1 else None
                 results = (row or {}).get("results") if isinstance((row or {}).get("results"), dict) else {}
                 for label in SEARCH_LABELS:
-                    counts["total_requests"] += 1
+                    counts["total"] += 1
                     result = results.get(label) if isinstance(results.get(label), dict) else None
                     found = _outcomes_for(result, marketplace) if result else []
                     if not found:
@@ -412,10 +587,34 @@ def marketplace_table(summary: dict) -> dict:
                         counts["duplicate"] += 1
                     else:
                         counts[classify_outcome(found[0])] += 1
-            counts["ok_status_total"] = counts["ok_with_offers"] + counts["zero_result"]
-            counts["accounted"] = sum(counts[k] for k in OUTCOME_CATEGORIES) == counts["total_requests"]
+            counts["ok"] = counts["ok_with_offers"] + counts["zero_result"]
+            counts["accounted"] = sum(counts[k] for k in OUTCOME_CATEGORIES) == counts["total"]
             table[variant][marketplace] = counts
     return table
+
+
+def marketplace_markdown(table: dict) -> str:
+    head = ("| Variant | Source | Total | OK | Timeout | Blocked | Error | Unhealthy | Not installed "
+            "| Zero-result | CAPTCHA/WAF | Missing |")
+    rule = "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+    lines = [head, rule]
+    notes = []
+    for variant in VARIANTS:
+        for marketplace in MARKETPLACES:
+            e = (table or {}).get(variant, {}).get(marketplace, {})
+            lines.append("| {v} | {m} | {t} | {ok} | {to} | {b} | {er} | {uh} | {ni} | {z} | {c} | {mi} |".format(
+                v=variant, m=marketplace, t=e.get("total"), ok=e.get("ok"), to=e.get("timeout"),
+                b=e.get("blocked"), er=e.get("error"), uh=e.get("unhealthy"), ni=e.get("not_installed"),
+                z=e.get("zero_result"), c=e.get("captcha_waf"), mi=e.get("missing")))
+            if e.get("unknown_status") or e.get("duplicate"):
+                notes.append(f"{variant}/{marketplace}: corrupt or unknown outcomes {e.get('unknown_status')}, "
+                             f"duplicate outcomes {e.get('duplicate')} (both prevent a verdict)")
+    lines.append("")
+    lines.append("OK = status `ok` (ok with offers, plus zero-result). Zero-result = ok with offers_returned exactly 0. "
+                 "Blocked and CAPTCHA/WAF are disjoint: a CAPTCHA/WAF block is counted only under CAPTCHA/WAF. "
+                 "Missing = no outcome recorded for that search; it is not a source error.")
+    lines.extend(notes)
+    return "\n".join(lines) + "\n"
 
 
 # --------------------------------------------------------------------------- verdict
@@ -429,66 +628,30 @@ def _status(findings: list) -> str:
 
 def compute_statuses(summary: dict) -> dict:
     conc = concurrency_findings(summary)
-    meas = measurement_findings(summary)
+    meas = measurement_findings(summary) + comparability_findings(summary)
     oom = oom_findings(summary)
     prov = provenance_findings(summary)
-    comp = comparability_findings(summary)
+    events = harness_event_findings(summary)
+    conc += _by_category(events, "concurrency")
+    meas += _by_category(events, "measurement")
+    oom += _by_category(events, "oom_safety")
+    prov += _by_category(events, "provenance")
     statuses = {
         "concurrency_status": _status(conc),
         "measurement_status": _status(meas),
         "oom_safety_status": _status(oom),
     }
-    legacy = summary.get("validation_failures") or []
-    required = [statuses["concurrency_status"], statuses["measurement_status"], statuses["oom_safety_status"],
-                _status(prov), _status(comp)]
-    if FAIL in required:
-        overall = FAIL
-    elif all(s == PASS for s in required) and not legacy:
-        overall = PASS
-    else:
-        overall = INC
-    statuses["overall_status"] = overall
+    # overall: any FAIL -> FAIL; else any INCONCLUSIVE -> INCONCLUSIVE; else PASS. Every finding
+    # (built-in, harness event, legacy item) takes part in this decision.
+    statuses["overall_status"] = _status(conc + meas + oom + prov)
     reasons = {
         "concurrency": conc,
         "measurement": meas,
         "oom_safety": oom,
         "provenance": prov,
-        "comparability": comp,
-        "legacy_validation_failures": legacy,
+        "harness_events": events,
     }
     return {"statuses": statuses, "reasons": reasons, "provenance_status": _status(prov)}
-
-
-def comparability_findings(summary: dict) -> list:
-    """Matched conditions. Confirmed mismatches are FAIL; unknown values are INCONCLUSIVE.
-
-    Renderer limit: each container must apply the configured renderer limit as read from its
-    running browser command line, and both variants must match each other per replicate.
-    A hard-coded limit in an image (ignoring the env) is a confirmed condition violation.
-    """
-    cat = "comparability"
-    findings: list = []
-    configured = summary.get("configured_renderer_limit")
-    rows = _select_rows(summary, cat, findings)
-    for (variant, rep), row in rows.items():
-        effective = row.get("effective_renderer_process_limit")
-        if effective is None:
-            findings.append(_finding(INC, cat, variant, rep, "renderer_limit_read", "effective renderer limit not read"))
-        elif not _num(configured) or configured <= 0:
-            findings.append(_finding(INC, cat, variant, rep, "renderer_limit_configured", "configured renderer limit not recorded"))
-        elif effective != configured:
-            findings.append(_finding(FAIL, cat, variant, rep, "renderer_limit_applied",
-                                     f"configured renderer limit {configured} not applied; effective {effective}"))
-    for rep in REPLICATES:
-        base = rows.get(("baseline", rep))
-        opt = rows.get(("optimized", rep))
-        if base is None or opt is None:
-            continue
-        b, o = base.get("effective_renderer_process_limit"), opt.get("effective_renderer_process_limit")
-        if b is not None and o is not None and b != o:
-            findings.append(_finding(FAIL, cat, None, rep, "renderer_limit_matched",
-                                     f"renderer limit differs between variants: baseline {b}, optimized {o}"))
-    return findings
 
 
 def replicate_metrics(row: dict) -> dict:
@@ -500,46 +663,35 @@ def replicate_metrics(row: dict) -> dict:
     for result in searches.values():
         for item in result.get("source_outcomes") or []:
             counts["sources_processed"] += 1
-            counts[classify_outcome(item)] = counts.get(classify_outcome(item), 0) + 1
-    oom_before = (results.get("cold_metrics") or {}).get("oom_events") if isinstance(results.get("cold_metrics"), dict) else None
-    oom_after = row.get("final_metrics", {}).get("oom_events") if isinstance(row.get("final_metrics"), dict) else None
+            counts[classify_outcome(item)] += 1
+    cold = results.get("cold_metrics") if isinstance(results.get("cold_metrics"), dict) else {}
+    final = row.get("final_metrics") if isinstance(row.get("final_metrics"), dict) else {}
+    runtime = row.get("runtime_config") or {}
+    state = row.get("container_state_before_stop")
+    restart = None
+    if isinstance(state, str) and state.count(";") == 2 and state.split(";")[1].isdigit():
+        restart = int(state.split(";")[1])
     return {
         "variant_sha": row.get("variant_sha"),
-        "docker_server_version": (row.get("runtime_config") or {}).get("docker_server_version"),
-        "memory_limit_bytes": (row.get("runtime_config") or {}).get("memory_limit_bytes"),
-        "memory_swap_bytes": (row.get("runtime_config") or {}).get("memory_swap_bytes"),
-        "nano_cpus": (row.get("runtime_config") or {}).get("nano_cpus"),
+        "docker_server_version": runtime.get("docker_server_version"),
+        "image_id": runtime.get("image_id"),
+        "memory_limit_bytes": runtime.get("memory_limit_bytes"),
+        "memory_swap_bytes": runtime.get("memory_swap_bytes"),
+        "nano_cpus": runtime.get("nano_cpus"),
         "runtime_source_concurrency": row.get("observed_runtime_source_concurrency"),
-        "renderer_process_limit_effective": row.get("effective_renderer_process_limit"),
+        "configured_renderer_process_limit": row.get("configured_renderer_process_limit"),
+        "observed_renderer_process_limit": row.get("observed_renderer_process_limit"),
         "searches_executed": len(searches),
         "source_outcome_counts": counts,
-        "oom_events_before_searches": oom_before,
-        "oom_events_after_searches": oom_after,
-        "restart_count": (lambda s: int(s.split(";")[1]) if isinstance(s, str) and s.count(";") == 2 and s.split(";")[1].isdigit() else None)(row.get("container_state_before_stop")),
-        "container_state_before_stop": row.get("container_state_before_stop"),
+        "oom_events_before_searches": cold.get("oom_events"),
+        "oom_events_after_searches": final.get("oom_events"),
+        "restart_count": restart,
+        "container_state_before_stop": state,
         "container_state_after_stop": row.get("container_state_after_stop"),
         "search_duration_ms": {label: result.get("duration_ms") for label, result in searches.items()},
         "startup_ms": row.get("startup_ms"),
-        "cgroup_peak_bytes": (row.get("final_metrics") or {}).get("memory_peak_bytes") if isinstance(row.get("final_metrics"), dict) else None,
-        "sources_processed_per_search": {label: result.get("source_outcomes_count") for label, result in searches.items()},
+        "cgroup_peak_bytes": final.get("memory_peak_bytes"),
     }
-
-
-def marketplace_markdown(table: dict) -> str:
-    head = "| variant | marketplace | total | ok (status) | ok with offers | zero-result | timeout | blocked | CAPTCHA/WAF | error | unknown | duplicate | missing |"
-    rule = "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
-    lines = [head, rule]
-    for variant in VARIANTS:
-        for marketplace in MARKETPLACES:
-            e = table.get(variant, {}).get(marketplace, {})
-            lines.append("| {v} | {m} | {t} | {ok} | {wo} | {z} | {to} | {b} | {c} | {er} | {u} | {d} | {mi} |".format(
-                v=variant, m=marketplace, t=e.get("total_requests"), ok=e.get("ok_status_total"),
-                wo=e.get("ok_with_offers"), z=e.get("zero_result"), to=e.get("timeout"), b=e.get("blocked"),
-                c=e.get("captcha_waf"), er=e.get("error"), u=e.get("unknown_status"), d=e.get("duplicate"),
-                mi=e.get("missing")))
-    lines.append("")
-    lines.append("ok counts status only. zero-result (ok with 0 offers) is shown separately; ok is not proof of offers.")
-    return "\n".join(lines) + "\n"
 
 
 def finalize_summary(summary: dict) -> dict:
@@ -558,25 +710,36 @@ def finalize_summary(summary: dict) -> dict:
     return summary
 
 
+def _write_atomic(path: str, text: str) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(tmp, path)
+
+
 def _main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    fin = sub.add_parser("finalize", help="compute the four statuses and WB/Ozon table for a summary JSON")
+    fin = sub.add_parser("finalize", help="compute the statuses and WB/Ozon table for a summary JSON")
     fin.add_argument("--summary", required=True, help="summary JSON written by the harness (read)")
-    fin.add_argument("--out", required=True, help="finalized summary JSON (write)")
-    fin.add_argument("--markdown-out", default=None, help="optional WB/Ozon markdown table (write)")
+    fin.add_argument("--out", required=True, help="finalized summary JSON (write, atomic)")
+    fin.add_argument("--markdown-out", default=None, help="WB/Ozon markdown table (write, atomic)")
     args = parser.parse_args(argv)
-    with open(args.summary, encoding="utf-8") as fh:
-        summary = json.load(fh)
-    # Pins are supplied by the workflow; absent pins make the provenance check INCONCLUSIVE.
-    summary["expected_baseline_sha"] = os.environ.get("EXPECTED_BASE_SHA", "") or None
-    summary["expected_optimized_sha"] = os.environ.get("EXPECTED_OPTIMIZED_SHA", "") or None
-    finalized = finalize_summary(summary)
-    with open(args.out, "w", encoding="utf-8") as fh:
-        json.dump(finalized, fh, ensure_ascii=False, indent=2)
-    if args.markdown_out:
-        with open(args.markdown_out, "w", encoding="utf-8") as fh:
-            fh.write(marketplace_markdown(finalized["marketplace_outcomes_table"]))
+    try:
+        with open(args.summary, encoding="utf-8") as fh:
+            summary = json.load(fh)
+        if not isinstance(summary, dict):
+            raise ValueError("summary is not a JSON object")
+        # Pins come from the workflow; absent pins make the provenance check INCONCLUSIVE.
+        summary["expected_baseline_sha"] = os.environ.get("EXPECTED_BASE_SHA", "") or None
+        summary["expected_optimized_sha"] = os.environ.get("EXPECTED_OPTIMIZED_SHA", "") or None
+        finalized = finalize_summary(summary)
+        _write_atomic(args.out, json.dumps(finalized, ensure_ascii=False, indent=2))
+        if args.markdown_out:
+            _write_atomic(args.markdown_out, marketplace_markdown(finalized["marketplace_outcomes_table"]))
+    except Exception as exc:  # internal error: exit 2, never a verdict
+        print(json.dumps({"finalize_error": f"{type(exc).__name__}: {str(exc)[:300]}"}), file=sys.stderr)
+        return 2
     print(json.dumps({"statuses": finalized["statuses"], "provenance_status": finalized["provenance_status"],
                       "comparison_valid": finalized["comparison_valid"]}, sort_keys=True))
     return 0 if finalized["comparison_valid"] else 1
