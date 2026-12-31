@@ -105,11 +105,33 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo "runner: python3=$(python3 -VV 2>&1) bash=${BASH_VERSION} locale LANG=${LANG:-unset} LC_ALL=${LC_ALL:-unset}"
           bash -n harness/scripts/browser-worker-memory-comparison.sh
-          python3 harness/scripts/test_browser_worker_benchmark_diagnostics.py -v
-          python3 harness/scripts/test_browser_worker_benchmark_status.py -v
-          python3 harness/scripts/test_harness_summary_e2e.py -v
-          python3 harness/scripts/test_harness_shell_mocked.py -v
+          # Each suite keeps its real exit code. Its full output is printed to the job log, and every failing
+          # test header and exception line is also published as a ::error annotation (readable via the API).
+          run_unit() {
+            local name="$1"
+            shift
+            local log="$RUNNER_TEMP/unit-$name.log"
+            local rc=0
+            "$@" >"$log" 2>&1 || rc=$?
+            cat "$log"
+            if [ "$rc" != "0" ]; then
+              local matches
+              matches=$(grep -E '^(FAIL|ERROR): |^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception): |^ *File ".*", line [0-9]+, in ' "$log" | head -n 40 || true)
+              while IFS= read -r line; do
+                [ -n "$line" ] || continue
+                line=${line//%/%25}
+                echo "::error title=unit suite $name::$line"
+              done <<<"$matches"
+              echo "::error title=unit suite $name::exited with code $rc"
+              exit "$rc"
+            fi
+          }
+          run_unit diagnostics python3 harness/scripts/test_browser_worker_benchmark_diagnostics.py -v
+          run_unit status python3 harness/scripts/test_browser_worker_benchmark_status.py -v
+          run_unit summary-e2e python3 harness/scripts/test_harness_summary_e2e.py -v
+          run_unit shell-mocked python3 harness/scripts/test_harness_shell_mocked.py -v
 
       - name: Run native-default comparison (preflight or full, no concurrency override)
         shell: bash
