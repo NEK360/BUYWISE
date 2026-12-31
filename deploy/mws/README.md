@@ -8,11 +8,11 @@
 BUYWISE API — existing Render service
    | Streamable HTTP over TLS; Authorization: Bearer + X-MCP-Tenant
    v
-MWS VM (buywise-network / buywise-subnet; 10.10.0.0/24)
-   Caddy :80/:443 — public TLS edge
-      | Docker network only
+MWS VM (system Caddy is already installed and managed outside Compose)
+   Caddy :80/:443 — existing public TLS edge; do not replace or restart it here
+      | reverse_proxy browser-worker.buy-wise.ru -> 127.0.0.1:10000
       v
-   existing Browser Worker container :10000
+   Browser Worker container :10000 (published only as 127.0.0.1:10000:10000)
       Nginx /healthz, /mcp, protected /browser/*
       MCP HTTP :8000 (loopback only)
       headed Chromium / CDP :9222 (loopback only)
@@ -104,15 +104,14 @@ Only after VM, DNS, firewall, SSH key, `.env` and API endpoint are approved:
 
 ```bash
 cd /opt/buywise/src
-sudo bash deploy/mws/deploy.sh
+bash deploy/mws/deploy.sh
 ```
 
-That command checks `HEAD == BUYWISE_WORKER_SHA`, a clean checkout, Compose syntax, pulls the pinned Caddy image, builds only `browser-worker` from the existing `Dockerfile.backend`, starts services, and waits up to 240 seconds for the Worker healthcheck. It does not configure Render, MWS firewall or API routing.
+That command checks `HEAD == BUYWISE_WORKER_SHA`, a clean checkout, Compose syntax, builds only `browser-worker` from the existing `Dockerfile.backend`, starts the Worker, and waits up to 240 seconds for its healthcheck. It does not start Caddy, change Caddy, configure Render, MWS firewall or API routing.
 
 ```bash
 sudo docker compose --env-file deploy/mws/.env -f deploy/mws/docker-compose.yml ps
 sudo docker compose --env-file deploy/mws/.env -f deploy/mws/docker-compose.yml logs --tail 100 browser-worker
-sudo docker compose --env-file deploy/mws/.env -f deploy/mws/docker-compose.yml logs --tail 100 edge
 sudo docker compose --env-file deploy/mws/.env -f deploy/mws/docker-compose.yml restart browser-worker
 sudo docker compose --env-file deploy/mws/.env -f deploy/mws/docker-compose.yml exec browser-worker python3 /opt/buywise-mws/healthcheck.py
 ```
@@ -123,13 +122,13 @@ For update: fetch/review a new source SHA, detach-checkout it, edit only `BUYWIS
 
 | Path | Persistence / purpose |
 |---|---|
-| `/home/buywise-browser/profile` | Named Docker volume; Chrome cookies, login and manual CAPTCHA state. Sensitive. Restrict SSH/disk access. |
-| Caddy `/data`, `/config` | Named volumes; TLS certificate and configuration state. |
+| `/home/buywise-browser/profile` | Named Docker volume `browser_profile`; Chrome cookies, login and manual CAPTCHA state. Sensitive. Restrict SSH/disk access. |
+| `/var/lib/buywise-ticket/replay.sqlite` | Named Docker volume `browser_ticket_state`; persistent single-use ticket replay state. Survives container restarts and recreations. |
 | `/run/buywise`, `/tmp`, X11 socket, Nginx temp | Ephemeral; recreated by existing entrypoint. |
 | `/home/buywise-browser/*.log` | Files in container writable layer. Docker json-file rotation does **not** rotate these. Monitor their size; bounded rotation for these process logs is a follow-up before long-lived production operation. |
 | `/var/lib/docker` | VM disk: images, layers, writable layer and volumes. |
 
-Compose rotates Docker json-file logs (Worker 10 MiB × 5 files; edge 10 MiB × 3). No arbitrary container memory or CPU quota is applied. Observe host `free -h`, cgroup `memory.current`, `memory.peak`, `memory.events`, CPU and disk during initial controlled checks.
+Compose rotates Docker json-file logs (Worker 10 MiB × 5 files). No arbitrary container memory or CPU quota is applied. Observe host `free -h`, cgroup `memory.current`, `memory.peak`, `memory.events`, CPU and disk during initial controlled checks.
 
 ## RAM / CPU evidence and limits
 
@@ -153,7 +152,7 @@ If outbound TCP 22 is not permitted, use an owner-approved GitHub access method 
 
 ## Remaining checks before real traffic
 
-Ubuntu 26.04 is listed by Docker's current official Ubuntu install guide as supported. Caddy automatic TLS requires correct public DNS and inbound 80/443 ([Caddy Automatic HTTPS](https://caddyserver.com/docs/automatic-https)). No VM or public IP has been checked. The GitHub Actions smoke workflow builds and runs this exact existing Worker image, verifies Worker health (Chromium/CDP/Xvfb/VNC/websockify/MCP), TLS edge, authenticated MCP tool listing, rejection of invalid credentials, SIGTERM exit, restart recovery and absence of the MCP token from container logs. It does not execute search tools. A successful CI smoke is not a replacement for the first controlled check on the 4 GiB VM.
+Ubuntu 26.04 is listed by Docker's current official Ubuntu install guide as supported. Caddy automatic TLS requires correct public DNS and inbound 80/443 ([Caddy Automatic HTTPS](https://caddyserver.com/docs/automatic-https)). No VM or public IP has been checked. The GitHub Actions smoke workflow builds and runs this exact existing Worker image, verifies Worker health (Chromium/CDP/Xvfb/VNC/websockify/MCP), direct loopback HTTP health on 127.0.0.1:10000, authenticated MCP tool listing, rejection of invalid credentials, wrong-tenant rejection, SIGTERM exit, restart recovery and absence of the MCP token from container logs. It does not execute search tools. Existing system Caddy on the VM maps public `browser-worker.buy-wise.ru` to `127.0.0.1:10000`; Caddy itself is not part of this Compose project. A successful CI smoke is not a replacement for the first controlled check on the 4 GiB VM.
 
 
 ## Environment tables (exact)
@@ -177,12 +176,10 @@ Ubuntu 26.04 is listed by Docker's current official Ubuntu install guide as supp
 | Variable | Value | Secret |
 |---|---|---|
 | `BUYWISE_WORKER_SHA` | exact 40-char SHA checked out at `/opt/buywise/src` | no |
-| `BROWSER_WORKER_PUBLIC_HOST` | DNS name A-record to the VM (`browser-worker.buy-wise.ru`) | no |
 | `BROWSER_TICKET_PUBLIC_KEY_B64` | matching SPKI DER public key, base64, one line | no |
-| `BROWSER_TICKET_AUDIENCE` | `https://browser-worker.buy-wise.ru` | no |
+| `BROWSER_TICKET_AUDIENCE` | `https://browser-worker.buy-wise.ru` (must equal the API's `BROWSER_PUBLIC_URL` origin) | no |
 | `MCP_HTTP_AUTH_TOKEN` | same as Render API | **yes** |
 | `MCP_HTTP_TENANT_ID` | same as Render API | yes |
-| `MWS_HTTP_PORT` / `MWS_HTTPS_PORT` | `80` / `443` (defaults) | no |
 
 ## Deployment order (future, after separate approval)
 
@@ -197,7 +194,7 @@ Ubuntu 26.04 is listed by Docker's current official Ubuntu install guide as supp
 
 * **Worker:** `.env` back to the previous approved `BUYWISE_WORKER_SHA`, detach-checkout that SHA, run `deploy.sh` again. Keep the previous image until the window closes.
 * **API:** restore the previous Render env values (remove `BROWSER_PUBLIC_URL` and `MCP_URL` to return to the local runtime, restore `BROWSER_ENABLED`). Unset `BROWSER_TICKET_PRIVATE_KEY_B64` to immediately stop issuing split tickets; the browser-access route then returns 503 `browser_handoff_not_configured` instead of issuing an unverifiable ticket.
-* **Key compromise:** unset the Render private key, generate a new pair, deploy the new public key to the Worker, then set the new private key on Render. Restart the Worker to clear its in-memory `jti` registry.
+* **Key compromise:** unset the Render private key, generate a new pair, deploy the new public key to the Worker, then set the new private key on Render. The old public key remains in the Worker until the new key is deployed; ticket replay state is persistent SQLite and is not cleared by a restart.
 * Rollback never requires a public exposure of `/api/internal/*`.
 
 ## Remaining actions that need MWS or Render access (not performed here)

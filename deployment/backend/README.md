@@ -196,8 +196,11 @@ GET /api/search/jobs/:id/browser-access
 * Job cancellation or a restart of the API does not revoke an already issued
   ticket before its ≤5-minute expiry. The upstream retained page on the Worker
   still expires on its own handoff timer.
-* The `jti` registry is in-memory on the Worker. A Worker restart clears it; the
-  retained browser state is lost in the same restart, so no usable page survives.
+* The `jti` registry is a SQLite database on the Worker persistent state volume
+  (`BROWSER_TICKET_REPLAY_DB=/var/lib/buywise-ticket/replay.sqlite`). A Worker
+  restart does not clear it, so a replayed exchange ticket stays refused after
+  container recreation. The retained browser state is still lost in the same
+  restart, so no usable page survives.
 * Cookie `Max-Age` is fixed at 300 seconds in Nginx; a shorter ticket simply fails
   verification after its own expiry.
 * Nginx `limit_req` on `/browser/access` is keyed by the Caddy proxy address, so

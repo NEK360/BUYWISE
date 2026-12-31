@@ -10,16 +10,13 @@ set -a
 set +a
 : "${MCP_HTTP_AUTH_TOKEN:?required}"
 : "${MCP_HTTP_TENANT_ID:?required}"
-: "${BROWSER_WORKER_PUBLIC_HOST:?required}"
-HTTPS_PORT="${MWS_HTTPS_PORT:-443}"
 DC=(docker compose --project-name buywise-mws-smoke --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
 cleanup() { "${DC[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 "${DC[@]}" config --quiet
-"${DC[@]}" pull edge
 "${DC[@]}" build browser-worker
-"${DC[@]}" up -d
+"${DC[@]}" up -d --remove-orphans
 
 wait_healthy() {
   local service="$1" cid health
@@ -39,24 +36,35 @@ wait_healthy() {
   return 1
 }
 
+MCP_BASE_URL="http://127.0.0.1:10000/mcp"
+WORKER_HEALTH_URL="http://127.0.0.1:10000/healthz"
+
 wait_healthy browser-worker
-wait_healthy edge
-curl --retry 20 --retry-connrefused --retry-delay 2 --max-time 10 --silent --show-error --fail --insecure \
-  --resolve "${BROWSER_WORKER_PUBLIC_HOST}:$HTTPS_PORT:127.0.0.1" \
-  "https://${BROWSER_WORKER_PUBLIC_HOST}:$HTTPS_PORT/healthz" >/dev/null
+
+curl --retry 20 --retry-connrefused --retry-delay 2 --max-time 10 --silent --show-error --fail \
+  "$WORKER_HEALTH_URL" >/dev/null
 
 # Same Streamable HTTP SDK/headers as the API; list tools only, never search.
-MCP_SMOKE_URL="https://${BROWSER_WORKER_PUBLIC_HOST}:$HTTPS_PORT/mcp" NODE_TLS_REJECT_UNAUTHORIZED=0 \
+MCP_SMOKE_URL="$MCP_BASE_URL" \
   node "$DIR/mcp-smoke.mjs"
 
-BAD_AUTH_STATUS="$(curl --silent --show-error --insecure --http1.1 --output /dev/null --write-out '%{http_code}' \
-  --resolve "${BROWSER_WORKER_PUBLIC_HOST}:$HTTPS_PORT:127.0.0.1" \
-  --header "Host: ${BROWSER_WORKER_PUBLIC_HOST}" \
+BAD_AUTH_STATUS="$(curl --silent --show-error --http1.1 --output /dev/null --write-out '%{http_code}' \
   --header 'Authorization: Bearer bad-ci-token' \
   --header "X-MCP-Tenant: $MCP_HTTP_TENANT_ID" \
   --header 'Accept: application/json, text/event-stream' --header 'Content-Type: application/json' \
   --data '{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"buywise-mws-smoke","version":"1.0.0"}}}' \
-  "https://${BROWSER_WORKER_PUBLIC_HOST}:$HTTPS_PORT/mcp")"
+  "$MCP_BASE_URL")"
+
+WRONG_TENANT_STATUS="$(curl --silent --show-error --http1.1 --output /dev/null --write-out '%{http_code}' \
+  --header "Authorization: Bearer $MCP_HTTP_AUTH_TOKEN" \
+  --header 'X-MCP-Tenant: wrong-tenant' \
+  --header 'Accept: application/json, text/event-stream' --header 'Content-Type: application/json' \
+  --data '{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"buywise-mws-smoke","version":"1.0.0"}}}' \
+  "$MCP_BASE_URL")"
+[[ "$WRONG_TENANT_STATUS" == 403 ]] || {
+  echo "Wrong MCP tenant returned HTTP $WRONG_TENANT_STATUS (expected 403)." >&2
+  exit 1
+}
 [[ "$BAD_AUTH_STATUS" == 401 || "$BAD_AUTH_STATUS" == 403 ]] || {
   echo "Bad MCP credentials returned HTTP $BAD_AUTH_STATUS (expected 401/403)." >&2
   exit 1
@@ -75,7 +83,7 @@ OOM_KILLED="$(docker inspect -f '{{.State.OOMKilled}}' "$WORKER_CID")"
 
 "${DC[@]}" up -d --no-deps browser-worker
 wait_healthy browser-worker
-MCP_SMOKE_URL="https://${BROWSER_WORKER_PUBLIC_HOST}:$HTTPS_PORT/mcp" NODE_TLS_REJECT_UNAUTHORIZED=0 \
+MCP_SMOKE_URL="$MCP_BASE_URL" \
   node "$DIR/mcp-smoke.mjs"
 LOGS="$("${DC[@]}" logs --no-color browser-worker 2>&1)"
 if [[ "$LOGS" == *"$MCP_HTTP_AUTH_TOKEN"* ]]; then

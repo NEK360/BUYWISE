@@ -37,13 +37,10 @@ jobs:
           set -euo pipefail
           cat > deploy/mws/.env <<EOF_ENV
           BUYWISE_WORKER_SHA=0000000000000000000000000000000000000000
-          BROWSER_WORKER_PUBLIC_HOST=localhost
           BROWSER_TICKET_PUBLIC_KEY_B64=$(openssl genpkey -algorithm ed25519 -outform DER | openssl pkey -pubout -inform DER -outform DER | base64 -w0)
           BROWSER_TICKET_AUDIENCE=https://localhost
           MCP_HTTP_AUTH_TOKEN=ci-mcp-test-token
           MCP_HTTP_TENANT_ID=ci-test-tenant
-          MWS_HTTP_PORT=18080
-          MWS_HTTPS_PORT=18443
           EOF_ENV
           chmod 600 deploy/mws/.env
       - name: Validate Compose, build Worker, test Chromium/CDP/MCP/TLS/SIGTERM/restart

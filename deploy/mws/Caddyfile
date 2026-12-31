@@ -1,4 +1,0 @@
-{$BROWSER_WORKER_PUBLIC_HOST} {
-	encode zstd gzip
-	reverse_proxy browser-worker:10000
-}
