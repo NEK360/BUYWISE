@@ -1,0 +1,168 @@
+diff --git a/packages/mcp-core/src/mcp_core/runtime.py b/packages/mcp-core/src/mcp_core/runtime.py
+index f896242..8caa6e7 100644
+--- a/packages/mcp-core/src/mcp_core/runtime.py
++++ b/packages/mcp-core/src/mcp_core/runtime.py
+@@ -30,6 +30,7 @@ Two rules this module exists to enforce, both protocol- or security-critical:
+ # browser_handoff_lifespan: Close already-loaded handoffs on server shutdown.
+ # TransportConfig: Hold transport, endpoint, and opt-in CORS/PNA configuration.
+ # BearerAuthMiddleware: Compare bearer token and optional static tenant identity.
++# StaticBearerAuthASGIMiddleware: Return HTTP auth failures before JSON-RPC dispatch.
+ # ToolErrorRedactionMiddleware: Redact all ToolErrors and enrich connector errors with the next call.
+ # _error_source: Resolve the provider/alias or the requested tool's registry source.
+ # _error_pacing_floor: Read live pacer values through registry paths without importing a connector.
+@@ -238,6 +239,58 @@ class BearerAuthMiddleware(Middleware):
+         return await call_next(context)
+ 
+ 
++class StaticBearerAuthASGIMiddleware:
++    """Reject invalid HTTP credentials before FastMCP's JSON-RPC dispatcher.
++
++    FastMCP 4 converts an exception raised by request middleware into a
++    JSON-RPC INTERNAL_ERROR response with HTTP 200. Authentication failures
++    must instead be HTTP responses so API clients and reverse proxies can
++    diagnose them without weakening the check.
++    """
++
++    def __init__(self, app, token: str, tenant_id: str | None) -> None:
++        self.app = app
++        self.token = token.encode("utf-8")
++        self.tenant_id = tenant_id.encode("utf-8") if tenant_id is not None else None
++
++    async def __call__(self, scope, receive, send) -> None:
++        if scope["type"] != "http":
++            await self.app(scope, receive, send)
++            return
++        headers = {key.lower(): value for key, value in scope.get("headers", [])}
++        supplied = headers.get(b"authorization", b"")
++        message = None
++        status = 401
++        if not secrets.compare_digest(supplied, b"Bearer " + self.token):
++            message = "HTTP bearer authentication required"
++        elif self.tenant_id is not None:
++            tenant = headers.get(b"x-mcp-tenant", b"")
++            if not secrets.compare_digest(tenant, self.tenant_id):
++                message = "HTTP tenant identity mismatch"
++                status = 403
++        if message is not None:
++            # Keep a parseable JSON-RPC body for older clients, but do not hide
++            # the authentication failure behind HTTP 200.
++            body = json.dumps({
++                "jsonrpc": "2.0",
++                "id": None,
++                "error": {"code": -32603, "message": message},
++            }).encode("utf-8")
++            await send({
++                "type": "http.response.start",
++                "status": status,
++                "headers": [
++                    (b"content-type", b"application/json"),
++                    (b"content-length", str(len(body)).encode("ascii")),
++                    (b"www-authenticate", b"Bearer"),
++                    (b"cache-control", b"no-store"),
++                ],
++            })
++            await send({"type": "http.response.body", "body": body})
++            return
++        await self.app(scope, receive, send)
++
++
+ class ToolErrorRedactionMiddleware(Middleware):
+     """Redact credentials FastMCP's own error boundary leaves in a ToolError.
+ 
+@@ -498,6 +551,18 @@ def run_server(mcp: FastMCP, *, server_name: str, config: TransportConfig | None
+                 run_kwargs["middleware"] = [build_cors_middleware(resolved.cors)]
+                 if _fastmcp_host_origin_protection_enabled():
+                     run_kwargs["allowed_origins"] = list(resolved.cors.origins)
++            if auth_token:
++                # Starlette middleware runs before FastMCP's request middleware.
++                # Keep CORS outermost so its preflight contract remains intact.
++                from starlette.middleware import Middleware as ASGIMiddleware
++
++                run_kwargs.setdefault("middleware", []).append(
++                    ASGIMiddleware(
++                        StaticBearerAuthASGIMiddleware,
++                        token=auth_token,
++                        tenant_id=tenant_id,
++                    )
++                )
+             mcp.run(**run_kwargs)
+         else:
+             # stdio: emit nothing here — stdout is the JSON-RPC stream and even
+diff --git a/packages/mcp-core/tests/test_compose_runtime.py b/packages/mcp-core/tests/test_compose_runtime.py
+index 0850862..59842fe 100644
+--- a/packages/mcp-core/tests/test_compose_runtime.py
++++ b/packages/mcp-core/tests/test_compose_runtime.py
+@@ -42,9 +42,18 @@ def test_compose_service_passes_http_startup_auth_gate(service_name, monkeypatch
+ 
+     server = Mock()
+     assert runtime.run_server(server, server_name=service_name) == 0
+-    server.run.assert_called_once_with(transport="http", host="0.0.0.0", port=8000, path="/mcp")
++    run_kwargs = server.run.call_args.kwargs
++    assert {key: run_kwargs[key] for key in ("transport", "host", "port", "path")} == {
++        "transport": "http", "host": "0.0.0.0", "port": 8000, "path": "/mcp"
++    }
++    asgi_auth = [m for m in run_kwargs["middleware"] if m.cls is runtime.StaticBearerAuthASGIMiddleware]
++    assert len(asgi_auth) == 1
++    assert asgi_auth[0].kwargs == {
++        "token": credentials[runtime.ENV_HTTP_AUTH_TOKEN],
++        "tenant_id": credentials[runtime.ENV_HTTP_TENANT_ID],
++    }
+     # run_server installs the error-redaction boundary on every transport
+-    # (R-SECRET-REDACTION) and, for HTTP, exactly one bearer check.
++    # (R-SECRET-REDACTION), one FastMCP bearer check, and the ASGI auth boundary.
+     installed = [call.args[0] for call in server.add_middleware.call_args_list]
+     bearers = [m for m in installed if isinstance(m, runtime.BearerAuthMiddleware)]
+     assert len(bearers) == 1
+diff --git a/packages/mcp-core/tests/test_http_cors.py b/packages/mcp-core/tests/test_http_cors.py
+index 5606913..4e14bdd 100644
+--- a/packages/mcp-core/tests/test_http_cors.py
++++ b/packages/mcp-core/tests/test_http_cors.py
+@@ -220,10 +220,37 @@ async def test_cors_pna_preflight_and_authenticated_mcp_roundtrip(tmp_path: Path
+                 },
+             )
+             unauth_payload = _parse_mcp_payload(unauth)
++            assert unauth.status_code == 401
+             assert "error" in unauth_payload
+             assert "HTTP bearer authentication required" in json.dumps(unauth_payload)
+             assert unauth.headers.get("access-control-allow-origin") == origin
+ 
++            wrong_bearer = await client.post(
++                url,
++                json=_init_payload(),
++                headers={
++                    "Origin": origin,
++                    "Authorization": "Bearer wrong-token",
++                    "X-MCP-Tenant": TENANT,
++                    "Accept": "application/json, text/event-stream",
++                },
++            )
++            assert wrong_bearer.status_code == 401
++            assert "HTTP bearer authentication required" in wrong_bearer.text
++
++            bad_tenant = await client.post(
++                url,
++                json=_init_payload(),
++                headers={
++                    "Origin": origin,
++                    "Authorization": f"Bearer {TOKEN}",
++                    "X-MCP-Tenant": "wrong-tenant",
++                    "Accept": "application/json, text/event-stream",
++                },
++            )
++            assert bad_tenant.status_code == 403
++            assert "HTTP tenant identity mismatch" in bad_tenant.text
++
+             # 4. Allowed origin WITH Authorization + X-MCP-Tenant succeeds for initialize & tools/list.
+             auth_headers = {
+                 "Origin": origin,
+@@ -601,8 +628,9 @@ def test_run_server_cors_wiring_keeps_non_loopback_auth_and_warns_on_wildcard(mo
+ 
+     assert len(fake.run_calls) == 1
+     call = fake.run_calls[0]
+-    assert "middleware" in call and len(call["middleware"]) == 1
++    assert "middleware" in call and len(call["middleware"]) == 2
+     assert call["middleware"][0].cls is http_cors.CorsPnaMiddleware
++    assert call["middleware"][1].cls is runtime.StaticBearerAuthASGIMiddleware
+     assert any("http_cors_wildcard" in rec.getMessage() for rec in caplog.records)
+ 
+ 
