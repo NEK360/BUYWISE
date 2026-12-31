@@ -9,7 +9,6 @@ ACTIVE_SEARCH_LOG="$(mktemp)"
 ACTIVE_SEARCH_PID=""
 OLD_CHROMIUM_PID=""
 MONITOR_PID=""
-AUTH_PID=""
 TICKET_AUDIENCE="https://smoke.invalid"
 TICKET_DIR="$(mktemp -d)"
 # Disposable Ed25519 pair for this CI run only. The private key never leaves
@@ -36,7 +35,6 @@ mint_browser_ticket() {
 }
 MCP_TOKEN="buywise-ci-mcp-token-not-for-production"
 MCP_TENANT="buywise-ci-tenant"
-AUTH_PORT="13001"
 SMOKE_MEMORY_LIMIT="${BROWSER_WORKER_SMOKE_MEMORY:-512m}"
 SMOKE_CPU_LIMIT="${BROWSER_WORKER_SMOKE_CPUS:-0.1}"
 CHROME_RENDERER_LIMIT="${CHROME_RENDERER_PROCESS_LIMIT:-1}"
@@ -47,10 +45,6 @@ cleanup() {
     wait "$MONITOR_PID" >/dev/null 2>&1 || true
   fi
   if [ -n "$ACTIVE_SEARCH_PID" ]; then kill "$ACTIVE_SEARCH_PID" >/dev/null 2>&1 || true; wait "$ACTIVE_SEARCH_PID" >/dev/null 2>&1 || true; fi
-  if [ -n "${AUTH_PID:-}" ]; then
-    kill "$AUTH_PID" >/dev/null 2>&1 || true
-    wait "$AUTH_PID" >/dev/null 2>&1 || true
-  fi
   if [ -s "$STATS_LOG" ]; then
     echo "Docker per-second runtime samples (memory usage; CPU):"
     cat "$STATS_LOG"

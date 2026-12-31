@@ -10,8 +10,6 @@ RUN_TAG="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
 BASE_IMAGE="buywise-ram-baseline:$RUN_TAG"
 OPT_IMAGE="buywise-ram-optimized:$RUN_TAG"
 LOG_DIR="${RUNNER_TEMP:-/tmp}/buywise-ram-comparison-smartphones-$RUN_TAG"
-AUTH_PORT=13008
-AUTH_TOKEN="buywise-ci-ram-benchmark-ticket"
 MCP_TOKEN="buywise-ci-ram-benchmark-mcp-token"
 MCP_TENANT="buywise-ci-ram-benchmark-tenant"
 SOURCES="wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,plati,ggsel,wmcentre,funpay,playerok"
@@ -22,7 +20,6 @@ OPT_SOURCE_DEFAULT=4
 MEMORY_LIMIT=2g
 CPU_LIMIT=1.0
 RENDERER_LIMIT=1
-AUTH_PID=""
 MONITOR_PID=""
 RSS_MONITOR_PID=""
 RSS_MONITOR_NAME=""
@@ -36,39 +33,13 @@ cleanup() {
   if [ -n "$RSS_MONITOR_NAME" ]; then docker exec "$RSS_MONITOR_NAME" sh -c 'touch /tmp/buywise-ram-rss-stop' >/dev/null 2>&1 || true; fi
   if [ -n "$RSS_MONITOR_PID" ]; then wait "$RSS_MONITOR_PID" >/dev/null 2>&1 || true; RSS_MONITOR_PID=""; RSS_MONITOR_NAME=""; fi
   if [ -n "$MONITOR_PID" ]; then kill "$MONITOR_PID" >/dev/null 2>&1 || true; wait "$MONITOR_PID" >/dev/null 2>&1 || true; fi
-  if [ -n "$AUTH_PID" ]; then kill "$AUTH_PID" >/dev/null 2>&1 || true; wait "$AUTH_PID" >/dev/null 2>&1 || true; fi
   docker rm -f buywise-ram-baseline-r1 buywise-ram-baseline-r2 buywise-ram-baseline-r3 buywise-ram-optimized-r1 buywise-ram-optimized-r2 buywise-ram-optimized-r3 >/dev/null 2>&1 || true
   docker image rm "$BASE_IMAGE" "$OPT_IMAGE" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
-# This auth endpoint is a CI fixture only; the worker's actual browser/CDP,
-# Xvfb, headed Chromium and CAPTCHA path remain enabled.
-python3 - "$AUTH_TOKEN" "$AUTH_PORT" <<'PY' >"$LOG_DIR/auth-server.log" 2>&1 &
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from urllib.parse import parse_qs, urlsplit
-import sys
-ticket, port = sys.argv[1], int(sys.argv[2])
-class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path == "/healthz":
-            self.send_response(200); self.end_headers(); return
-        bearer = self.headers.get("Authorization", "")
-        original = self.headers.get("X-Original-URI", "")
-        query = parse_qs(urlsplit(original).query)
-        allowed = bearer == f"Bearer {ticket}" or query.get("ticket", [None])[0] == ticket
-        self.send_response(204 if allowed else 401)
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-    def log_message(self, *_args): pass
-HTTPServer(("0.0.0.0", port), Handler).serve_forever()
-PY
-AUTH_PID=$!
-for _ in $(seq 1 50); do
-  curl --silent --fail "http://127.0.0.1:$AUTH_PORT/healthz" >/dev/null 2>&1 && break
-  sleep 0.1
-done
-curl --silent --fail "http://127.0.0.1:$AUTH_PORT/healthz" >/dev/null
+# No auth sidecar: the Worker verifies v2 tickets locally with the public key
+# (BROWSER_TICKET_PUBLIC_KEY_B64). Benchmark requests do not exercise /browser/access.
 
 echo "BUILD baseline $BASE_SHA" | tee -a "$LOG_DIR/experiment.txt"
 docker build --pull=false -f "$BASE_DIR/Dockerfile.backend" -t "$BASE_IMAGE" "$BASE_DIR" 2>&1 | tee "$LOG_DIR/build-baseline.log"

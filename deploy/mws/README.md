@@ -36,7 +36,7 @@ This topology is a design proposal. The existing API-to-Worker connection is **n
 
 ## VM prerequisites
 
-Target supplied: project `proekt-buywise`, VM `vm-sulgez`, Ubuntu 26.04 LTS, `ru-central1-c`, 2 vCPU, 4 GiB RAM, 50 GiB NBS-PL2, network `buywise-network`, subnet `buywise-subnet` (`10.10.0.0/24`), SSH user `buywise`. Public IPv4 and DNS name have not been supplied; no address is guessed.
+Target VM: `vm-buywise-worker-02` in project `proekt-buywise`. The following values come from an earlier planning note and are **NOT verified** against the live VM; confirm each one before deploying: Ubuntu 26.04 LTS, zone `ru-central1-c`, 2 vCPU, 4 GiB RAM, 50 GiB NBS-PL2 disk, network `buywise-network`, subnet `buywise-subnet` (`10.10.0.0/24`), SSH user `buywise`. Public IPv4 address and DNS name are **not supplied and must be verified**; no address is guessed. Only `vm-buywise-worker-02` is a valid deployment target; any other VM name in old notes is wrong.
 
 A public DNS A record to the VM is required for Caddy automatic TLS. Confirm no stale AAAA record. Do not deploy until the VM, public IP/DNS, firewall, SSH access, secrets and API-side values are ready.
 
