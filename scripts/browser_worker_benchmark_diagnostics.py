@@ -241,6 +241,179 @@ def verify_native_concurrency(
     }
 
 
+# --- MCP process discovery and strict runtime verification (native-default runs) ---
+#
+# The MCP PID is taken from the container startup log, never from a command-line
+# substring match. It is cross-checked against uvicorn's "Started server process [N]"
+# line when that line is present, then the in-container probe must report the same PID,
+# a live process, a readable environ, the override absent, and the observed value.
+
+MCP_PID_RE = re.compile(r"MCP process PID is (\d+)")
+SERVER_PID_RE = re.compile(r"Started server process \[(\d+)\]")
+PROBE_ERROR_CODES = (
+    "mcp_pid_not_provided",
+    "mcp_process_not_alive",
+    "mcp_environ_unreadable",
+    "concurrency_evaluation_failed",
+)
+
+
+def check_mcp_pid(startup_log_text: str) -> dict:
+    """Establish the MCP PID from a container startup log, fail-closed.
+
+    Codes: mcp_pid_not_found (no PID line), mcp_pid_ambiguous (several distinct PIDs),
+    mcp_pid_mismatch (a server-start line exists but does not name this PID).
+    Absence of any "Started server process" line is recorded, not treated as failure.
+    """
+    mcp = sorted({int(x) for x in MCP_PID_RE.findall(startup_log_text)})
+    server = sorted({int(x) for x in SERVER_PID_RE.findall(startup_log_text)})
+    codes: list[str] = []
+    reasons: list[str] = []
+    pid: int | None = None
+    if not mcp:
+        codes.append("mcp_pid_not_found")
+        reasons.append("startup log has no 'MCP process PID is N' line")
+    elif len(mcp) > 1:
+        codes.append("mcp_pid_ambiguous")
+        reasons.append(f"startup log reports several distinct MCP PIDs: {mcp}")
+    else:
+        pid = mcp[0]
+        if server and pid not in server:
+            codes.append("mcp_pid_mismatch")
+            reasons.append(f"MCP PID {pid} is not among 'Started server process' PIDs {server}")
+    return {
+        "ok": not codes,
+        "pid": pid,
+        "server_pids": server,
+        "server_log_present": bool(server),
+        "error_codes": codes,
+        "reasons": reasons,
+    }
+
+
+def verify_native_runtime(
+    variant: str,
+    startup_log_text: str,
+    probe: dict | None,
+    event_value: int | None,
+) -> dict:
+    """Strict native-default verdict: PID cross-check + probe + runtime event.
+
+    Returns separate sub-statuses so that concurrency verification is never reported as
+    measurement completeness, OOM safety, or overall comparison validity.
+    """
+    pid_check = check_mcp_pid(startup_log_text)
+    codes: list[str] = list(pid_check["error_codes"])
+    reasons: list[str] = list(pid_check["reasons"])
+
+    probe_pid = None if probe is None else probe.get("pid")
+    if probe is None:
+        codes.append("runtime_probe_missing")
+        reasons.append("runtime probe line missing")
+    else:
+        for code in PROBE_ERROR_CODES:
+            if probe.get("error") == code:
+                codes.append(code)
+                reasons.append(f"runtime probe reported {code}")
+        if probe.get("error") is None:
+            if probe.get("alive") is not True:
+                codes.append("mcp_process_not_alive")
+                reasons.append("probed MCP PID is not alive")
+            if probe.get("environ_readable") is not True:
+                codes.append("mcp_environ_unreadable")
+                reasons.append("probed MCP process environ is not readable")
+        if pid_check["pid"] is not None and probe_pid != pid_check["pid"]:
+            codes.append("mcp_pid_mismatch")
+            reasons.append(f"probe PID {probe_pid} differs from startup-log MCP PID {pid_check['pid']}")
+
+    legacy = verify_native_concurrency(variant, probe, event_value)
+    expected = legacy["expected"]
+    observed = legacy["observed"]
+    override_in_env = legacy["override_in_mcp_env"]
+    if observed is None:
+        codes.append("runtime_concurrency_unobserved")
+    elif expected is not None and observed != expected:
+        codes.append("runtime_concurrency_mismatch")
+    if override_in_env is not False:
+        codes.append("override_present_or_unknown")
+    if event_value is None and variant == "optimized":
+        codes.append("runtime_event_missing")
+    elif event_value is not None and expected is not None and event_value != expected:
+        codes.append("runtime_event_mismatch")
+    if not legacy["ok"]:
+        # Anything the legacy verdict rejects must already carry a code above.
+        for reason in legacy["reasons"]:
+            if reason not in reasons:
+                reasons.append(reason)
+        if not codes:
+            codes.append("legacy_verdict_failed")
+    unique_codes = list(dict.fromkeys(codes))
+    ok = not unique_codes
+    return {
+        "ok": ok,
+        "variant": variant,
+        "error_codes": unique_codes,
+        "reasons": reasons,
+        "pid": {
+            "status": "PASS" if pid_check["ok"] and probe_pid == pid_check["pid"] and pid_check["pid"] is not None else "FAIL",
+            "startup_log_pid": pid_check["pid"],
+            "probe_pid": probe_pid,
+            "server_pids": pid_check["server_pids"],
+            "server_log_present": pid_check["server_log_present"],
+        },
+        "runtime_concurrency": {
+            "status": "PASS" if observed is not None and expected is not None and observed == expected else "FAIL",
+            "observed": observed,
+            "expected": expected,
+        },
+        "override_absent": override_in_env is False,
+        "event": {
+            "required": variant == "optimized",
+            "value": event_value,
+            "status": ("FAIL" if (variant == "optimized" and event_value is None)
+                       or (event_value is not None and expected is not None and event_value != expected)
+                       else "PASS"),
+        },
+    }
+
+
+def _startup_pid_cli(log_path: str) -> int:
+    with open(log_path, encoding="utf-8", errors="replace") as fh:
+        check = check_mcp_pid(fh.read())
+    if check["pid"] is None or not check["ok"]:
+        for reason in check["reasons"]:
+            print("MCP_PID_CHECK " + reason, file=sys.stderr)
+        return 1
+    print(check["pid"])
+    return 0
+
+
+def preflight_summary(log_dir: str) -> dict:
+    """Combine per-replicate runtime verdicts into one preflight verdict (no workload)."""
+    variants: dict[str, dict] = {}
+    for variant in sorted(NATIVE_EXPECTED_SOURCE_CONCURRENCY):
+        path = os.path.join(log_dir, f"{variant}-1-runtime-verification.json")
+        state_path = os.path.join(log_dir, f"{variant}-1-preflight-state.json")
+        entry: dict = {"verdict_present": os.path.exists(path)}
+        if entry["verdict_present"]:
+            with open(path, encoding="utf-8") as fh:
+                entry["verdict"] = json.load(fh)
+        else:
+            entry["verdict"] = {"ok": False, "error_codes": ["verdict_missing"]}
+        if os.path.exists(state_path):
+            with open(state_path, encoding="utf-8") as fh:
+                entry["container_state"] = json.load(fh)
+        else:
+            entry["container_state"] = {"error": "state_missing"}
+        state = entry["container_state"]
+        entry["clean_shutdown"] = bool(
+            state.get("exit_code") in (0, 143) and state.get("oom_killed") is False and state.get("restart_count") == 0
+        )
+        variants[variant] = entry
+    ok = all(v["verdict"].get("ok") is True and v["clean_shutdown"] for v in variants.values())
+    return {"ok": ok, "variants": variants}
+
+
 def _main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -265,6 +438,18 @@ def _main(argv: list[str]) -> int:
     nat.add_argument("--probe-log", required=True, help="result log containing the NATIVE_RUNTIME_PROBE line")
     nat.add_argument("--out", required=True, help="JSON verification output file")
 
+    pidc = sub.add_parser("mcp-pid", help="print the MCP PID from a startup log (exit 1 if not established)")
+    pidc.add_argument("--startup-log", required=True)
+    rtv = sub.add_parser("verify-runtime", help="strict native runtime verdict (PID + probe + event)")
+    rtv.add_argument("--variant", required=True, choices=sorted(NATIVE_EXPECTED_SOURCE_CONCURRENCY))
+    rtv.add_argument("--startup-log", required=True)
+    rtv.add_argument("--container-log", required=True)
+    rtv.add_argument("--probe-log", required=True)
+    rtv.add_argument("--out", required=True)
+    pre = sub.add_parser("preflight-summary", help="combine per-variant preflight verdicts")
+    pre.add_argument("--log-dir", required=True)
+    pre.add_argument("--out", required=True)
+
     args = parser.parse_args(argv)
     if args.cmd == "redact-file":
         secrets = [os.environ.get(name, "") for name in args.secret_env]
@@ -273,6 +458,40 @@ def _main(argv: list[str]) -> int:
         with open(args.out, "w", encoding="utf-8") as fh:
             fh.write(masked)
         return 0
+    if args.cmd == "mcp-pid":
+        return _startup_pid_cli(args.startup_log)
+    if args.cmd == "verify-runtime":
+        with open(args.startup_log, encoding="utf-8", errors="replace") as fh:
+            startup_text = fh.read()
+        with open(args.container_log, encoding="utf-8", errors="replace") as fh:
+            event_value = observed_source_concurrency(fh.read())
+        with open(args.probe_log, encoding="utf-8", errors="replace") as fh:
+            probe = parse_runtime_probe(fh.read())
+        verdict = verify_native_runtime(args.variant, startup_text, probe, event_value)
+        with open(args.out, "w", encoding="utf-8") as fh:
+            json.dump(verdict, fh, ensure_ascii=False, indent=2)
+        codes = ",".join(verdict["error_codes"]) or "none"
+        print(("NATIVE_RUNTIME_OK " if verdict["ok"] else "NATIVE_RUNTIME_FAIL ") + f"variant={args.variant} codes={codes}")
+        return 0 if verdict["ok"] else 1
+    if args.cmd == "preflight-summary":
+        summary = preflight_summary(args.log_dir)
+        with open(args.out, "w", encoding="utf-8") as fh:
+            json.dump(summary, fh, ensure_ascii=False, indent=2)
+        for variant, entry in summary["variants"].items():
+            v = entry["verdict"]
+            line = {
+                "variant": variant,
+                "ok": v.get("ok") is True,
+                "codes": v.get("error_codes", []),
+                "pid": (v.get("pid") or {}).get("probe_pid"),
+                "observed": (v.get("runtime_concurrency") or {}).get("observed"),
+                "override_absent": v.get("override_absent"),
+                "event": (v.get("event") or {}).get("value"),
+                "clean_shutdown": entry["clean_shutdown"],
+            }
+            print("::notice title=native-preflight::" + json.dumps(line, sort_keys=True))
+        print(("NATIVE_PREFLIGHT_OK" if summary["ok"] else "NATIVE_PREFLIGHT_FAIL"))
+        return 0 if summary["ok"] else 1
     if args.cmd == "verify-native":
         with open(args.container_log, encoding="utf-8", errors="replace") as fh:
             event_value = observed_source_concurrency(fh.read())

@@ -299,5 +299,224 @@ class HarnessNativeModeStaticTests(unittest.TestCase):
             self.assertNotIn("optimized", line)
 
 
+def _startup_log(pid, server_pid="same", extra=""):
+    server = pid if server_pid == "same" else server_pid
+    lines = [
+        "buywise-backend: starting",
+        f"buywise-backend: MCP process PID is {pid}",
+        "INFO:     Started server process [%s]" % server if server is not None else "",
+        "buywise-backend: MCP HTTP listener is ready on 127.0.0.1:8000",
+        extra,
+    ]
+    return "\n".join(line for line in lines if line) + "\n"
+
+
+def _full_probe(pid, value, override=False, alive=True, readable=True, error=None):
+    return {
+        "pid": pid, "alive": alive, "environ_readable": readable, "error": error,
+        "override_in_mcp_env": override,
+        "values": [] if value is None else [value],
+        "mcp_process_count": 1, "pids": [pid],
+    }
+
+
+EVENT_LINE = '{"event": "compare.source_concurrency_configured", "max_concurrent_sources": %d}'
+
+
+class RuntimeProcessDiscoveryTests(unittest.TestCase):
+    SECRET = "-".join(["synthetic", "runtime", "secret", "0005"])  # assembled at runtime, not real
+
+    def test_baseline_startup_format_yields_pid(self):
+        check = diag.check_mcp_pid(_startup_log(4321))
+        self.assertTrue(check["ok"])
+        self.assertEqual(check["pid"], 4321)
+
+    def test_optimized_startup_format_yields_pid_with_event_line(self):
+        check = diag.check_mcp_pid(_startup_log(77, extra=EVENT_LINE % 4))
+        self.assertTrue(check["ok"])
+        self.assertEqual(check["pid"], 77)
+
+    def test_pid_matches_started_server_process(self):
+        check = diag.check_mcp_pid(_startup_log(9))
+        self.assertTrue(check["server_log_present"])
+        self.assertEqual(check["server_pids"], [9])
+
+    def test_missing_pid_fails_closed(self):
+        check = diag.check_mcp_pid("boot only\nINFO:     Started server process [5]\n")
+        self.assertFalse(check["ok"])
+        self.assertIsNone(check["pid"])
+        self.assertIn("mcp_pid_not_found", check["error_codes"])
+
+    def test_mismatched_server_pid_fails(self):
+        check = diag.check_mcp_pid(_startup_log(12, server_pid=13))
+        self.assertFalse(check["ok"])
+        self.assertIn("mcp_pid_mismatch", check["error_codes"])
+
+    def test_ambiguous_pids_fail(self):
+        log = "MCP process PID is 3\nMCP process PID is 4\n"
+        check = diag.check_mcp_pid(log)
+        self.assertFalse(check["ok"])
+        self.assertIn("mcp_pid_ambiguous", check["error_codes"])
+
+    def test_absent_server_line_is_recorded_not_failure(self):
+        check = diag.check_mcp_pid(_startup_log(21, server_pid=None))
+        self.assertTrue(check["ok"])
+        self.assertFalse(check["server_log_present"])
+
+    def test_dead_process_fails(self):
+        v = diag.verify_native_runtime("baseline", _startup_log(5),
+                                       _full_probe(5, 16, alive=False, error="mcp_process_not_alive"), None)
+        self.assertFalse(v["ok"])
+        self.assertIn("mcp_process_not_alive", v["error_codes"])
+
+    def test_inaccessible_environ_fails(self):
+        v = diag.verify_native_runtime("baseline", _startup_log(5),
+                                       _full_probe(5, None, override=None, readable=False,
+                                                   error="mcp_environ_unreadable"), None)
+        self.assertFalse(v["ok"])
+        self.assertIn("mcp_environ_unreadable", v["error_codes"])
+
+    def test_missing_pid_in_probe_fails(self):
+        v = diag.verify_native_runtime("baseline", _startup_log(5),
+                                       {"pid": None, "alive": False, "environ_readable": False,
+                                        "error": "mcp_pid_not_provided", "override_in_mcp_env": None,
+                                        "values": []}, None)
+        self.assertFalse(v["ok"])
+        self.assertIn("mcp_pid_not_provided", v["error_codes"])
+
+    def test_probe_pid_must_equal_startup_pid(self):
+        v = diag.verify_native_runtime("baseline", _startup_log(5), _full_probe(6, 16), None)
+        self.assertFalse(v["ok"])
+        self.assertIn("mcp_pid_mismatch", v["error_codes"])
+
+    def test_environment_without_override_passes_baseline_16(self):
+        v = diag.verify_native_runtime("baseline", _startup_log(5), _full_probe(5, 16, override=False), None)
+        self.assertTrue(v["ok"], v["reasons"])
+        self.assertTrue(v["override_absent"])
+        self.assertEqual(v["runtime_concurrency"], {"status": "PASS", "observed": 16, "expected": 16})
+
+    def test_environment_with_override_fails(self):
+        v = diag.verify_native_runtime("baseline", _startup_log(5), _full_probe(5, 16, override=True), None)
+        self.assertFalse(v["ok"])
+        self.assertIn("override_present_or_unknown", v["error_codes"])
+        self.assertFalse(v["override_absent"])
+
+    def test_optimized_4_with_event_passes(self):
+        v = diag.verify_native_runtime("optimized", _startup_log(8), _full_probe(8, 4), 4)
+        self.assertTrue(v["ok"], v["reasons"])
+        self.assertEqual(v["event"], {"required": True, "value": 4, "status": "PASS"})
+
+    def test_wrong_or_missing_runtime_value_fails(self):
+        self.assertFalse(diag.verify_native_runtime("baseline", _startup_log(5), _full_probe(5, 4), None)["ok"])
+        self.assertFalse(diag.verify_native_runtime("optimized", _startup_log(5), _full_probe(5, 16), 4)["ok"])
+        v = diag.verify_native_runtime("baseline", _startup_log(5), _full_probe(5, None, error="concurrency_evaluation_failed"), None)
+        self.assertFalse(v["ok"])
+        self.assertIn("concurrency_evaluation_failed", v["error_codes"])
+
+    def test_optimized_event_missing_or_wrong_fails(self):
+        missing = diag.verify_native_runtime("optimized", _startup_log(8), _full_probe(8, 4), None)
+        self.assertFalse(missing["ok"])
+        self.assertIn("runtime_event_missing", missing["error_codes"])
+        self.assertEqual(missing["event"]["status"], "FAIL")
+        wrong = diag.verify_native_runtime("optimized", _startup_log(8), _full_probe(8, 4), 16)
+        self.assertFalse(wrong["ok"])
+        self.assertIn("runtime_event_mismatch", wrong["error_codes"])
+
+    def test_baseline_needs_no_event_but_wrong_event_fails(self):
+        self.assertTrue(diag.verify_native_runtime("baseline", _startup_log(5), _full_probe(5, 16), None)["ok"])
+        bad = diag.verify_native_runtime("baseline", _startup_log(5), _full_probe(5, 16), 4)
+        self.assertFalse(bad["ok"])
+        self.assertIn("runtime_event_mismatch", bad["error_codes"])
+
+    def test_verdict_never_contains_secret_or_environment_values(self):
+        noisy = _startup_log(5, extra=f"token={self.SECRET}")
+        v = diag.verify_native_runtime("baseline", noisy, _full_probe(5, 16), None)
+        self.assertNotIn(self.SECRET, json.dumps(v))
+
+    def test_sub_statuses_are_separate_from_measurement_fields(self):
+        v = diag.verify_native_runtime("optimized", _startup_log(8), _full_probe(8, 4), 4)
+        self.assertEqual(set(v), {"ok", "variant", "error_codes", "reasons", "pid",
+                                  "runtime_concurrency", "override_absent", "event"})
+        self.assertNotIn("comparison_valid", v)
+
+    def test_cli_verify_runtime_exit_codes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            startup = Path(tmp, "s.log"); startup.write_text(_startup_log(5))
+            cont = Path(tmp, "c.log"); cont.write_text("")
+            probe = Path(tmp, "p.log"); probe.write_text("NATIVE_RUNTIME_PROBE " + json.dumps(_full_probe(5, 16)) + "\n")
+            out = Path(tmp, "v.json")
+            ok = subprocess.run([sys.executable, str(SCRIPT), "verify-runtime", "--variant", "baseline",
+                                 "--startup-log", str(startup), "--container-log", str(cont),
+                                 "--probe-log", str(probe), "--out", str(out)], capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertTrue(json.loads(out.read_text())["ok"])
+            probe.write_text("NATIVE_RUNTIME_PROBE " + json.dumps(_full_probe(5, 4, override=True)) + "\n")
+            bad = subprocess.run([sys.executable, str(SCRIPT), "verify-runtime", "--variant", "baseline",
+                                  "--startup-log", str(startup), "--container-log", str(cont),
+                                  "--probe-log", str(probe), "--out", str(out)], capture_output=True, text=True)
+            self.assertEqual(bad.returncode, 1)
+            self.assertIn("NATIVE_RUNTIME_FAIL", bad.stdout)
+
+    def test_cli_mcp_pid_fails_without_pid_and_prints_pid_with_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp, "s.log")
+            log.write_text("nothing here\n")
+            none = subprocess.run([sys.executable, str(SCRIPT), "mcp-pid", "--startup-log", str(log)],
+                                  capture_output=True, text=True)
+            self.assertEqual(none.returncode, 1)
+            self.assertEqual(none.stdout.strip(), "")
+            log.write_text(_startup_log(31))
+            got = subprocess.run([sys.executable, str(SCRIPT), "mcp-pid", "--startup-log", str(log)],
+                                 capture_output=True, text=True)
+            self.assertEqual(got.returncode, 0)
+            self.assertEqual(got.stdout.strip(), "31")
+
+    def test_preflight_summary_requires_both_verdicts_and_clean_shutdown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def write(variant, verdict, state):
+                Path(tmp, f"{variant}-1-runtime-verification.json").write_text(json.dumps(verdict))
+                Path(tmp, f"{variant}-1-preflight-state.json").write_text(json.dumps(state))
+            clean = {"status": "exited", "exit_code": 143, "oom_killed": False, "restart_count": 0}
+            ok_verdict = {"ok": True, "error_codes": [], "pid": {"probe_pid": 5}, "runtime_concurrency": {"observed": 16}, "override_absent": True, "event": {"value": None}}
+            write("baseline", ok_verdict, clean)
+            write("optimized", dict(ok_verdict, runtime_concurrency={"observed": 4}), clean)
+            self.assertTrue(diag.preflight_summary(tmp)["ok"])
+            write("optimized", dict(ok_verdict), dict(clean, oom_killed=True))
+            self.assertFalse(diag.preflight_summary(tmp)["ok"])
+            Path(tmp, "baseline-1-runtime-verification.json").unlink()
+            self.assertFalse(diag.preflight_summary(tmp)["ok"])
+
+
+class HarnessRuntimeProbeStaticTests(unittest.TestCase):
+    HARNESS = Path(__file__).resolve().parent / "browser-worker-memory-comparison.sh"
+
+    def setUp(self):
+        self.text = self.HARNESS.read_text(encoding="utf-8")
+
+    def test_probe_is_pid_based_not_cmdline_substring(self):
+        self.assertIn("EXPECT_MCP_PID", self.text)
+        self.assertNotIn('"compare-mcp" not in cmd', self.text)
+        self.assertNotIn("if \"compare-mcp\" not in cmd", self.text)
+
+    def test_probe_never_prints_environment_values(self):
+        block = self.text[self.text.index("EXPECT_MCP_PID=\"$mcp_pid\""):]
+        block = block[:block.index("\nPY\n")]
+        self.assertNotIn("print(env", block)
+        self.assertNotIn("print(raw", block)
+        self.assertNotIn("print(os.environ", block)
+
+    def test_full_run_uses_strict_verifier(self):
+        self.assertIn("verify-runtime", self.text)
+        self.assertNotIn("verify-native --variant", self.text)
+
+    def test_preflight_branch_exits_before_workload(self):
+        pre = self.text.index('if [ "$PREFLIGHT_ONLY" = "true" ]; then\n    # Preflight')
+        workload = self.text.index('    -e BENCHMARK_SOURCES="$SOURCES"')
+        self.assertLess(pre, workload)
+
+    def test_preflight_requires_native_mode(self):
+        self.assertIn('PREFLIGHT_ONLY requires BENCHMARK_MODE=native_default', self.text)
+
+
 if __name__ == "__main__":
     unittest.main()

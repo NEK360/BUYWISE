@@ -27,6 +27,13 @@ OPT_SOURCE_CONCURRENCY_OVERRIDE=4
 # therefore compares 16 vs 4 by explicit override and is NOT a native-default comparison;
 # it must not be cited as evidence of stock-version memory differences.
 BENCHMARK_MODE="${BENCHMARK_MODE:-explicit_override}"
+# PREFLIGHT_ONLY=true: start both pinned images, probe the live MCP process, verify runtime
+# concurrency and event, shut down cleanly. No 49-source workload and no repeats.
+PREFLIGHT_ONLY="${PREFLIGHT_ONLY:-false}"
+case "$PREFLIGHT_ONLY" in true|false) ;; *) echo "ERROR: PREFLIGHT_ONLY must be true or false" >&2; exit 1 ;; esac
+if [ "$PREFLIGHT_ONLY" = "true" ] && [ "$BENCHMARK_MODE" != "native_default" ]; then
+  echo "ERROR: PREFLIGHT_ONLY requires BENCHMARK_MODE=native_default" >&2; exit 1
+fi
 case "$BENCHMARK_MODE" in
   explicit_override)
     # Explicit concurrency override comparison (original experiment): 16 vs 4 forced by env.
@@ -175,6 +182,59 @@ print(json.dumps(summary, ensure_ascii=False, indent=2))
 FAILSUMMARY
 }
 
+preflight_finish() {
+  local mode="$1" rep="$2" name="$3" log="$4"
+  local rc=0
+  if [ -n "$RSS_MONITOR_NAME" ]; then docker exec "$name" sh -c 'touch /tmp/buywise-ram-rss-stop' >/dev/null 2>&1 || true; fi
+  if [ -n "$RSS_MONITOR_PID" ]; then wait "$RSS_MONITOR_PID" >/dev/null 2>&1 || true; RSS_MONITOR_PID=""; RSS_MONITOR_NAME=""; fi
+  if [ -n "$MONITOR_PID" ]; then kill "$MONITOR_PID" >/dev/null 2>&1 || true; wait "$MONITOR_PID" >/dev/null 2>&1 || true; MONITOR_PID=""; fi
+  # One single-source call (dns, one result). The optimized image emits
+  # compare.source_concurrency_configured lazily when its first source limiter is created,
+  # so this call is the minimal trigger. It is NOT the 49-source workload.
+  docker exec -i \
+    -e MCP_HTTP_AUTH_TOKEN="$MCP_TOKEN" \
+    -e MCP_HTTP_TENANT_ID="$MCP_TENANT" \
+    -e BENCHMARK_QUERY="$QUERY" \
+    "$name" /opt/mcp/.venv/bin/python - <<'PY' | tee -a "$log" || true
+import asyncio, os
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+
+async def main():
+    headers = {
+        "Authorization": "Bearer " + os.environ["MCP_HTTP_AUTH_TOKEN"],
+        "X-MCP-Tenant": os.environ["MCP_HTTP_TENANT_ID"],
+    }
+    transport = StreamableHttpTransport("http://127.0.0.1:8000/mcp", headers=headers)
+    try:
+        async with Client(transport, mode="auto", timeout=120) as client:
+            await asyncio.wait_for(client.call_tool(
+                "compare_prices",
+                {"query": os.environ["BENCHMARK_QUERY"], "sources": ["dns"], "per_source_limit": 1},
+                raise_on_error=False), timeout=120)
+        print("PREFLIGHT_SINGLE_SOURCE_CALL completed", flush=True)
+    except Exception as exc:
+        print("PREFLIGHT_SINGLE_SOURCE_CALL error_type=" + type(exc).__name__, flush=True)
+
+asyncio.run(main())
+PY
+  docker logs "$name" >"$LOG_DIR/$mode-$rep-container.raw.log" 2>&1 || true
+  BENCH_MCP_TOKEN="$MCP_TOKEN" python3 "$DIAG_SCRIPT" redact-file --in "$LOG_DIR/$mode-$rep-container.raw.log" --out "$LOG_DIR/$mode-$rep-container.log" --secret-env BENCH_MCP_TOKEN
+  rm -f "$LOG_DIR/$mode-$rep-container.raw.log"
+  if ! python3 "$DIAG_SCRIPT" verify-runtime --variant "$mode" --startup-log "$LOG_DIR/$mode-$rep-startup.log" --container-log "$LOG_DIR/$mode-$rep-container.log" --probe-log "$log" --out "$LOG_DIR/$mode-$rep-runtime-verification.json" | tee -a "$log"; then
+    echo "ERROR: $mode replicate $rep failed native runtime verification (preflight)" | tee -a "$log" >&2
+    rc=1
+  fi
+  # Graceful stop, then record the exit state (no values, only status fields).
+  docker stop -t 30 "$name" >/dev/null 2>&1 || true
+  docker inspect "$name" | python3 -c 'import json, sys
+d = json.load(sys.stdin)[0]; st = d["State"]
+json.dump({"status": st.get("Status"), "exit_code": st.get("ExitCode"), "oom_killed": bool(st.get("OOMKilled")),
+           "restart_count": int(d.get("RestartCount", 0) or 0)}, open(sys.argv[1], "w"), indent=2)' "$LOG_DIR/$mode-$rep-preflight-state.json" || rc=1
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  return "$rc"
+}
+
 run_one() {
   local mode="$1" image="$2" rep="$3"
   local name="buywise-ram-$mode-$rep"
@@ -313,41 +373,73 @@ PY
   docker exec "$name" python3 -c 'import json,urllib.request; print("CHROMIUM_CDP", json.load(urllib.request.urlopen("http://127.0.0.1:9222/json/version",timeout=5)).get("Browser","unknown"))' | tee "$log"
   echo "CONTAINER_STARTUP_MS $startup_ms" | tee -a "$log"
   if [ "$BENCHMARK_MODE" = "native_default" ]; then
-    # Runtime probe: reads /proc/<compare-mcp>/environ of the live MCP process and evaluates
-    # _configured_source_concurrency() with that exact environment. The value is what sizes
-    # the process-wide source semaphore. Prints only integers and booleans, never env values.
-    docker exec -i "$name" /opt/mcp/.venv/bin/python - <<'PY' | tee -a "$log" || true
+    # MCP PID comes from the container startup log ("MCP process PID is N"), cross-checked
+    # against "Started server process [N]" when present. Wait briefly for the line to appear.
+    startup_raw="$LOG_DIR/$mode-$rep-startup.raw.log"
+    mcp_pid=""
+    for _ in $(seq 1 60); do
+      docker logs "$name" >"$startup_raw" 2>&1 || true
+      if mcp_pid="$(python3 "$DIAG_SCRIPT" mcp-pid --startup-log "$startup_raw" 2>>"$log")"; then break; fi
+      mcp_pid=""
+      sleep 1
+    done
+    BENCH_MCP_TOKEN="$MCP_TOKEN" python3 "$DIAG_SCRIPT" redact-file --in "$startup_raw" --out "$LOG_DIR/$mode-$rep-startup.log" --secret-env BENCH_MCP_TOKEN
+    rm -f "$startup_raw"
+    echo "MCP_PID_FROM_STARTUP_LOG mode=$mode replicate=$rep pid=${mcp_pid:-none}" | tee -a "$log"
+    # Runtime probe inside the same container. It reads /proc/<pid>/environ of THAT PID and
+    # evaluates _configured_source_concurrency() with it. Prints only integers/booleans/codes.
+    docker exec -i -e EXPECT_MCP_PID="$mcp_pid" "$name" /opt/mcp/.venv/bin/python - <<'PY' | tee -a "$log" || true
 import json, os, subprocess
-found = []
-for entry in os.listdir("/proc"):
-    if not entry.isdigit():
-        continue
+PROBE_PYTHON = "/opt/mcp/.venv/bin/python"
+out = {"pid": None, "alive": False, "environ_readable": False, "error": None,
+       "override_in_mcp_env": None, "values": [], "mcp_process_count": 0, "pids": []}
+pid_text = os.environ.get("EXPECT_MCP_PID", "")
+if not pid_text.isdigit():
+    out["error"] = "mcp_pid_not_provided"
+else:
+    pid = int(pid_text)
+    out["pid"] = pid
     try:
-        cmd = open(f"/proc/{entry}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace")
-        raw = open(f"/proc/{entry}/environ", "rb").read()
-    except OSError:
-        continue
-    if "compare-mcp" not in cmd:
-        continue
-    env = {}
-    for item in raw.split(b"\0"):
-        if b"=" in item:
-            key, value = item.split(b"=", 1)
-            env[key.decode(errors="replace")] = value.decode(errors="replace")
-    done = subprocess.run(
-        ["/opt/mcp/.venv/bin/python", "-c",
-         "from compare_connector.isolation import _configured_source_concurrency as f; print(f())"],
-        env=env, cwd="/", capture_output=True, text=True, timeout=60)
-    text = done.stdout.strip()
-    value = int(text) if done.returncode == 0 and text.isdigit() else None
-    found.append({"pid": int(entry), "value": value, "override": "BUYWISE_MAX_CONCURRENT_SOURCES" in env})
-print("NATIVE_RUNTIME_PROBE " + json.dumps({
-    "mcp_process_count": len(found),
-    "pids": [item["pid"] for item in found],
-    "values": [item["value"] for item in found],
-    "override_in_mcp_env": any(item["override"] for item in found) if found else None,
-}, sort_keys=True))
+        stat = open(f"/proc/{pid}/stat", encoding="utf-8").read()
+        state = stat.rsplit(")", 1)[1].split()[0]
+        out["alive"] = state not in ("Z", "X")
+    except (OSError, IndexError):
+        out["alive"] = False
+    if not out["alive"]:
+        out["error"] = "mcp_process_not_alive"
+    else:
+        raw = None
+        try:
+            raw = open(f"/proc/{pid}/environ", "rb").read()
+            out["environ_readable"] = True
+        except OSError:
+            out["error"] = "mcp_environ_unreadable"
+        if raw is not None:
+            env = {}
+            for item in raw.split(b"\0"):
+                if b"=" in item:
+                    key, value = item.split(b"=", 1)
+                    env[key.decode(errors="replace")] = value.decode(errors="replace")
+            out["override_in_mcp_env"] = "BUYWISE_MAX_CONCURRENT_SOURCES" in env
+            done = subprocess.run(
+                [PROBE_PYTHON, "-c", "from compare_connector.isolation import _configured_source_concurrency as f; print(f())"],
+                env=env, cwd="/", capture_output=True, text=True, timeout=60)
+            text = done.stdout.strip()
+            value = int(text) if done.returncode == 0 and text.isdigit() else None
+            if value is None:
+                out["error"] = "concurrency_evaluation_failed"
+            else:
+                out["values"] = [value]
+            out["mcp_process_count"] = 1
+            out["pids"] = [pid]
+print("NATIVE_RUNTIME_PROBE " + json.dumps(out, sort_keys=True))
 PY
+  fi
+  if [ "$PREFLIGHT_ONLY" = "true" ]; then
+    # Preflight: single-source trigger, runtime verdict, clean stop. No workload.
+    if preflight_finish "$mode" "$rep" "$name" "$log"; then return 0; fi
+    FAILED=1
+    return 1
   fi
   echo "RUNTIME_CONFIG cpu=$CPU_LIMIT memory=$MEMORY_LIMIT renderer=$RENDERER_LIMIT source_concurrency_mode=$SOURCE_CONCURRENCY_MODE source_concurrency_expected=$expected source_timeout=$SOURCE_TIMEOUT" | tee -a "$log"
 
@@ -658,7 +750,7 @@ PY
     echo "EFFECTIVE_SOURCE_CONCURRENCY mode=$mode effective=$actual_source_default override=$expected" | tee -a "$log"
   else
     # Native runtime verdict: in-process probe (MCP environment) + compare.source_concurrency_configured if emitted.
-    if ! python3 "$DIAG_SCRIPT" verify-native --variant "$mode" --container-log "$LOG_DIR/$mode-$rep-container.log" --probe-log "$log" --out "$LOG_DIR/$mode-$rep-runtime-verification.json" | tee -a "$log"; then
+    if ! python3 "$DIAG_SCRIPT" verify-runtime --variant "$mode" --startup-log "$LOG_DIR/$mode-$rep-startup.log" --container-log "$LOG_DIR/$mode-$rep-container.log" --probe-log "$log" --out "$LOG_DIR/$mode-$rep-runtime-verification.json" | tee -a "$log"; then
       echo "ERROR: $mode replicate $rep failed native runtime concurrency verification (expected $expected)" >&2
       FAILED=1
     fi
@@ -676,6 +768,16 @@ PY
   docker rm "$name" >/dev/null
 }
 
+if [ "$PREFLIGHT_ONLY" = "true" ]; then
+  run_one baseline "$BASE_IMAGE" 1 || FAILED=1
+  run_one optimized "$OPT_IMAGE" 1 || FAILED=1
+  if ! python3 "$DIAG_SCRIPT" preflight-summary --log-dir "$LOG_DIR" --out "$LOG_DIR/native-preflight-summary.json"; then FAILED=1; fi
+  cat "$LOG_DIR/native-preflight-summary.json"
+  echo "ARTIFACT_DIR=$LOG_DIR"
+  if [ "$FAILED" != "0" ]; then echo "NATIVE PREFLIGHT FAILED" >&2; exit 1; fi
+  echo "NATIVE PREFLIGHT PASSED. No 49-source workload and no repeats were run."
+  exit 0
+fi
 for rep in 1 2 3; do run_one baseline "$BASE_IMAGE" "$rep"; done
 for rep in 1 2 3; do run_one optimized "$OPT_IMAGE" "$rep"; done
 

@@ -7,6 +7,9 @@ name: Browser Worker native-default RAM comparison
 # The two commits differ in more than concurrency; this is not a single-variable experiment.
 # The separate explicit-override workflow (browser-worker-memory-comparison.yml) is unchanged.
 
+# Modes: "preflight" (default for pull_request and manual dispatch) builds both pinned images,
+# probes the live MCP process, verifies runtime concurrency and the event, and shuts down.
+# It runs NO 49-source workload and NO repeats. "full" (manual dispatch only) runs 3+3.
 on:
   pull_request:
     paths:
@@ -15,6 +18,14 @@ on:
       - "scripts/browser_worker_benchmark_diagnostics.py"
       - "scripts/test_browser_worker_benchmark_diagnostics.py"
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "preflight (no workload) or full (3+3 repeats)"
+        type: choice
+        options:
+          - preflight
+          - full
+        default: preflight
 
 permissions:
   contents: read
@@ -77,7 +88,23 @@ jobs:
           bash -n harness/scripts/browser-worker-memory-comparison.sh
           python3 harness/scripts/test_browser_worker_benchmark_diagnostics.py -v
 
-      - name: Run native-default comparison (3 repeats per version, no concurrency override)
+      - name: Select run mode (full 3+3 only on explicit manual dispatch)
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DISPATCH_MODE" = "full" ]; then
+            echo "PREFLIGHT_ONLY=false" >> "$GITHUB_ENV"
+            echo "RUN_KIND=full" >> "$GITHUB_ENV"
+          else
+            echo "PREFLIGHT_ONLY=true" >> "$GITHUB_ENV"
+            echo "RUN_KIND=preflight" >> "$GITHUB_ENV"
+          fi
+          echo "run mode: $RUN_KIND (event=$EVENT_NAME)"
+
+      - name: Run native-default comparison (preflight or full, no concurrency override)
         shell: bash
         env:
           BENCHMARK_MODE: native_default
@@ -90,7 +117,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: buywise-native-default-ram-${{ github.run_id }}-base-dc3e664-opt-1e192ab
+          name: buywise-native-${{ env.RUN_KIND }}-ram-${{ github.run_id }}-base-dc3e664-opt-1e192ab
           path: |
             ${{ runner.temp }}/buywise-ram-comparison-*
             ${{ runner.temp }}/ram-comparison-revisions.txt
