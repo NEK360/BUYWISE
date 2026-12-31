@@ -89,3 +89,17 @@ id = "generic-api-key"
     '''S60-REQ-AUTH-55a1''',
     '''S60-REQ-HEADER-65b2''',
   ]
+
+# False positive, not a credential: the sha256 digest of the public upstream MCP
+# auth patch (patches/upstream-browser-worker-http-auth.patch) is compared in
+# Dockerfile.backend. Commits e248b47 and b6915a8 named the variable with the
+# word "auth", which tripped generic-api-key on the digest literal. Exemption is
+# AND-scoped to this exact file and this exact digest only; history is not rewritten.
+[[rules]]
+id = "generic-api-key"
+  [[rules.allowlists]]
+  description = "Public sha256 digest of patches/upstream-browser-worker-http-auth.patch in Dockerfile.backend (not a secret)"
+  condition = "AND"
+  regexTarget = "line"
+  paths = ['''^Dockerfile\.backend$''']
+  regexes = ['''ddbb9ea38c868d47f93d13b5104e1e325c2de54ab1c4c8822c7a927ae9beef14''']
