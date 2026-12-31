@@ -7,9 +7,15 @@ name: Browser Worker native-default RAM comparison
 # The two commits differ in more than concurrency; this is not a single-variable experiment.
 # The separate explicit-override workflow (browser-worker-memory-comparison.yml) is unchanged.
 
-# Modes: "preflight" (default for pull_request and manual dispatch) builds both pinned images,
-# probes the live MCP process, verifies runtime concurrency and the event, and shuts down.
-# It runs NO 49-source workload and NO repeats. "full" (manual dispatch only) runs 3+3.
+# Modes (decided by scripts/ram-run-mode.sh, the first step after the harness checkout):
+#   pull_request                      -> preflight: builds both pinned images, probes the live MCP
+#                                        process, verifies runtime concurrency and the event, shuts
+#                                        down. NO 49-source workload, NO repeats.
+#   workflow_dispatch, mode=preflight -> preflight (same as above).
+#   workflow_dispatch, mode=full      -> full 3+3 benchmark. Only path that runs the workload.
+#   workflow_dispatch, mode missing   -> preflight (safe default). Any other mode fails the run.
+# Concurrency group browser-worker-ram-benchmarks is shared with the explicit-override workflow,
+# so no two RAM runs (preflight or full, either workflow) can overlap.
 on:
   pull_request:
     paths:
@@ -17,6 +23,7 @@ on:
       - "scripts/browser-worker-memory-comparison.sh"
       - "scripts/browser_worker_benchmark_diagnostics.py"
       - "scripts/test_browser_worker_benchmark_diagnostics.py"
+      - "scripts/ram-run-mode.sh"
   workflow_dispatch:
     inputs:
       mode:
@@ -31,7 +38,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: browser-worker-native-ram-${{ github.event.pull_request.number || github.ref }}
+  group: browser-worker-ram-benchmarks
   cancel-in-progress: false
 
 env:
@@ -50,6 +57,13 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           path: harness
           persist-credentials: false
+
+      - name: Select run mode (scripts/ram-run-mode.sh; full only for workflow_dispatch with mode=full)
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_MODE: ${{ inputs.mode }}
+        run: bash harness/scripts/ram-run-mode.sh
 
       - name: Checkout pinned baseline (native default 16)
         uses: actions/checkout@v7
@@ -87,24 +101,6 @@ jobs:
           set -euo pipefail
           bash -n harness/scripts/browser-worker-memory-comparison.sh
           python3 harness/scripts/test_browser_worker_benchmark_diagnostics.py -v
-
-      - name: Select run mode (full 3+3 only on explicit manual dispatch)
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          DISPATCH_MODE: ${{ inputs.mode }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DISPATCH_MODE" = "full" ]; then
-            kind=full
-            preflight=false
-          else
-            kind=preflight
-            preflight=true
-          fi
-          echo "PREFLIGHT_ONLY=$preflight" >> "$GITHUB_ENV"
-          echo "RUN_KIND=$kind" >> "$GITHUB_ENV"
-          echo "run mode: $kind (event=$EVENT_NAME)"
 
       - name: Run native-default comparison (preflight or full, no concurrency override)
         shell: bash

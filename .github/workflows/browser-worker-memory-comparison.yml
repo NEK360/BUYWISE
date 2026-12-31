@@ -1,21 +1,27 @@
 name: Browser Worker full 49-source RAM comparison
 
+# OPT-IN ONLY. This expensive explicit-override run (49 sources, 3 repeats per version,
+# two parallel MCP searches per repeat, about 2.5-3 hours) never starts automatically.
+# It has no pull_request, push or schedule trigger, so changes to shared harness files,
+# Dockerfile.backend or deployment/backend/** do not start it. To run it, dispatch the
+# workflow manually and type the exact confirmation string RUN-EXPLICIT-49-SOURCE-RAM.
+# A missing or different confirmation fails the run before any checkout or benchmark step.
+# Concurrency group browser-worker-ram-benchmarks is shared with the native-default workflow.
+
 on:
-  pull_request:
-    paths:
-      - "Dockerfile.backend"
-      - "deployment/backend/**"
-      - "scripts/browser-worker-memory-comparison.sh"
-      - "scripts/browser_worker_benchmark_diagnostics.py"
-      - "scripts/test_browser_worker_benchmark_diagnostics.py"
-      - ".github/workflows/browser-worker-memory-comparison.yml"
   workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type RUN-EXPLICIT-49-SOURCE-RAM to start the expensive explicit-override run"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: browser-worker-ram-comparison-${{ github.event.pull_request.number || github.ref }}
+  group: browser-worker-ram-benchmarks
   cancel-in-progress: false
 
 jobs:
@@ -24,6 +30,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
+      - name: Confirm explicit opt-in (fails before any checkout or benchmark when missing)
+        shell: bash
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          if [ "$CONFIRM" != "RUN-EXPLICIT-49-SOURCE-RAM" ]; then
+            echo "ERROR: confirm input must be exactly RUN-EXPLICIT-49-SOURCE-RAM; nothing was run." >&2
+            exit 1
+          fi
+          echo "Explicit-override 49-source run confirmed by manual dispatch."
+
       - name: Checkout exact optimized PR revision
         uses: actions/checkout@v7
         with:

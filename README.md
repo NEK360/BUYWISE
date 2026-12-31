@@ -108,6 +108,21 @@ RAM comparison состоит из **двух отдельных экспери�
 
 **Исправление.** В предыдущей версии этого README ошибочно утверждалось, что в истории нет коммита с Chromium и native concurrency 16. Это было неверно: `dc3e664` такой коммит, см. эксперимент B.
 
+**Триггеры RAM-бенчмарков.** Оба RAM-workflow используют общую группу concurrency `browser-worker-ram-benchmarks` с `cancel-in-progress: false`. Поэтому два RAM-запуска (preflight или full, любой из двух workflow) не выполняются одновременно. Полный запуск никогда не стартует из-за изменения файлов:
+
+| Событие | Native-default B (`browser-worker-native-default-ram.yml`) | Explicit-override A (`browser-worker-memory-comparison.yml`) |
+|---|---|---|
+| PR меняет shared harness `scripts/browser-worker-memory-comparison.sh`, `scripts/browser_worker_benchmark_diagnostics.py`, их тесты, `scripts/ram-run-mode.sh` или сам native workflow | **preflight** (без 49-source workload и без повторов) | не запускается |
+| PR меняет `Dockerfile.backend`, `deployment/backend/**` или README | не запускается | не запускается |
+| push, schedule | не запускается | не запускается |
+| `workflow_dispatch`, `mode=preflight` или `mode` не задан | preflight | не запускается |
+| `workflow_dispatch`, `mode=full` | **full** 3+3 | не запускается |
+| `workflow_dispatch`, недопустимый `mode` | ошибка, ничего не запускается | — |
+| `workflow_dispatch`, `confirm` = `RUN-EXPLICIT-49-SOURCE-RAM` | — | **полный explicit-override run** |
+| `workflow_dispatch`, `confirm` пустой или другой | — | падает на первом шаге, до checkout и benchmark |
+
+Правила: explicit-override 49-source benchmark больше не запускается автоматически ни по каким PR-путям; запускается только вручную с точным подтверждением. Native workflow выбирает режим в `scripts/ram-run-mode.sh` до любого checkout benchmark-версий. Preflight не выполняет 49-source workload: он запускает оба закреплённых образа, проверяет процесс MCP, один одиночный вызов `compare_prices` для `dns` (чтобы optimized выпустил событие concurrency) и штатно останавливает контейнеры. Статические тесты триггеров (`scripts/test_ram_workflow_triggers.py`) выполняются в CI на каждом PR и не запускают бенчмарк.
+
 **Общие условия обоих экспериментов.** 49 источников, одинаковый запрос `смартфоны`, source timeout 20 с, Docker 2 GiB / 1 CPU, одинаковый renderer limit. На каждом повторе выполняются два последовательных полных поиска, затем два независимых MCP-поиска одновременно (`смартфоны` и `ноутбуки`). Три повтора на версию. Сравниваются cgroup `memory.peak`, средний и пиковый `memory.current`, CPU, RSS Python/Chromium/renderer (примерно секундная выборка), время каждого поиска, OOM и RestartCount, фактическая concurrency, offers, статусы всех 49 source outcomes и источники с нулевым результатом. Сэмплер работает внутри контейнера. Его RSS исключается из Python, а его фиксированный overhead одинаков для обеих версий.
 
 **Auth-stub baseline (оба эксперимента).** `dc3e664` требует `BROWSER_AUTH_URL` в worker-only режиме, но использует его только в `proxy_pass` маршрутов `/_browser_auth` и `/_browser_ticket_auth`. Benchmark передаёт заглушку `https://127.0.0.1:9` только baseline. Ни один запрос benchmark не обращается к `/browser/access`, `/_browser_auth` или `/_browser_ticket_auth`, поэтому это не проверка browser authentication. Нагрузка идёт напрямую на `127.0.0.1:8000/mcp` внутри контейнера и не проходит через nginx.

@@ -11,6 +11,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # Static checks for the RAM benchmark workflows: YAML, PR path triggers (preflight only,
+      # no full run), dispatch guards, shared concurrency group, and the run-mode script.
+      - name: Validate RAM benchmark workflow triggers and dispatch guards
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user --break-system-packages "pyyaml==6.0.2"
+          python3 scripts/test_ram_workflow_triggers.py -v
+          python3 scripts/test_browser_worker_benchmark_diagnostics.py -v
+          bash -n scripts/ram-run-mode.sh
       - uses: actions/setup-node@v7
         with:
           node-version: 22
