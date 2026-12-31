@@ -24,7 +24,7 @@ function cookieSentTo(cookiePath: string, requestPath: string): boolean {
 
 test('browser cookie is scoped to Path=/browser/ with all required attributes', async () => {
   const conf = await template();
-  const line = conf.split('\n').find((l) => l.includes('Set-Cookie'));
+  const line = conf.split('\n').find((l) => l.includes('add_header Set-Cookie'));
   assert.ok(line, 'Set-Cookie line exists');
   assert.match(line!, /Path=\/browser\//);
   assert.doesNotMatch(line!, /Path=\/[;"\s]/, 'must not be Path=/');
@@ -33,11 +33,15 @@ test('browser cookie is scoped to Path=/browser/ with all required attributes', 
 
 test('Set-Cookie is only added on success (no always) and responses are no-store', async () => {
   const conf = await template();
-  const block = locationBlock(conf, '= /browser/access');
-  const cookieLine = block.split('\n').find((l) => l.includes('Set-Cookie'))!;
+  // The cookie is produced only by the content-phase handler, reached after the verifier answered 204.
+  const granted = locationBlock(conf, '@browser_access_granted');
+  const cookieLine = granted.split('\n').find((l) => l.includes('add_header Set-Cookie'))!;
+  assert.ok(cookieLine, 'cookie is set by the granted handler');
   assert.doesNotMatch(cookieLine, /\balways\b/);
-  assert.match(block, /add_header Cache-Control "no-store" always;/);
+  assert.match(granted, /add_header Cache-Control "no-store" always;/);
+  const block = locationBlock(conf, '= /browser/access');
   assert.match(block, /auth_request \/_browser_ticket_auth;/);
+  assert.doesNotMatch(block, /add_header Set-Cookie/);
 });
 
 test('cookie path is not sent to /mcp or /healthz (browser path-match rule)', async () => {
@@ -58,7 +62,7 @@ test('cookie path is not sent to /mcp or /healthz (browser path-match rule)', as
 
 test('only the exchange location sets the cookie', async () => {
   const conf = await template();
-  const occurrences = conf.split('\n').filter((l) => l.includes('Set-Cookie')).length;
+  const occurrences = conf.split('\n').filter((l) => l.includes('add_header Set-Cookie')).length;
   assert.equal(occurrences, 1);
 });
 
@@ -73,9 +77,11 @@ test('exchange location is the only unauthenticated browser entry point', async 
 test('unauthenticated request cannot obtain a cookie: exchange cookie depends on a successful auth_request', async () => {
   const conf = await template();
   const block = locationBlock(conf, '= /browser/access');
-  // auth_request denial (401/403) returns before any add_header runs, so no Set-Cookie is emitted.
+  // auth_request denial (401/403) ends the request in the access phase, so the content-phase
+  // handler that sets the cookie is never reached.
   assert.match(block, /auth_request \/_browser_ticket_auth;/);
-  assert.doesNotMatch(block, /add_header Set-Cookie[^;]*always/);
+  assert.match(block, /try_files \/buywise-browser-access-granted @browser_access_granted;/);
+  assert.doesNotMatch(conf, /add_header Set-Cookie[^;]*always/);
   // Internal exchange location must not forward the caller's Authorization/Cookie to the verifier.
   const internal = locationBlock(conf, '= /_browser_ticket_auth');
   assert.match(internal, /proxy_set_header Cookie "";/);

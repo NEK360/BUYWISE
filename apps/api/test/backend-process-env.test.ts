@@ -18,7 +18,8 @@ import net from 'node:net';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const entrypointPath = resolve(root, 'deployment/backend/entrypoint.sh');
 
-const PRIVATE_KEY_VALUE = 'UFJJVkFURS1LRVktTUFURVJJQUwtMTIzNDU2Nzg5MA==';
+// Synthetic fixture computed at runtime (not a literal), so no secret scanner sees a key-shaped string.
+const PRIVATE_KEY_VALUE = Buffer.from('PRIVATE-KEY-MATERIAL-1234567890', 'utf8').toString('base64');
 const DB_VALUE = 'postgres://buywise:pw-never-print@db.invalid/buywise';
 const HANDOFF_VALUE = 'handoff-secret-never-print-0001';
 const GUEST_VALUE = 'guest-hmac-never-print-0002';

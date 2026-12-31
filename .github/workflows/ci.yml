@@ -16,6 +16,13 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # The Browser Worker ticket-exchange test runs the real nginx binary against the
+      # shipped config. CI=true makes the test fail, not skip, when nginx is missing.
+      - name: Install nginx for the Browser Worker integration test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nginx
+          nginx -V 2>&1 | grep -q -- --with-http_auth_request_module
       - run: npm test
       - run: npm run typecheck --workspace @buywise/mobile
       # Validate native Metro bundles and bundled icon/asset paths without

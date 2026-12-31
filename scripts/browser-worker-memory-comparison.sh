@@ -15,8 +15,12 @@ MCP_TENANT="buywise-ci-ram-benchmark-tenant"
 SOURCES="wildberries,ozon,yandex_market,avito,taobao,megamarket,lamoda,dns,citilink,aliexpress,regard,compday,bit28,mvideo,eldorado,priceru,youla,kns,nix,onlinetrade,vkusvill,globus,magnit,lenta,auchan,metro,pyaterochka,perekrestok,av,dixy,lavka,yandex_eda,uteka,zdravcity,eapteka,apteka,chitaigorod,petrovich,vseinstrumenti,goldapple,domlenta,baucenter,maxidom,lemanapro,plati,ggsel,wmcentre,funpay,playerok"
 QUERY="смартфоны"
 SOURCE_TIMEOUT=20
-BASE_SOURCE_DEFAULT=16
-OPT_SOURCE_DEFAULT=4
+# Explicit concurrency overrides passed to each Worker as BUYWISE_MAX_CONCURRENT_SOURCES.
+# Native defaults are NOT used: the baseline image (f512b6e) already contains the
+# optimization patch, so both images natively default to 4 (recorded below). The
+# effective value is verified from each container's compare.source_concurrency_configured log event.
+BASE_SOURCE_CONCURRENCY_OVERRIDE=16
+OPT_SOURCE_CONCURRENCY_OVERRIDE=4
 MEMORY_LIMIT=2g
 CPU_LIMIT=1.0
 RENDERER_LIMIT=1
@@ -26,8 +30,8 @@ RSS_MONITOR_NAME=""
 FAILED=0
 
 mkdir -p "$LOG_DIR"
-printf 'BASE_SHA=%s\nOPTIMIZED_SHA=%s\nQUERY=%s\nSOURCES=%s\nSOURCE_CONCURRENCY_OVERRIDE=unset\nBASE_SOURCE_CONCURRENCY_DEFAULT=%s\nOPTIMIZED_SOURCE_CONCURRENCY_DEFAULT=%s\nSOURCE_TIMEOUT=%s\nMEMORY_LIMIT=%s\nCPU_LIMIT=%s\nRENDERER_LIMIT=%s\n' \
-  "$BASE_SHA" "$OPT_SHA" "$QUERY" "$SOURCES" "$BASE_SOURCE_DEFAULT" "$OPT_SOURCE_DEFAULT" "$SOURCE_TIMEOUT" "$MEMORY_LIMIT" "$CPU_LIMIT" "$RENDERER_LIMIT" | tee "$LOG_DIR/experiment.txt"
+printf 'BASE_SHA=%s\nOPTIMIZED_SHA=%s\nQUERY=%s\nSOURCES=%s\nSOURCE_CONCURRENCY_MODE=explicit_override\nBASE_SOURCE_CONCURRENCY_OVERRIDE=%s\nOPTIMIZED_SOURCE_CONCURRENCY_OVERRIDE=%s\nSOURCE_TIMEOUT=%s\nMEMORY_LIMIT=%s\nCPU_LIMIT=%s\nRENDERER_LIMIT=%s\n' \
+  "$BASE_SHA" "$OPT_SHA" "$QUERY" "$SOURCES" "$BASE_SOURCE_CONCURRENCY_OVERRIDE" "$OPT_SOURCE_CONCURRENCY_OVERRIDE" "$SOURCE_TIMEOUT" "$MEMORY_LIMIT" "$CPU_LIMIT" "$RENDERER_LIMIT" | tee "$LOG_DIR/experiment.txt"
 
 cleanup() {
   if [ -n "$RSS_MONITOR_NAME" ]; then docker exec "$RSS_MONITOR_NAME" sh -c 'touch /tmp/buywise-ram-rss-stop' >/dev/null 2>&1 || true; fi
@@ -54,23 +58,24 @@ if [ "$BASE_RUNTIME" != "$OPT_RUNTIME" ]; then
   exit 1
 fi
 
-# Do not override BUYWISE_MAX_CONCURRENT_SOURCES in either image. The default
-# is part of the optimization under study: Base=16, optimized=4.
+# Native defaults are read for the record only; the experiment uses explicit overrides.
 read_source_default() {
   docker run --rm --entrypoint python "$1" -c 'import pathlib,re; p=pathlib.Path("/opt/mcp/packages/compare-connector/src/compare_connector/isolation.py"); text=p.read_text(); m=re.search(r"^_DEFAULT_SOURCE_CONCURRENCY\s*=\s*(\d+)",text,re.M); print(m.group(1) if m else "missing")'
 }
-BASE_SOURCE_DEFAULT_ACTUAL="$(read_source_default "$BASE_IMAGE")"
-OPT_SOURCE_DEFAULT_ACTUAL="$(read_source_default "$OPT_IMAGE")"
-echo "BASE_SOURCE_CONCURRENCY_DEFAULT=$BASE_SOURCE_DEFAULT_ACTUAL" | tee "$LOG_DIR/source-concurrency-defaults.txt"
-echo "OPTIMIZED_SOURCE_CONCURRENCY_DEFAULT=$OPT_SOURCE_DEFAULT_ACTUAL" | tee -a "$LOG_DIR/source-concurrency-defaults.txt"
-if [ "$BASE_SOURCE_DEFAULT_ACTUAL" != "$BASE_SOURCE_DEFAULT" ] || [ "$OPT_SOURCE_DEFAULT_ACTUAL" != "$OPT_SOURCE_DEFAULT" ]; then
-  echo "ERROR: source concurrency defaults differ from expected values (base=$BASE_SOURCE_DEFAULT_ACTUAL optimized=$OPT_SOURCE_DEFAULT_ACTUAL)" >&2
-  exit 1
-fi
+BASE_NATIVE_DEFAULT="$(read_source_default "$BASE_IMAGE")"
+OPT_NATIVE_DEFAULT="$(read_source_default "$OPT_IMAGE")"
+{
+  echo "BASE_NATIVE_SOURCE_CONCURRENCY_DEFAULT=$BASE_NATIVE_DEFAULT"
+  echo "OPTIMIZED_NATIVE_SOURCE_CONCURRENCY_DEFAULT=$OPT_NATIVE_DEFAULT"
+  echo "BASE_EXPLICIT_SOURCE_CONCURRENCY_OVERRIDE=$BASE_SOURCE_CONCURRENCY_OVERRIDE"
+  echo "OPTIMIZED_EXPLICIT_SOURCE_CONCURRENCY_OVERRIDE=$OPT_SOURCE_CONCURRENCY_OVERRIDE"
+} | tee "$LOG_DIR/source-concurrency-defaults.txt"
 
 run_one() {
   local mode="$1" image="$2" rep="$3"
   local name="buywise-ram-$mode-$rep"
+  local concurrency="$BASE_SOURCE_CONCURRENCY_OVERRIDE"
+  if [ "$mode" = "optimized" ]; then concurrency="$OPT_SOURCE_CONCURRENCY_OVERRIDE"; fi
   local port
   if [ "$mode" = "optimized" ]; then port="$((14110 + rep))"; else port="$((14100 + rep))"; fi
   local log="$LOG_DIR/$mode-$rep.log"
@@ -99,6 +104,7 @@ run_one() {
     -e CHROME_SINGLE_BROWSER_SESSION=true \
     -e COMPARE_SOURCE_TIMEOUT="$SOURCE_TIMEOUT" \
     -e MARKETPLACE_SOURCES="$SOURCES" \
+    -e BUYWISE_MAX_CONCURRENT_SOURCES="$concurrency" \
     "$image" >/dev/null
 
   (
@@ -189,9 +195,7 @@ PY
 
   docker exec "$name" python3 -c 'import json,urllib.request; print("CHROMIUM_CDP", json.load(urllib.request.urlopen("http://127.0.0.1:9222/json/version",timeout=5)).get("Browser","unknown"))' | tee "$log"
   echo "CONTAINER_STARTUP_MS $startup_ms" | tee -a "$log"
-  expected_source_default="$BASE_SOURCE_DEFAULT_ACTUAL"
-  if [ "$mode" = "optimized" ]; then expected_source_default="$OPT_SOURCE_DEFAULT_ACTUAL"; fi
-  echo "RUNTIME_CONFIG cpu=$CPU_LIMIT memory=$MEMORY_LIMIT renderer=$RENDERER_LIMIT source_concurrency_override=unset expected_default=$expected_source_default source_timeout=$SOURCE_TIMEOUT" | tee -a "$log"
+  echo "RUNTIME_CONFIG cpu=$CPU_LIMIT memory=$MEMORY_LIMIT renderer=$RENDERER_LIMIT source_concurrency_mode=explicit_override source_concurrency_override=$concurrency source_timeout=$SOURCE_TIMEOUT" | tee -a "$log"
 
   docker exec -i \
     -e MCP_HTTP_AUTH_TOKEN="$MCP_TOKEN" \
@@ -488,9 +492,7 @@ PY
   MONITOR_PID=""
 
   docker logs "$name" >"$LOG_DIR/$mode-$rep-container.log" 2>&1 || true
-  actual_source_default="$expected_source_default"
-  if [ "$mode" = "optimized" ]; then
-    observed_source_default="$(python3 - "$LOG_DIR/$mode-$rep-container.log" <<'PY'
+  observed_source_default="$(python3 - "$LOG_DIR/$mode-$rep-container.log" <<'PY'
 import json, sys
 values = []
 for line in open(sys.argv[1], encoding="utf-8"):
@@ -516,13 +518,12 @@ for line in open(sys.argv[1], encoding="utf-8"):
 print(values[-1] if values else "")
 PY
 )"
-    if [ "$observed_source_default" != "$OPT_SOURCE_DEFAULT_ACTUAL" ]; then
-      echo "ERROR: optimized Worker reported source concurrency $observed_source_default, expected $OPT_SOURCE_DEFAULT_ACTUAL" >&2
-      FAILED=1
-    fi
-    actual_source_default="$observed_source_default"
+  if [ "$observed_source_default" != "$concurrency" ]; then
+    echo "ERROR: $mode Worker reported source concurrency '$observed_source_default', expected explicit override $concurrency" >&2
+    FAILED=1
   fi
-  echo "EFFECTIVE_SOURCE_CONCURRENCY mode=$mode default=$actual_source_default override=unset" | tee -a "$log"
+  actual_source_default="$observed_source_default"
+  echo "EFFECTIVE_SOURCE_CONCURRENCY mode=$mode effective=$actual_source_default override=$concurrency" | tee -a "$log"
   if [ -n "$RSS_MONITOR_NAME" ]; then docker exec "$name" sh -c 'touch /tmp/buywise-ram-rss-stop' >/dev/null 2>&1 || true; fi
   if [ -n "$RSS_MONITOR_PID" ]; then wait "$RSS_MONITOR_PID" >/dev/null 2>&1 || true; RSS_MONITOR_PID=""; RSS_MONITOR_NAME=""; fi
   state="$(docker inspect -f '{{.State.OOMKilled}};{{.RestartCount}};{{.State.Running}}' "$name")"
@@ -556,9 +557,10 @@ summary = {
         "memory_limit": "2g",
         "cpu_limit": 1.0,
         "renderer_limit": 1,
-        "source_concurrency_override": "unset",
-        "base_source_concurrency_default": 16,
-        "optimized_source_concurrency_default": 4,
+        "source_concurrency_mode": "explicit_override",
+        "base_source_concurrency_override": 16,
+        "optimized_source_concurrency_override": 4,
+        "note": "Both images natively default to 4 (baseline image already contains the optimization patch); concurrency is an explicit, log-verified override.",
         "source_timeout_seconds": 20,
         "marketplace_sources": 49,
         "query": "смартфоны",
@@ -584,8 +586,9 @@ for variant in ("baseline", "optimized"):
             continue
         record = json.loads(match.group(1))
         record.update(variant=variant, replicate=rep)
-        effective = re.search(r"EFFECTIVE_SOURCE_CONCURRENCY mode=\S+ default=(\d+) override=unset", log)
+        effective = re.search(r"EFFECTIVE_SOURCE_CONCURRENCY mode=\S+ effective=(\d+) override=(\d+)", log)
         record["source_concurrency_default"] = int(effective.group(1)) if effective else None
+        record["source_concurrency_override"] = int(effective.group(2)) if effective else None
         startup = re.search(r"CONTAINER_STARTUP_MS (\d+)", log)
         record["startup_ms"] = int(startup.group(1)) if startup else None
         rss = re.search(r"FINAL_PROCESS_RSS (\{.+\})", log)
@@ -711,6 +714,7 @@ def phase_metrics(record):
     parallel_finish = record.get("timeline", {}).get("parallel_search_finished_ts")
     return {
         "source_concurrency_default": record.get("source_concurrency_default"),
+        "source_concurrency_override": record.get("source_concurrency_override"),
         "container_startup_ms": startup_ms,
         "cgroup_current_average_mib_during_search": round(cgroup_average_mib, 2) if cgroup_average_mib is not None else None,
         "cgroup_current_sample_count_during_search": cgroup_sample_count,
@@ -791,7 +795,7 @@ for row in summary["replicates"]:
     if row.get("source_concurrency_default") != expected_source_default:
         validation_failures.append({
             "variant": variant, "replicate": replicate,
-            "reason": "source concurrency default did not match the native image default",
+            "reason": "effective source concurrency did not match the explicit override",
             "expected": expected_source_default, "observed": row.get("source_concurrency_default"),
         })
     for label in ("first_full_search", "repeat_full_search", "parallel_search_a", "parallel_search_b"):

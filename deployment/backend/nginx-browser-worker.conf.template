@@ -66,11 +66,23 @@ http {
       proxy_connect_timeout 2s;
       proxy_read_timeout 2s;
     }
+    # Ticket exchange. Nginx order: rewrite phase (`return`, `rewrite`) runs BEFORE
+    # access phase (`auth_request`). A `return` written here would therefore redirect
+    # and set the cookie before the verifier ever saw the ticket. So this location
+    # only runs auth_request (access phase) and then hands off to the content-phase
+    # named location below, which is reachable only after the verifier answered 204.
+    # Any verifier refusal (401) or failure (5xx, verifier down) ends the request
+    # there, so no redirect and no Set-Cookie is produced for a rejected ticket.
     location = /browser/access {
       access_log off;
       limit_req zone=buywise_browser_exchange burst=10 nodelay;
       auth_request /_browser_ticket_auth;
-      # Success-only cookie: a rejected exchange (401) must not leave a cookie.
+      root /usr/share/novnc;
+      try_files /buywise-browser-access-granted @browser_access_granted;
+    }
+    location @browser_access_granted {
+      internal;
+      # Success-only cookie (this location is reached only after a 204 from the verifier).
       add_header Set-Cookie "buywise_browser_access=$arg_ticket; Path=/browser/; Max-Age=300; HttpOnly; Secure; SameSite=Strict";
       add_header Cache-Control "no-store" always;
       add_header Referrer-Policy "no-referrer" always;
