@@ -6,6 +6,7 @@ BASE_DIR="${1:?usage: $0 BASE_DIR OPTIMIZED_DIR}"
 OPT_DIR="${2:?usage: $0 BASE_DIR OPTIMIZED_DIR}"
 BASE_SHA="$(git -C "$BASE_DIR" rev-parse HEAD)"
 OPT_SHA="$(git -C "$OPT_DIR" rev-parse HEAD)"
+DIAG_SCRIPT="$OPT_DIR/scripts/browser_worker_benchmark_diagnostics.py"
 RUN_TAG="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
 BASE_IMAGE="buywise-ram-baseline:$RUN_TAG"
 OPT_IMAGE="buywise-ram-optimized:$RUN_TAG"
@@ -21,6 +22,18 @@ SOURCE_TIMEOUT=20
 # effective value is verified from each container's compare.source_concurrency_configured log event.
 BASE_SOURCE_CONCURRENCY_OVERRIDE=16
 OPT_SOURCE_CONCURRENCY_OVERRIDE=4
+# EXPLICIT CONCURRENCY OVERRIDE COMPARISON. Both images carry the same source-concurrency
+# patch (applied by Dockerfile.backend), so their native defaults are both 4. This run
+# therefore compares 16 vs 4 by explicit override and is NOT a native-default comparison;
+# it must not be cited as evidence of stock-version memory differences.
+EXPERIMENT_KIND="explicit_concurrency_override_comparison"
+# f512b6e requires BROWSER_AUTH_URL in browser-worker mode; it is only the proxy target of
+# the old browser-auth routes (/_browser_auth, /_browser_ticket_auth). The optimized Worker
+# does not read it. Benchmark-only closed loopback port: no request in this benchmark uses
+# /browser/access, /_browser_auth or /_browser_ticket_auth, so it is never contacted.
+BASE_BROWSER_AUTH_URL="https://127.0.0.1:9"
+# Upstream ru-marketplace-mcp ea295dab natively defines 16; reported for the record only.
+UPSTREAM_NATIVE_SOURCE_CONCURRENCY_REFERENCE=16
 MEMORY_LIMIT=2g
 CPU_LIMIT=1.0
 RENDERER_LIMIT=1
@@ -32,6 +45,12 @@ FAILED=0
 mkdir -p "$LOG_DIR"
 printf 'BASE_SHA=%s\nOPTIMIZED_SHA=%s\nQUERY=%s\nSOURCES=%s\nSOURCE_CONCURRENCY_MODE=explicit_override\nBASE_SOURCE_CONCURRENCY_OVERRIDE=%s\nOPTIMIZED_SOURCE_CONCURRENCY_OVERRIDE=%s\nSOURCE_TIMEOUT=%s\nMEMORY_LIMIT=%s\nCPU_LIMIT=%s\nRENDERER_LIMIT=%s\n' \
   "$BASE_SHA" "$OPT_SHA" "$QUERY" "$SOURCES" "$BASE_SOURCE_CONCURRENCY_OVERRIDE" "$OPT_SOURCE_CONCURRENCY_OVERRIDE" "$SOURCE_TIMEOUT" "$MEMORY_LIMIT" "$CPU_LIMIT" "$RENDERER_LIMIT" | tee "$LOG_DIR/experiment.txt"
+{
+  echo "EXPERIMENT_KIND=$EXPERIMENT_KIND"
+  echo "NATIVE_DEFAULT_COMPARISON=false"
+  echo "BASE_BROWSER_AUTH_URL=$BASE_BROWSER_AUTH_URL (benchmark-only; baseline contract requires a value; not contacted by this benchmark)"
+  echo "UPSTREAM_NATIVE_SOURCE_CONCURRENCY_REFERENCE=$UPSTREAM_NATIVE_SOURCE_CONCURRENCY_REFERENCE (upstream ea295dab; not built by this experiment)"
+} | tee -a "$LOG_DIR/experiment.txt"
 
 cleanup() {
   if [ -n "$RSS_MONITOR_NAME" ]; then docker exec "$RSS_MONITOR_NAME" sh -c 'touch /tmp/buywise-ram-rss-stop' >/dev/null 2>&1 || true; fi
@@ -71,6 +90,58 @@ OPT_NATIVE_DEFAULT="$(read_source_default "$OPT_IMAGE")"
   echo "OPTIMIZED_EXPLICIT_SOURCE_CONCURRENCY_OVERRIDE=$OPT_SOURCE_CONCURRENCY_OVERRIDE"
 } | tee "$LOG_DIR/source-concurrency-defaults.txt"
 
+# Readiness failure: keep the full container log, classify it, and print only a
+# redacted excerpt to the Actions log. Returns non-zero so the experiment stops; the
+# EXIT trap removes containers and the workflow uploads $LOG_DIR with if: always().
+diagnose_startup_failure() {
+  local mode="$1" rep="$2" name="$3" log="$4"
+  local prefix="$LOG_DIR/$mode-$rep"
+  local category="unknown"
+  docker logs "$name" >"$prefix-container.raw.log" 2>&1 || true
+  docker inspect "$name" 2>/dev/null | python3 -c 'import json,sys
+rows=json.load(sys.stdin)
+state=dict(rows[0].get("State",{})) if rows else {}
+state["RestartCount"]=rows[0].get("RestartCount",0) if rows else 0
+print(json.dumps(state))' >"$prefix-inspect.json" 2>/dev/null || echo '{}' >"$prefix-inspect.json"
+  BENCH_MCP_TOKEN="$MCP_TOKEN" python3 "$DIAG_SCRIPT" diagnose \
+    --log "$prefix-container.raw.log" --inspect "$prefix-inspect.json" \
+    --out "$prefix-startup-diagnosis.json" --secret-env BENCH_MCP_TOKEN \
+    | tee "$prefix-startup-diagnosis.txt" || true
+  category="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["category"])' "$prefix-startup-diagnosis.json" 2>/dev/null || echo unknown)"
+  BENCH_MCP_TOKEN="$MCP_TOKEN" python3 "$DIAG_SCRIPT" redact-file \
+    --in "$prefix-container.raw.log" --out "$prefix-container.log" --secret-env BENCH_MCP_TOKEN
+  rm -f "$prefix-container.raw.log"
+  echo "FAIL $mode rep=$rep did not become ready: category=$category" | tee "$log"
+  echo "::error title=Browser Worker $mode rep=$rep not ready::category=$category (see $mode-$rep-startup-diagnosis.txt in the artifact)"
+  EXPERIMENT_KIND="$EXPERIMENT_KIND" FAIL_MODE="$mode" FAIL_REP="$rep" FAIL_CATEGORY="$category" \
+  LOG_DIR="$LOG_DIR" BASE_SHA="$BASE_SHA" OPT_SHA="$OPT_SHA" python3 - <<'FAILSUMMARY'
+import json, os
+root = os.environ["LOG_DIR"]
+diag = {}
+try:
+    with open(os.path.join(root, f"{os.environ['FAIL_MODE']}-{os.environ['FAIL_REP']}-startup-diagnosis.json"), encoding="utf-8") as fh:
+        diag = json.load(fh)
+except OSError:
+    pass
+summary = {
+    "experiment_kind": os.environ["EXPERIMENT_KIND"],
+    "native_default_comparison": False,
+    "baseline_sha": os.environ["BASE_SHA"],
+    "optimized_sha": os.environ["OPT_SHA"],
+    "comparison_valid": False,
+    "invalid_reason": "startup failure: " + os.environ["FAIL_MODE"] + " replicate " + os.environ["FAIL_REP"],
+    "startup_failure_category": os.environ["FAIL_CATEGORY"],
+    "startup_failure_reason": diag.get("reason"),
+    "container_state": {k: diag.get(k) for k in ("status", "exit_code", "oom_killed", "restart_count")},
+    "validation_failures": [{"variant": os.environ["FAIL_MODE"], "replicate": int(os.environ["FAIL_REP"]),
+                             "reason": "container did not become ready: " + os.environ["FAIL_CATEGORY"]}],
+}
+with open(os.path.join(root, "startup-failure-summary.json"), "w", encoding="utf-8") as fh:
+    json.dump(summary, fh, ensure_ascii=False, indent=2)
+print(json.dumps(summary, ensure_ascii=False, indent=2))
+FAILSUMMARY
+}
+
 run_one() {
   local mode="$1" image="$2" rep="$3"
   local name="buywise-ram-$mode-$rep"
@@ -81,6 +152,8 @@ run_one() {
   local log="$LOG_DIR/$mode-$rep.log"
   local stats="$LOG_DIR/$mode-$rep-stats.csv"
   local start_ms ready_ms startup_ms
+  local extra_env=()
+  if [ "$mode" = "baseline" ]; then extra_env=(-e "BROWSER_AUTH_URL=$BASE_BROWSER_AUTH_URL"); fi
   : >"$stats"
   start_ms="$(date +%s%3N)"
 
@@ -105,6 +178,7 @@ run_one() {
     -e COMPARE_SOURCE_TIMEOUT="$SOURCE_TIMEOUT" \
     -e MARKETPLACE_SOURCES="$SOURCES" \
     -e BUYWISE_MAX_CONCURRENT_SOURCES="$concurrency" \
+    ${extra_env[@]+"${extra_env[@]}"} \
     "$image" >/dev/null
 
   (
@@ -181,16 +255,15 @@ PY
   ready_ms="$(date +%s%3N)"
   startup_ms="$((ready_ms - start_ms))"
   if [ "$ready" != "true" ]; then
-    docker logs "$name" >"$LOG_DIR/$mode-$rep-container.log" 2>&1 || true
-    echo "FAIL $mode rep=$rep did not become ready" | tee "$log"
     FAILED=1
     if [ -n "$RSS_MONITOR_NAME" ]; then docker exec "$name" sh -c 'touch /tmp/buywise-ram-rss-stop' >/dev/null 2>&1 || true; fi
     if [ -n "$RSS_MONITOR_PID" ]; then wait "$RSS_MONITOR_PID" >/dev/null 2>&1 || true; RSS_MONITOR_PID=""; RSS_MONITOR_NAME=""; fi
-    docker rm -f "$name" >/dev/null 2>&1 || true
     kill "$MONITOR_PID" >/dev/null 2>&1 || true
     wait "$MONITOR_PID" >/dev/null 2>&1 || true
     MONITOR_PID=""
-    return
+    diagnose_startup_failure "$mode" "$rep" "$name" "$log" || true
+    docker rm -f "$name" >/dev/null 2>&1 || true
+    return 1
   fi
 
   docker exec "$name" python3 -c 'import json,urllib.request; print("CHROMIUM_CDP", json.load(urllib.request.urlopen("http://127.0.0.1:9222/json/version",timeout=5)).get("Browser","unknown"))' | tee "$log"
@@ -491,33 +564,10 @@ PY
   wait "$MONITOR_PID" >/dev/null 2>&1 || true
   MONITOR_PID=""
 
-  docker logs "$name" >"$LOG_DIR/$mode-$rep-container.log" 2>&1 || true
-  observed_source_default="$(python3 - "$LOG_DIR/$mode-$rep-container.log" <<'PY'
-import json, sys
-values = []
-for line in open(sys.argv[1], encoding="utf-8"):
-    try:
-        row = json.loads(line)
-    except (TypeError, ValueError):
-        continue
-    msg = row.get("msg") if isinstance(row, dict) else None
-    payload = None
-    if isinstance(msg, dict):
-        payload = msg
-    elif isinstance(msg, str):
-        try:
-            decoded = json.loads(msg)
-            if isinstance(decoded, dict):
-                payload = decoded
-        except (TypeError, ValueError):
-            payload = None
-    if payload and payload.get("event") == "compare.source_concurrency_configured":
-        value = payload.get("max_concurrent_sources")
-        if isinstance(value, int):
-            values.append(value)
-print(values[-1] if values else "")
-PY
-)"
+  docker logs "$name" >"$LOG_DIR/$mode-$rep-container.raw.log" 2>&1 || true
+  BENCH_MCP_TOKEN="$MCP_TOKEN" python3 "$DIAG_SCRIPT" redact-file --in "$LOG_DIR/$mode-$rep-container.raw.log" --out "$LOG_DIR/$mode-$rep-container.log" --secret-env BENCH_MCP_TOKEN
+  rm -f "$LOG_DIR/$mode-$rep-container.raw.log"
+  observed_source_default="$(python3 "$DIAG_SCRIPT" concurrency --log "$LOG_DIR/$mode-$rep-container.log")"
   if [ "$observed_source_default" != "$concurrency" ]; then
     echo "ERROR: $mode Worker reported source concurrency '$observed_source_default', expected explicit override $concurrency" >&2
     FAILED=1
@@ -542,10 +592,22 @@ for rep in 1 2 3; do run_one optimized "$OPT_IMAGE" "$rep"; done
 
 # Create one machine-readable bundle from each replicate's result line, sampled
 # cgroup/CPU trace, runtime state and pinned source SHAs.
+EXPERIMENT_KIND="$EXPERIMENT_KIND" BASE_OVERRIDE="$BASE_SOURCE_CONCURRENCY_OVERRIDE" OPT_OVERRIDE="$OPT_SOURCE_CONCURRENCY_OVERRIDE" \
+BASE_NATIVE="$BASE_NATIVE_DEFAULT" OPT_NATIVE="$OPT_NATIVE_DEFAULT" BASE_AUTH_URL="$BASE_BROWSER_AUTH_URL" UPSTREAM_REF="$UPSTREAM_NATIVE_SOURCE_CONCURRENCY_REFERENCE" \
 python3 - "$LOG_DIR" "$BASE_SHA" "$OPT_SHA" <<'PY'
 import csv, json, os, re, statistics, sys
 root, base_sha, opt_sha = sys.argv[1:]
+EXP_OVERRIDE = {"baseline": int(os.environ["BASE_OVERRIDE"]), "optimized": int(os.environ["OPT_OVERRIDE"])}
+EXP_NATIVE_BY_VARIANT = {"baseline": int(os.environ["BASE_NATIVE"]), "optimized": int(os.environ["OPT_NATIVE"])}
 summary = {
+    "experiment_kind": os.environ["EXPERIMENT_KIND"],
+    "native_default_comparison": False,
+    "native_source_concurrency_defaults_image": EXP_NATIVE_BY_VARIANT,
+    "explicit_source_concurrency_overrides": EXP_OVERRIDE,
+    "upstream_native_source_concurrency_reference": int(os.environ["UPSTREAM_REF"]),
+    "baseline_browser_auth_url": {"value": os.environ["BASE_AUTH_URL"], "benchmark_only": True,
+        "note": "required by the f512b6e browser-worker entrypoint; proxy target of old browser-auth routes that this benchmark never calls"},
+    "auth_routes_not_exercised": ["/browser/access", "/_browser_auth", "/_browser_ticket_auth"],
     "baseline_sha": base_sha,
     "optimized_sha": opt_sha,
     "query": "смартфоны",
@@ -558,8 +620,8 @@ summary = {
         "cpu_limit": 1.0,
         "renderer_limit": 1,
         "source_concurrency_mode": "explicit_override",
-        "base_source_concurrency_override": 16,
-        "optimized_source_concurrency_override": 4,
+        "base_source_concurrency_override": EXP_OVERRIDE["baseline"],
+        "optimized_source_concurrency_override": EXP_OVERRIDE["optimized"],
         "note": "Both images natively default to 4 (baseline image already contains the optimization patch); concurrency is an explicit, log-verified override.",
         "source_timeout_seconds": 20,
         "marketplace_sources": 49,
@@ -586,9 +648,21 @@ for variant in ("baseline", "optimized"):
             continue
         record = json.loads(match.group(1))
         record.update(variant=variant, replicate=rep)
+        # Source outcomes by the status the marketplace/worker returned (ok, no_offers, blocked,
+        # captcha, waf, http_403, timeout, parse_error, error, ...). Recorded as-is, never remapped.
+        status_counts = {}
+        for label, block in (record.get("results") or {}).items():
+            if isinstance(block, dict) and isinstance(block.get("source_outcomes"), list):
+                tally = {}
+                for item in block["source_outcomes"]:
+                    key = str(item.get("status", "unknown")) if isinstance(item, dict) else "unknown"
+                    tally[key] = tally.get(key, 0) + 1
+                status_counts[label] = tally
+        record["source_status_counts_by_search"] = status_counts
         effective = re.search(r"EFFECTIVE_SOURCE_CONCURRENCY mode=\S+ effective=(\d+) override=(\d+)", log)
-        record["source_concurrency_default"] = int(effective.group(1)) if effective else None
-        record["source_concurrency_override"] = int(effective.group(2)) if effective else None
+        record["observed_runtime_source_concurrency"] = int(effective.group(1)) if effective else None
+        record["explicit_source_concurrency_override"] = int(effective.group(2)) if effective else None
+        record["native_source_concurrency_default_image"] = EXP_NATIVE_BY_VARIANT[variant]
         startup = re.search(r"CONTAINER_STARTUP_MS (\d+)", log)
         record["startup_ms"] = int(startup.group(1)) if startup else None
         rss = re.search(r"FINAL_PROCESS_RSS (\{.+\})", log)
@@ -713,8 +787,10 @@ def phase_metrics(record):
     parallel_start = record.get("timeline", {}).get("parallel_search_started_ts")
     parallel_finish = record.get("timeline", {}).get("parallel_search_finished_ts")
     return {
-        "source_concurrency_default": record.get("source_concurrency_default"),
-        "source_concurrency_override": record.get("source_concurrency_override"),
+        "observed_runtime_source_concurrency": record.get("observed_runtime_source_concurrency"),
+        "explicit_source_concurrency_override": record.get("explicit_source_concurrency_override"),
+        "native_source_concurrency_default_image": record.get("native_source_concurrency_default_image"),
+        "source_status_counts_by_search": record.get("source_status_counts_by_search"),
         "container_startup_ms": startup_ms,
         "cgroup_current_average_mib_during_search": round(cgroup_average_mib, 2) if cgroup_average_mib is not None else None,
         "cgroup_current_sample_count_during_search": cgroup_sample_count,
@@ -791,12 +867,12 @@ for row in summary["replicates"]:
     if not results:
         validation_failures.append({"variant": variant, "replicate": replicate, "reason": "missing benchmark results"})
         continue
-    expected_source_default = {"baseline": 16, "optimized": 4}.get(variant)
-    if row.get("source_concurrency_default") != expected_source_default:
+    expected_source_default = EXP_OVERRIDE.get(variant)
+    if row.get("observed_runtime_source_concurrency") != expected_source_default:
         validation_failures.append({
             "variant": variant, "replicate": replicate,
-            "reason": "effective source concurrency did not match the explicit override",
-            "expected": expected_source_default, "observed": row.get("source_concurrency_default"),
+            "reason": "observed runtime source concurrency did not match the explicit override",
+            "expected": expected_source_default, "observed": row.get("observed_runtime_source_concurrency"),
         })
     for label in ("first_full_search", "repeat_full_search", "parallel_search_a", "parallel_search_b"):
         result = results.get(label) if isinstance(results.get(label), dict) else {}
@@ -840,6 +916,8 @@ for row in summary["replicates"]:
     if not isinstance(row.get("final_cgroup"), dict) or row["final_cgroup"].get("memory_limit_bytes") != 2147483648:
         validation_failures.append({"variant": variant, "replicate": replicate, "reason": "unexpected or missing 2 GiB cgroup limit", "final_cgroup": row.get("final_cgroup")})
 
+if len(summary["replicates"]) != 6 or any("parse_error" in row for row in summary["replicates"]):
+    validation_failures.append({"reason": "expected six parsed replicates (3 baseline + 3 optimized)", "parsed": len(summary["replicates"])})
 summary["validation_failures"] = validation_failures
 summary["comparison_valid"] = not validation_failures
 

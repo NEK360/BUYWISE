@@ -6,6 +6,8 @@ on:
       - "Dockerfile.backend"
       - "deployment/backend/**"
       - "scripts/browser-worker-memory-comparison.sh"
+      - "scripts/browser_worker_benchmark_diagnostics.py"
+      - "scripts/test_browser_worker_benchmark_diagnostics.py"
       - ".github/workflows/browser-worker-memory-comparison.yml"
   workflow_dispatch:
 
@@ -49,6 +51,12 @@ jobs:
       - name: Validate RAM comparison shell syntax
         shell: bash
         run: bash -n optimized/scripts/browser-worker-memory-comparison.sh
+
+      - name: Unit-test readiness diagnostics and runtime concurrency parsing
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 optimized/scripts/test_browser_worker_benchmark_diagnostics.py -v
 
       - name: Run matched 49-source sequential and parallel comparison (3 repeats per version)
         shell: bash
