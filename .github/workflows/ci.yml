@@ -19,6 +19,8 @@ jobs:
           python3 -m pip install --user --break-system-packages "pyyaml==6.0.2"
           python3 scripts/test_ram_workflow_triggers.py -v
           python3 scripts/test_browser_worker_benchmark_diagnostics.py -v
+          python3 scripts/test_browser_worker_benchmark_status.py -v
+          python3 scripts/test_harness_summary_e2e.py -v
           bash -n scripts/ram-run-mode.sh
       - uses: actions/setup-node@v7
         with:

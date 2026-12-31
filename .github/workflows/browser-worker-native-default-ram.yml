@@ -21,6 +21,7 @@ on:
     paths:
       - ".github/workflows/browser-worker-native-default-ram.yml"
       - "scripts/browser-worker-memory-comparison.sh"
+      - "scripts/browser_worker_benchmark_status.py"
       - "scripts/browser_worker_benchmark_diagnostics.py"
       - "scripts/test_browser_worker_benchmark_diagnostics.py"
       - "scripts/ram-run-mode.sh"
@@ -107,6 +108,9 @@ jobs:
         env:
           BENCHMARK_MODE: native_default
           HARNESS_DIR: ${{ github.workspace }}/harness
+          # Pinned expectations: the status module reports a provenance FAIL on any mismatch.
+          EXPECTED_BASE_SHA: ${{ env.BASELINE_SHA }}
+          EXPECTED_OPTIMIZED_SHA: ${{ env.OPTIMIZED_SHA }}
         run: |
           set -euo pipefail
           bash harness/scripts/browser-worker-memory-comparison.sh "$GITHUB_WORKSPACE/baseline" "$GITHUB_WORKSPACE/optimized"

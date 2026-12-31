@@ -78,6 +78,11 @@ jobs:
 
       - name: Run matched 49-source sequential and parallel comparison (3 repeats per version)
         shell: bash
+        env:
+          # The base is the PR base SHA and the optimized is the PR head SHA. On a manual dispatch
+          # these are empty, so the provenance check is INCONCLUSIVE and the run cannot be PASS.
+          EXPECTED_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_OPTIMIZED_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           bash optimized/scripts/browser-worker-memory-comparison.sh "$GITHUB_WORKSPACE/baseline" "$GITHUB_WORKSPACE/optimized"

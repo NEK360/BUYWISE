@@ -7,6 +7,7 @@ OPT_DIR="${2:?usage: $0 BASE_DIR OPTIMIZED_DIR}"
 BASE_SHA="$(git -C "$BASE_DIR" rev-parse HEAD)"
 OPT_SHA="$(git -C "$OPT_DIR" rev-parse HEAD)"
 DIAG_SCRIPT="${HARNESS_DIR:-$OPT_DIR}/scripts/browser_worker_benchmark_diagnostics.py"
+STATUS_SCRIPT="${HARNESS_DIR:-$OPT_DIR}/scripts/browser_worker_benchmark_status.py"
 RUN_TAG="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}"
 BASE_IMAGE="buywise-ram-baseline:$RUN_TAG"
 OPT_IMAGE="buywise-ram-optimized:$RUN_TAG"
@@ -111,6 +112,8 @@ if [ "$BASE_RUNTIME" != "$OPT_RUNTIME" ]; then
   exit 1
 fi
 
+DOCKER_SERVER_VERSION="$(docker version --format '{{.Server.Version}}' 2>/dev/null || echo unknown)"
+echo "DOCKER_SERVER_VERSION=$DOCKER_SERVER_VERSION" | tee -a "$LOG_DIR/experiment.txt"
 # Native defaults are read for the record only; the experiment uses explicit overrides.
 read_source_default() {
   docker run --rm --entrypoint python "$1" -c 'import pathlib,re; p=pathlib.Path("/opt/mcp/packages/compare-connector/src/compare_connector/isolation.py"); text=p.read_text(); m=re.search(r"^_DEFAULT_SOURCE_CONCURRENCY\s*=\s*(\d+)",text,re.M); print(m.group(1) if m else "missing")'
@@ -279,6 +282,9 @@ run_one() {
     "$image" >/dev/null
   # Names only (never values): the container environment must not carry the override in native mode.
   docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$name" | sed 's/=.*$//' >"$LOG_DIR/$mode-$rep-container-env-names.txt"
+  # Limits and image as Docker reports them for this container: memory, swap, nano-CPUs, image id.
+  docker inspect -f '{{.HostConfig.Memory}};{{.HostConfig.MemorySwap}};{{.HostConfig.NanoCpus}};{{.Image}}' "$name" \
+    >"$LOG_DIR/$mode-$rep-runtime-config.txt" 2>/dev/null || echo "unavailable" >"$LOG_DIR/$mode-$rep-runtime-config.txt"
   if [ "$BENCHMARK_MODE" = "native_default" ] && grep -qx 'BUYWISE_MAX_CONCURRENT_SOURCES' "$LOG_DIR/$mode-$rep-container-env-names.txt"; then
     echo "ERROR: $mode replicate $rep container environment contains BUYWISE_MAX_CONCURRENT_SOURCES; native-default run stopped" | tee -a "$log"
     docker rm -f "$name" >/dev/null 2>&1 || true
@@ -287,8 +293,9 @@ run_one() {
 
   (
     while [ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null || true)" = "true" ]; do
-      current="$(docker exec "$name" sh -c 'cat /sys/fs/cgroup/memory.current' 2>/dev/null || echo 0)"
-      cpu="$(docker stats --no-stream --format '{{.CPUPerc}}' "$name" 2>/dev/null || echo 0%)"
+      # Unreadable values are recorded as NA (counted as unreadable), never as 0.
+      current="$(docker exec "$name" sh -c 'cat /sys/fs/cgroup/memory.current' 2>/dev/null || echo NA)"
+      cpu="$(docker stats --no-stream --format '{{.CPUPerc}}' "$name" 2>/dev/null || echo NA)"
       printf '%s;%s;%s\n' "$(date +%s.%N)" "$current" "$cpu" >>"$stats"
       sleep 1
     done
@@ -372,6 +379,10 @@ PY
 
   docker exec "$name" python3 -c 'import json,urllib.request; print("CHROMIUM_CDP", json.load(urllib.request.urlopen("http://127.0.0.1:9222/json/version",timeout=5)).get("Browser","unknown"))' | tee "$log"
   echo "CONTAINER_STARTUP_MS $startup_ms" | tee -a "$log"
+  # Effective Chromium renderer limit, read from the running browser process command line (not from
+  # the env we pass). Only the integer is kept. A baseline that hard-codes its own limit shows here.
+  docker exec "$name" sh -c 'for p in /proc/[0-9]*/cmdline; do c=$(tr "\0" " " <"$p" 2>/dev/null); case "$c" in *--remote-debugging-port=*) case "$c" in *--type=*) ;; *) printf "%s\n" "$c"; break ;; esac ;; esac; done' 2>/dev/null \
+    | grep -o -- '--renderer-process-limit=[0-9]*' | head -1 | sed 's/.*=//' >"$LOG_DIR/$mode-$rep-renderer-limit.txt" || true
   if [ "$BENCHMARK_MODE" = "native_default" ]; then
     # MCP PID comes from the container startup log ("MCP process PID is N"), cross-checked
     # against "Started server process [N]" when present. Wait briefly for the line to appear.
@@ -540,6 +551,12 @@ def cgroup_snapshot():
             return open(path, encoding="utf-8").read().strip()
         except OSError:
             return None
+    def as_int(path):
+        try:
+            return int(read(path))
+        except (TypeError, ValueError):
+            return None
+
     events = read("/sys/fs/cgroup/memory.events") or ""
     oom = {}
     for line in events.splitlines():
@@ -547,8 +564,8 @@ def cgroup_snapshot():
         if len(bits) == 2:
             oom[bits[0]] = int(bits[1])
     return {
-        "memory_current_bytes": int(read("/sys/fs/cgroup/memory.current") or 0),
-        "memory_peak_bytes": int(read("/sys/fs/cgroup/memory.peak") or 0),
+        "memory_current_bytes": as_int("/sys/fs/cgroup/memory.current"),
+        "memory_peak_bytes": as_int("/sys/fs/cgroup/memory.peak"),
         "memory_limit_bytes": read("/sys/fs/cgroup/memory.max"),
         "oom_events": oom,
         **process_rss(),
@@ -616,6 +633,9 @@ async def main():
                     "error_code": error_code,
                     "elapsed_ms": item.get("elapsed_ms"),
                     "detail": str(item.get("detail", ""))[:300],
+                    "offers_returned": item.get("offers_returned"),
+                    "challenge_type": item.get("challenge_type"),
+                    "requires_user_action": item.get("requires_user_action"),
                 })
             record = {
                 "tool_error": bool(call.is_error),
@@ -810,7 +830,7 @@ for rep in 1 2 3; do run_one optimized "$OPT_IMAGE" "$rep"; done
 # cgroup/CPU trace, runtime state and pinned source SHAs.
 EXPERIMENT_KIND="$EXPERIMENT_KIND" BENCHMARK_MODE="$BENCHMARK_MODE" BASE_EXPECTED="$BASE_EXPECTED_CONCURRENCY" OPT_EXPECTED="$OPT_EXPECTED_CONCURRENCY" BASE_OVERRIDE="$BASE_SOURCE_CONCURRENCY_OVERRIDE" OPT_OVERRIDE="$OPT_SOURCE_CONCURRENCY_OVERRIDE" \
 BASE_NATIVE="$BASE_NATIVE_DEFAULT" OPT_NATIVE="$OPT_NATIVE_DEFAULT" BASE_AUTH_URL="$BASE_BROWSER_AUTH_URL" UPSTREAM_REF="$UPSTREAM_NATIVE_SOURCE_CONCURRENCY_REFERENCE" \
-python3 - "$LOG_DIR" "$BASE_SHA" "$OPT_SHA" <<'PY'
+REQUESTED_SOURCES="$SOURCES" DOCKER_SERVER_VERSION="$DOCKER_SERVER_VERSION" RENDERER_LIMIT="$RENDERER_LIMIT" python3 - "$LOG_DIR" "$BASE_SHA" "$OPT_SHA" <<'PY'
 import csv, json, os, re, statistics, sys
 root, base_sha, opt_sha = sys.argv[1:]
 NATIVE = os.environ["BENCHMARK_MODE"] == "native_default"
@@ -822,6 +842,9 @@ NOTE_TEXT = ("No BUYWISE_MAX_CONCURRENT_SOURCES in any container. Expected nativ
              "Both images natively default to 4 (baseline image already contains the optimization patch); concurrency is an explicit, log-verified override.")
 EXP_NATIVE_BY_VARIANT = {"baseline": int(os.environ["BASE_NATIVE"]), "optimized": int(os.environ["OPT_NATIVE"])}
 summary = {
+    "requested_sources": os.environ.get("REQUESTED_SOURCES", "").split(","),
+    "configured_renderer_limit": int(os.environ.get("RENDERER_LIMIT", "0") or 0),
+    "docker_server_version": os.environ.get("DOCKER_SERVER_VERSION", "unknown"),
     "experiment_kind": os.environ["EXPERIMENT_KIND"],
     "native_default_comparison": NATIVE,
     "native_source_concurrency_default": EXP_NATIVE_BY_VARIANT,
@@ -871,7 +894,14 @@ for variant in ("baseline", "optimized"):
         if not match:
             summary["replicates"].append({"variant":variant,"replicate":rep,"parse_error":"missing result marker"})
             continue
-        record = json.loads(match.group(1))
+        try:
+            record = json.loads(match.group(1))
+        except ValueError:
+            summary["replicates"].append({"variant":variant,"replicate":rep,"parse_error":"invalid result JSON"})
+            continue
+        if not isinstance(record, dict):
+            summary["replicates"].append({"variant":variant,"replicate":rep,"parse_error":"result is not an object"})
+            continue
         record.update(variant=variant, replicate=rep)
         # Source outcomes by the status the marketplace/worker returned (ok, no_offers, blocked,
         # captcha, waf, http_403, timeout, parse_error, error, ...). Recorded as-is, never remapped.
@@ -888,7 +918,7 @@ for variant in ("baseline", "optimized"):
             verdict_path = os.path.join(root, f"{variant}-{rep}-runtime-verification.json")
             verdict = json.load(open(verdict_path, encoding="utf-8")) if os.path.exists(verdict_path) else None
             record["runtime_concurrency_verification"] = verdict
-            record["observed_runtime_source_concurrency"] = verdict.get("observed") if isinstance(verdict, dict) else None
+            record["observed_runtime_source_concurrency"] = ((verdict.get("runtime_concurrency") or {}).get("observed")) if isinstance(verdict, dict) else None
             record["explicit_source_concurrency_override"] = None
         else:
             effective = re.search(r"EFFECTIVE_SOURCE_CONCURRENCY mode=\S+ effective=(\d+) override=(\d+)", log)
@@ -925,11 +955,29 @@ for variant in ("baseline", "optimized"):
 
         samples=[]
         stats_path=prefix+"-stats.csv"
+        sampling_rows=0
+        sampling_unreadable=0
         if os.path.exists(stats_path):
             for row in csv.reader(open(stats_path,encoding="utf-8"),delimiter=";"):
-                if len(row) != 3: continue
+                if not row: continue
+                sampling_rows += 1
+                if len(row) != 3:
+                    sampling_unreadable += 1
+                    continue
                 try: samples.append((float(row[0]),int(row[1]),float(row[2].rstrip("%"))))
-                except ValueError: pass
+                except ValueError: sampling_unreadable += 1
+        record["cgroup_sampling"] = {"file_present": os.path.exists(stats_path), "rows": sampling_rows, "unreadable": sampling_unreadable}
+        record["variant_sha"] = base_sha if variant == "baseline" else opt_sha
+        renderer_path = prefix + "-renderer-limit.txt"
+        renderer_text = open(renderer_path, encoding="utf-8").read().strip() if os.path.exists(renderer_path) else ""
+        record["effective_renderer_process_limit"] = int(renderer_text) if renderer_text.isdigit() else None
+        config_path = prefix + "-runtime-config.txt"
+        config_text = open(config_path, encoding="utf-8").read().strip() if os.path.exists(config_path) else ""
+        parts = config_text.split(";")
+        record["runtime_config"] = {"docker_server_version": os.environ.get("DOCKER_SERVER_VERSION", "unknown")}
+        if len(parts) == 4 and all(x.lstrip("-").isdigit() for x in parts[:3]):
+            record["runtime_config"].update({"memory_limit_bytes": int(parts[0]), "memory_swap_bytes": int(parts[1]),
+                                             "nano_cpus": int(parts[2]), "image_id": parts[3]})
         timeline=record.get("timeline",{})
         def stage_stats(start,end):
             part=[x for x in samples if (start is None or x[0]>=start) and (end is None or x[0]<=end)]
@@ -1074,12 +1122,12 @@ def phase_metrics(record):
 metrics_by_variant = {}
 for variant in ("baseline", "optimized"):
     variant_rows = [row for row in summary["replicates"] if row.get("variant") == variant and "results" in row]
-    if len(variant_rows) != 3:
-        raise SystemExit(f"Expected exactly 3 valid {variant} replicates, got {len(variant_rows)}")
+    # Fewer than three valid replicates is NOT a crash: the summary is still written and the
+    # status module reports INCONCLUSIVE (replicate_count shows what was parsed).
     measures = [phase_metrics(row) for row in variant_rows]
     medians = {}
     spread = {}
-    for key in measures[0]:
+    for key in (list(measures[0].keys()) if measures else []):
         values = [item[key] for item in measures if isinstance(item.get(key), (int, float))]
         medians[key] = round(statistics.median(values), 2) if values else None
         spread[key] = {"min": round(min(values), 2), "max": round(max(values), 2)} if values else None
@@ -1187,14 +1235,20 @@ print(json.dumps({
     "summary": os.path.join(root,"smartphones-49-source-summary.json"),
     "rss_incomplete": [
         {"variant": r.get("variant"), "replicate": r.get("replicate"), "missing": r["rss_validation"]["missing"]}
-        for r in summary["replicates"] if not r["rss_validation"]["complete"]
+        for r in summary["replicates"] if "rss_validation" in r and not r["rss_validation"]["complete"]
     ],
     "comparison_valid": summary["comparison_valid"],
     "validation_failures": validation_failures,
 }, ensure_ascii=False))
-if validation_failures:
-    raise SystemExit("RAM comparison contains OOM, restart, incomplete source outcomes/parallel overlap or missing RSS evidence")
 PY
+# Four independent statuses (concurrency, measurement, OOM safety, overall) are computed by the
+# status module. It exits non-zero unless overall_status is PASS, so this step cannot publish a
+# PASS on incomplete evidence. Pins come from the workflow (EXPECTED_BASE_SHA / EXPECTED_OPTIMIZED_SHA).
+finalize_rc=0
+EXPECTED_BASE_SHA="${EXPECTED_BASE_SHA:-}" EXPECTED_OPTIMIZED_SHA="${EXPECTED_OPTIMIZED_SHA:-}" \
+  python3 "$STATUS_SCRIPT" finalize --summary "$LOG_DIR/smartphones-49-source-summary.json" \
+  --out "$LOG_DIR/smartphones-49-source-summary.json" --markdown-out "$LOG_DIR/wb-ozon-outcomes.md" \
+  | tee "$LOG_DIR/status-finalize.txt" || finalize_rc=$?
 
 cat "$LOG_DIR/smartphones-49-source-summary.json"
 echo "ARTIFACT_DIR=$LOG_DIR"
@@ -1202,4 +1256,8 @@ if [ "$FAILED" != "0" ]; then
   echo "At least one replicate failed to start, complete its MCP run, or stop cleanly." >&2
   exit 1
 fi
-echo "All six matched 49-source replicates completed with two independent concurrent MCP searches each; inspect source errors and paired RAM results before drawing conclusions."
+if [ "$finalize_rc" != "0" ]; then
+  echo "RAM comparison is NOT PASS (see statuses in smartphones-49-source-summary.json). Not a valid comparison." >&2
+  exit 1
+fi
+echo "Four statuses are PASS. Still read the WB/Ozon table and comparison_scope before interpreting RAM deltas."
