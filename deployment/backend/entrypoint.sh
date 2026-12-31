@@ -36,6 +36,13 @@ case "$BROWSER_WORKER_ONLY" in
 esac
 export BROWSER_ENABLED BROWSER_WORKER_ONLY
 
+# The Ed25519 private key signs browser tickets and belongs to the Render API only.
+# A Worker that holds it could mint tickets, so refuse to start rather than run with it.
+if [ "$BROWSER_WORKER_ONLY" = "true" ] && [ -n "${BROWSER_TICKET_PRIVATE_KEY_B64:-}" ]; then
+  echo "ERROR: BROWSER_TICKET_PRIVATE_KEY_B64 must not be set on a browser-worker (API-only signing key); remove it from the Worker environment" >&2
+  exit 1
+fi
+
 NGINX_CONFIG=/tmp/buywise-nginx.conf
 NGINX_TEMPLATE=/etc/buywise/nginx.conf.template
 BROWSER_RUNTIME_DIR="${BROWSER_RUNTIME_DIR:-/run/buywise}"
@@ -99,6 +106,26 @@ start_exec_as_app() {
 
 # The API gets a dedicated Linux UID so it alone can read its ticket-signing
 # key. MCP stays on the application UID, and Chromium stays isolated again.
+# Processes that are not the API (MCP, connector CLIs) must not inherit API-only
+# secrets: signing keys, database/Redis URLs, HMAC secrets, replay-state paths.
+# Names are removed by pattern so newly added secrets of these kinds are covered too.
+# Values are never printed; only the stripped variable names are logged.
+strip_api_only_env() {
+  for __name in $(env | cut -d= -f1); do
+    case "$__name" in
+      *PRIVATE_KEY*|*_SECRET|*_SECRET_*|*PASSWORD*|DATABASE_URL|REDIS_URL|BROWSER_TICKET_REPLAY_DB|BROWSER_TICKET_VERIFIER_PORT)
+        unset "$__name" ;;
+    esac
+  done
+}
+
+# Call with `&`: the background fork is the only process that loses these
+# variables, and start_exec_as_app execs into MCP so MCP_PID is the MCP itself.
+start_mcp_as_app() {
+  strip_api_only_env
+  start_exec_as_app "$@"
+}
+
 start_exec_as_api() {
   if [ "$(id -u)" -eq 0 ]; then
     exec setpriv --reuid="$API_UID" --regid="$API_GID" --clear-groups --no-new-privs -- \
@@ -639,7 +666,7 @@ if ! command -v "$MCP_BIN" >/dev/null 2>&1; then
   stop_children 1
 fi
 echo "buywise-backend: MCP executable resolved to $(command -v "$MCP_BIN")"
-start_exec_as_app "$MCP_BIN" &
+start_mcp_as_app "$MCP_BIN" &
 MCP_PID=$!
 echo "buywise-backend: MCP process PID is $MCP_PID"
 
@@ -716,7 +743,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
 
   # This only verifies/attaches to the already-running browser. The connector
   # wrapper refuses to spawn Chromium itself, including after an unexpected exit.
-  if ! launch_as_app marketplace-mcp browser start > "$BROWSER_RUNTIME_DIR/browser-start.log" 2>&1; then
+  if ! ( strip_api_only_env; launch_as_app marketplace-mcp browser start ) > "$BROWSER_RUNTIME_DIR/browser-start.log" 2>&1; then
     echo "ERROR: MCP could not attach to the supervised Chromium instance" >&2
     tail -n 40 "$BROWSER_RUNTIME_DIR/browser-start.log" >&2 || true
     stop_children 1
