@@ -50,8 +50,8 @@ RUN apt-get update \
  && python /tmp/apply-preview-browser-handoff.py /opt/mcp \
  && python /tmp/apply-browser-worker-optimizations.py /opt/mcp \
  && git diff --check \
- && auth_sha="$(sha256sum /tmp/upstream-browser-worker-http-auth.patch | cut -d ' ' -f 1)" \
- && test "$auth_sha" = "ddbb9ea38c868d47f93d13b5104e1e325c2de54ab1c4c8822c7a927ae9beef14" \
+ && patch_digest_auth="$(sha256sum /tmp/upstream-browser-worker-http-auth.patch | cut -d ' ' -f 1)" \
+ && test "$patch_digest_auth" = "ddbb9ea38c868d47f93d13b5104e1e325c2de54ab1c4c8822c7a927ae9beef14" \
  && git apply --check /tmp/upstream-browser-worker-http-auth.patch \
  && git apply /tmp/upstream-browser-worker-http-auth.patch \
  && uv sync --all-packages --locked --no-dev
