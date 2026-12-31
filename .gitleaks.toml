@@ -109,7 +109,8 @@ id = "generic-api-key"
 # "PRIVATE-KEY-MATERIAL-1234567890". It was committed as a literal in
 # d5ff9bf6 (line 21) and generic-api-key matched it. The current tree computes the
 # value at runtime, but PR-range scans also walk the historical commit, so this
-# exemption is bound to that single commit, that file and that exact literal.
+# exemption is bound to that single commit, that file and those exact literals. The
+# second literal is the dummy MCP token of the same test ("mcp-token-test-only-0003").
 # No history rewrite; the rule is not disabled and no other file is exempted.
 [[rules]]
 id = "generic-api-key"
@@ -119,4 +120,7 @@ id = "generic-api-key"
   regexTarget = "line"
   commits = ["d5ff9bfce6ca9e1528cd7a212058ebbeec475624"]
   paths = ['''^apps/api/test/backend-process-env\.test\.ts$''']
-  regexes = ['''UFJJVkFURS1LRVktTUFURVJJQUwtMTIzNDU2Nzg5MA==''']
+  regexes = [
+    '''UFJJVkFURS1LRVktTUFURVJJQUwtMTIzNDU2Nzg5MA==''',
+    '''const MCP_TOKEN = 'mcp-token-test-only-0003';''',
+  ]
