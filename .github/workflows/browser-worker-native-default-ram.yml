@@ -96,13 +96,15 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DISPATCH_MODE" = "full" ]; then
-            echo "PREFLIGHT_ONLY=false" >> "$GITHUB_ENV"
-            echo "RUN_KIND=full" >> "$GITHUB_ENV"
+            kind=full
+            preflight=false
           else
-            echo "PREFLIGHT_ONLY=true" >> "$GITHUB_ENV"
-            echo "RUN_KIND=preflight" >> "$GITHUB_ENV"
+            kind=preflight
+            preflight=true
           fi
-          echo "run mode: $RUN_KIND (event=$EVENT_NAME)"
+          echo "PREFLIGHT_ONLY=$preflight" >> "$GITHUB_ENV"
+          echo "RUN_KIND=$kind" >> "$GITHUB_ENV"
+          echo "run mode: $kind (event=$EVENT_NAME)"
 
       - name: Run native-default comparison (preflight or full, no concurrency override)
         shell: bash
