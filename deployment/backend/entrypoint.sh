@@ -772,10 +772,20 @@ fi
 if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
   # Worker-local ticket verifier (loopback 127.0.0.1:3002). It has the Ed25519
   # PUBLIC key only; it cannot mint tickets and never receives the API secret.
+  # Replay state must survive restarts: a single-use ticket stays used after the
+  # verifier process is recreated. Store it on a persistent volume (see compose).
+  BROWSER_TICKET_REPLAY_DB="${BROWSER_TICKET_REPLAY_DB:-/var/lib/buywise-ticket/replay.sqlite}"
+  replay_dir="$(dirname "$BROWSER_TICKET_REPLAY_DB")"
+  mkdir -p "$replay_dir"
+  if [ "$(id -u)" -eq 0 ]; then
+    chown buywise:buywise "$replay_dir"
+  fi
+  chmod 0700 "$replay_dir"
   echo "buywise-backend: starting loopback browser-ticket verifier as buywise"
   start_exec_as_app /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/home/buywise LANG=C.UTF-8 \
     BROWSER_TICKET_PUBLIC_KEY_B64="$BROWSER_TICKET_PUBLIC_KEY_B64" \
     BROWSER_TICKET_AUDIENCE="$BROWSER_TICKET_AUDIENCE" \
+    BROWSER_TICKET_REPLAY_DB="$BROWSER_TICKET_REPLAY_DB" \
     /usr/local/bin/node /app/apps/api/dist/browser-ticket-verifier.js &
   VERIFIER_PID=$!
   tries=0
@@ -785,7 +795,7 @@ if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
     sleep 1
   done
   if [ "$tries" -ge 20 ] || ! alive "$VERIFIER_PID"; then
-    echo "ERROR: browser-ticket verifier did not start (check BROWSER_TICKET_PUBLIC_KEY_B64 and BROWSER_TICKET_AUDIENCE)" >&2
+    echo "ERROR: browser-ticket verifier did not start (check BROWSER_TICKET_PUBLIC_KEY_B64, BROWSER_TICKET_AUDIENCE and the replay-state volume)" >&2
     stop_children 1
   fi
 fi

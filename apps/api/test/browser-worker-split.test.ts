@@ -62,7 +62,7 @@ test('combined-mode Nginx template is unchanged by the split Worker contract', a
 });
 
 test('verifier refuses to start without a valid Ed25519 public key or https audience', () => {
-  const base = { ...process.env, BROWSER_TICKET_PUBLIC_KEY_B64: '', BROWSER_TICKET_AUDIENCE: '' };
+  const base = { ...process.env, BROWSER_TICKET_PUBLIC_KEY_B64: '', BROWSER_TICKET_AUDIENCE: '', BROWSER_TICKET_REPLAY_DB: '/tmp/buywise-unused/replay.sqlite' };
   const missing = spawnSync(process.execPath, ['--import', 'tsx', 'src/browser-ticket-verifier.ts'], { cwd: apiDir, env: base, encoding: 'utf8', timeout: 20_000 });
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /required/);
@@ -85,4 +85,16 @@ test('verifier refuses to start without a valid Ed25519 public key or https audi
   });
   assert.equal(httpAudience.status, 1);
   assert.match(httpAudience.stderr, /https origin/);
+});
+
+test('split mode wires a persistent replay store into the verifier, the image and compose', async () => {
+  const entrypoint = await read('deployment/backend/entrypoint.sh');
+  assert.match(entrypoint, /BROWSER_TICKET_REPLAY_DB="\$\{BROWSER_TICKET_REPLAY_DB:-\/var\/lib\/buywise-ticket\/replay\.sqlite\}"/);
+  assert.match(entrypoint, /BROWSER_TICKET_REPLAY_DB="\$BROWSER_TICKET_REPLAY_DB" \\\s*\n\s*\/usr\/local\/bin\/node \/app\/apps\/api\/dist\/browser-ticket-verifier\.js/);
+  const dockerfile = await read('Dockerfile.backend');
+  assert.match(dockerfile, /mkdir -p \/var\/lib\/buywise-ticket[\s\S]*chown buywise:buywise \/var\/lib\/buywise-ticket/);
+  const compose = await read('deploy/mws/docker-compose.yml');
+  assert.match(compose, /browser_ticket_state:\/var\/lib\/buywise-ticket/);
+  assert.match(compose, /BROWSER_TICKET_REPLAY_DB: \/var\/lib\/buywise-ticket\/replay\.sqlite/);
+  assert.match(compose, /^  browser_ticket_state:$/m);
 });

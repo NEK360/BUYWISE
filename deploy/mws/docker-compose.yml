@@ -16,6 +16,7 @@ services:
       BROWSER_TICKET_AUDIENCE: ${BROWSER_TICKET_AUDIENCE:?Set BROWSER_TICKET_AUDIENCE to the public https origin of this Worker, e.g. https://browser-worker.buy-wise.ru}
       MCP_HTTP_AUTH_TOKEN: ${MCP_HTTP_AUTH_TOKEN:?Set MCP_HTTP_AUTH_TOKEN to the same token configured for the BUYWISE API}
       MCP_HTTP_TENANT_ID: ${MCP_HTTP_TENANT_ID:?Set MCP_HTTP_TENANT_ID to the same tenant configured for the BUYWISE API}
+      BROWSER_TICKET_REPLAY_DB: /var/lib/buywise-ticket/replay.sqlite
       MCP_TRANSPORT: http
       CHROME_HEADLESS: "0"
       CHROME_CDP_HOST: 127.0.0.1
@@ -27,6 +28,9 @@ services:
       # Keep the existing Chrome profile so manual CAPTCHA/login sessions can
       # survive a container recreation. This volume contains sensitive cookies.
       - browser_profile:/home/buywise-browser/profile
+      # Single-use ticket replay state. Must persist across restarts so an
+      # already-used exchange ticket cannot be replayed after a recreation.
+      - browser_ticket_state:/var/lib/buywise-ticket
       - type: bind
         source: ./worker-tools
         target: /opt/buywise-mws
@@ -90,5 +94,6 @@ networks:
 
 volumes:
   browser_profile:
+  browser_ticket_state:
   caddy_data:
   caddy_config:

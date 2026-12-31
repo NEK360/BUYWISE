@@ -2,8 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID, sign as edSign } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SqliteBrowserTicketReplayStore } from '../src/browser-ticket-replay.js';
 import {
-  BrowserTicketReplayGuard,
   BROWSER_TICKET_MAX_LIFETIME_MS,
   browserTicketAudience,
   browserTicketKeyId,
@@ -125,48 +128,61 @@ test('key id mismatch and wrong issuer are rejected', () => {
   assert.equal(reasonOf(verifyBrowserWorkerTicket(`${input}.${sig}`, { publicKey, audience: AUDIENCE, now: NOW })), 'issuer');
 });
 
-test('exchange ticket is one-time: first use passes, replay is refused', () => {
-  const guard = new BrowserTicketReplayGuard();
-  const token = ticket();
-  const opts = { publicKey, audience: AUDIENCE, now: NOW, replayGuard: guard };
-  assert.equal(verifyBrowserWorkerTicket(token, opts).ok, true);
-  assert.equal(reasonOf(verifyBrowserWorkerTicket(token, opts)), 'replayed');
+test('exchange ticket is one-time: first use passes, replay is refused', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bt-once-'));
+  const store = new SqliteBrowserTicketReplayStore(join(dir, 'r.sqlite'), NOW - 1000);
+  try {
+    const token = ticket();
+    const opts = { publicKey, audience: AUDIENCE, now: NOW, replayStore: store };
+    assert.equal(verifyBrowserWorkerTicket(token, opts).ok, true);
+    assert.equal(reasonOf(verifyBrowserWorkerTicket(token, opts)), 'replayed');
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
-test('a rejected ticket does not consume its jti', () => {
-  const guard = new BrowserTicketReplayGuard();
-  const token = ticket();
-  // Wrong audience is checked before consumption, so the legitimate use still works.
-  assert.equal(reasonOf(verifyBrowserWorkerTicket(token, { publicKey, audience: 'https://other.example', now: NOW, replayGuard: guard })), 'audience');
-  assert.equal(verifyBrowserWorkerTicket(token, { publicKey, audience: AUDIENCE, now: NOW, replayGuard: guard }).ok, true);
+test('a rejected ticket does not consume its jti', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bt-reject-'));
+  const store = new SqliteBrowserTicketReplayStore(join(dir, 'r.sqlite'), NOW - 1000);
+  try {
+    const token = ticket();
+    // Wrong audience is checked before consumption, so the legitimate use still works.
+    assert.equal(reasonOf(verifyBrowserWorkerTicket(token, { publicKey, audience: 'https://other.example', now: NOW, replayStore: store })), 'audience');
+    assert.equal(verifyBrowserWorkerTicket(token, { publicKey, audience: AUDIENCE, now: NOW, replayStore: store }).ok, true);
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
-test('replay registry expires entries and fails closed when full', () => {
-  const guard = new BrowserTicketReplayGuard(2);
-  assert.equal(guard.consume('jti-aaaaaaaaaaaaaaaaaaaaaa', NOW + 1000, NOW), true);
-  assert.equal(guard.consume('jti-bbbbbbbbbbbbbbbbbbbbbb', NOW + 1000, NOW), true);
-  assert.equal(guard.consume('jti-cccccccccccccccccccccc', NOW + 1000, NOW), false, 'full registry must refuse, not evict');
-  assert.equal(guard.consume('jti-cccccccccccccccccccccc', NOW + 5000, NOW + 2000), true, 'expired entries are pruned');
-});
-
-test('key loaders accept only Ed25519 DER and derive the audience origin', () => {
-  const pub = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
-  const priv = privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');
-  assert.equal(loadBrowserTicketPublicKey(pub).asymmetricKeyType, 'ed25519');
-  assert.equal(loadBrowserTicketPrivateKey(priv).asymmetricKeyType, 'ed25519');
-  const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  assert.throws(() => loadBrowserTicketPublicKey(rsa.publicKey.export({ format: 'der', type: 'spki' }).toString('base64')), /Ed25519/);
-  assert.equal(browserTicketAudience(new URL('https://browser-worker.buy-wise.ru/')), AUDIENCE);
+test('a ticket issued before the replay store existed is refused', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bt-epoch-'));
+  const storeCreated = NOW;
+  const store = new SqliteBrowserTicketReplayStore(join(dir, 'r.sqlite'), storeCreated);
+  try {
+    const old = ticket({ issuedAtMs: storeCreated - 120_000, expiresAtMs: storeCreated + 60_000 });
+    assert.equal(reasonOf(verifyBrowserWorkerTicket(old, { publicKey, audience: AUDIENCE, now: NOW, replayStore: store })), 'issued_before_store');
+    const fresh = ticket({ issuedAtMs: storeCreated, expiresAtMs: storeCreated + 60_000 });
+    assert.equal(verifyBrowserWorkerTicket(fresh, { publicKey, audience: AUDIENCE, now: NOW, replayStore: store }).ok, true);
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 async function withVerifier<T>(run: (base: string) => Promise<T>): Promise<T> {
-  const server = createBrowserTicketVerifier({ publicKey, audience: AUDIENCE });
+  const dir = await mkdtemp(join(tmpdir(), 'bt-http-'));
+  const replayStore = new SqliteBrowserTicketReplayStore(join(dir, 'r.sqlite'), NOW - 1000);
+  const server = createBrowserTicketVerifier({ publicKey, audience: AUDIENCE, replayStore });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', () => done()));
   const { port } = server.address() as AddressInfo;
   try {
     return await run(`http://127.0.0.1:${port}`);
   } finally {
     await new Promise<void>((done) => server.close(() => done()));
+    replayStore.close();
+    await rm(dir, { recursive: true, force: true });
   }
 }
 

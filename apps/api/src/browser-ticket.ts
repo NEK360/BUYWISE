@@ -10,6 +10,7 @@
  * with plain Node 22.
  */
 import { createHash, createPrivateKey, createPublicKey, randomBytes, sign, verify, type KeyObject } from 'node:crypto';
+import type { BrowserTicketReplayStore } from './browser-ticket-replay.js';
 
 export const BROWSER_TICKET_VERSION = 'v2';
 export const BROWSER_TICKET_ISSUER = 'buywise-api';
@@ -94,44 +95,23 @@ export type BrowserTicketRejection =
   | 'expired'
   | 'not_yet_valid'
   | 'lifetime'
-  | 'replayed';
+  | 'issued_before_store'
+  | 'replayed'
+  | 'storage_error';
 
 export type BrowserTicketResult =
   | { ok: true; claims: BrowserTicketClaims }
   | { ok: false; reason: BrowserTicketRejection };
 
-/**
- * Process-local, bounded one-time-use registry. Entries live until their ticket
- * expires. When full, new tickets are refused (fail closed) rather than evicting
- * live entries, which could re-open a replay window.
- */
-export class BrowserTicketReplayGuard {
-  private readonly used = new Map<string, number>();
-
-  constructor(private readonly maxEntries = 10_000) {}
-
-  get size(): number {
-    return this.used.size;
-  }
-
-  /** Returns true the first time a jti is consumed before its expiry. */
-  consume(jti: string, expiresAtMs: number, now = Date.now()): boolean {
-    for (const [key, exp] of this.used) {
-      if (exp <= now) this.used.delete(key);
-    }
-    if (this.used.has(jti)) return false;
-    if (this.used.size >= this.maxEntries) return false;
-    this.used.set(jti, expiresAtMs);
-    return true;
-  }
-}
-
 export interface VerifyOptions {
   publicKey: KeyObject;
   audience: string;
   now?: number;
-  /** When provided, the exchange ticket is consumed once. Session cookies pass nothing. */
-  replayGuard?: BrowserTicketReplayGuard;
+  /**
+   * When provided, the exchange ticket is consumed exactly once through this
+   * persistent store. Session-cookie validation passes nothing and never consumes.
+   */
+  replayStore?: BrowserTicketReplayStore;
 }
 
 export function verifyBrowserWorkerTicket(token: unknown, options: VerifyOptions): BrowserTicketResult {
@@ -167,6 +147,18 @@ export function verifyBrowserWorkerTicket(token: unknown, options: VerifyOptions
   if (exp <= now) return { ok: false, reason: 'expired' };
   if (iat > now + BROWSER_TICKET_MAX_SKEW_MS) return { ok: false, reason: 'not_yet_valid' };
   if (exp <= iat || exp - iat > BROWSER_TICKET_MAX_LIFETIME_MS) return { ok: false, reason: 'lifetime' };
-  if (options.replayGuard && !options.replayGuard.consume(claims.jti, exp, now)) return { ok: false, reason: 'replayed' };
+  if (options.replayStore) {
+    // Tickets minted before this store's creation cannot be proven unused
+    // (e.g. after the state volume was lost): refuse them.
+    if (iat + BROWSER_TICKET_MAX_SKEW_MS < options.replayStore.createdAtMs) return { ok: false, reason: 'issued_before_store' };
+    let consumed: boolean;
+    try {
+      consumed = options.replayStore.consume(claims.jti, exp, now);
+    } catch {
+      // Storage failure must never admit a ticket.
+      return { ok: false, reason: 'storage_error' };
+    }
+    if (!consumed) return { ok: false, reason: 'replayed' };
+  }
   return { ok: true, claims: claims as BrowserTicketClaims };
 }

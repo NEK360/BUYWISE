@@ -64,6 +64,9 @@ RUN apt-get update \
  && groupadd --system buywise-browser \
  && useradd --system --gid buywise-browser --create-home --home-dir /home/buywise-browser buywise-browser \
  && mkdir -p /run/buywise /tmp/.X11-unix /tmp/nginx/body /tmp/nginx/proxy /tmp/nginx/fastcgi /tmp/nginx/uwsgi /tmp/nginx/scgi \
+ && mkdir -p /var/lib/buywise-ticket \
+ && chown buywise:buywise /var/lib/buywise-ticket \
+ && chmod 0700 /var/lib/buywise-ticket \
  && chmod 1777 /tmp/.X11-unix \
  && chown root:www-data /run/buywise \
  && chmod 0750 /run/buywise \
