@@ -309,7 +309,16 @@ export class SearchPipeline {
       ? filtered.find((offer) => offer.inStock === true && sameComparableListing(offer, candidateFromOffers)) ?? null
       : null;
     const cheapestComparableRaw = candidate ? { ...candidate, comparable: true } : null;
-    const relevanceRanked = rankOffersByProtectedTerms(filtered, intent.protectedTerms, { newConditionOnly: intent.newConditionOnly });
+    // In addition to model/SKU terms, preserve query-specific words that
+    // the rule system does not classify (for example "пожилого" or a finish
+    // name). This only changes ordering after relevance filters; it never
+    // removes an offer or overrides category, stock, budget or brand checks.
+    const rankingTerms = [...new Set(
+      [...intent.protectedTerms, ...understanding.unrecognizedFragments]
+        .map((term) => term.trim().toLocaleLowerCase('ru-RU'))
+        .filter(Boolean),
+    )];
+    const relevanceRanked = rankOffersByProtectedTerms(filtered, rankingTerms, { newConditionOnly: intent.newConditionOnly });
     const ranked = promoteComparableOffer(relevanceRanked, cheapestComparableRaw);
     const classified = classifyOffers(ranked, {});
     const cheapestComparable = cheapestComparableRaw

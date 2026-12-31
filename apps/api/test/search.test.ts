@@ -126,6 +126,48 @@ test('text category relevance excludes non-footwear sneaker results and never tr
     'same-source, same-product-id listings remain associated when canonical URLs differ');
 });
 
+
+test('specific unrecognized query words improve ranking without removing valid offers', async () => {
+  const offers = [
+    {
+      source: 'shop',
+      title: 'Игровой смартфон 128 ГБ AMOLED',
+      price_rub: 18_990,
+      currency: 'rub',
+      in_stock: true,
+      url: 'https://shop.example/phone/gaming',
+    },
+    {
+      source: 'shop',
+      title: 'Телефон для пожилого пользователя 128 ГБ',
+      price_rub: 29_990,
+      currency: 'rub',
+      in_stock: true,
+      url: 'https://shop.example/phone/senior',
+    },
+  ];
+  const payload = {
+    ...comparePayload,
+    query: 'Купи телефон с памятью 128 гигов для пожилого человека',
+    offers,
+    cheapest: offers[0],
+    cheapest_comparable: null,
+    total_offers: offers.length,
+  };
+
+  const result = await new SearchPipeline(fakeCaller(() => payload), null).executeText({
+    mode: 'text',
+    query: 'Купи телефон с памятью 128 гигов для пожилого человека',
+  });
+
+  assert.deepEqual(result.offers.map((offer) => offer.title), [
+    'Телефон для пожилого пользователя 128 ГБ',
+    'Игровой смартфон 128 ГБ AMOLED',
+  ]);
+  assert.equal(result.totalOffers, 2, 'query-specific ranking must not become a hard filter');
+  assert.equal(result.cheapest?.title, 'Игровой смартфон 128 ГБ AMOLED', 'ranking must not falsify the cheapest offer');
+});
+
 test('coffee machine relevance excludes descaler, robot vacuum and coffee accessories', async () => {
   const offers = [
     { source: 'kns', title: 'Кофемашина DeLonghi Magnifica S ECAM22.110.B', price_rub: 38202, currency: 'rub', in_stock: true, url: 'https://kns.example/coffee/delonghi' },
