@@ -103,3 +103,20 @@ id = "generic-api-key"
   regexTarget = "line"
   paths = ['''^Dockerfile\.backend$''']
   regexes = ['''ddbb9ea38c868d47f93d13b5104e1e325c2de54ab1c4c8822c7a927ae9beef14''']
+
+# False positive, not a credential: the synthetic fixture PRIVATE_KEY_VALUE in
+# apps/api/test/backend-process-env.test.ts decodes to the dummy text
+# "PRIVATE-KEY-MATERIAL-1234567890". It was committed as a literal in
+# d5ff9bf6 (line 21) and generic-api-key matched it. The current tree computes the
+# value at runtime, but PR-range scans also walk the historical commit, so this
+# exemption is bound to that single commit, that file and that exact literal.
+# No history rewrite; the rule is not disabled and no other file is exempted.
+[[rules]]
+id = "generic-api-key"
+  [[rules.allowlists]]
+  description = "Synthetic dummy base64 fixture (decodes to PRIVATE-KEY-MATERIAL-1234567890) in apps/api/test/backend-process-env.test.ts at commit d5ff9bf6; not a credential"
+  condition = "AND"
+  regexTarget = "line"
+  commits = ["d5ff9bfce6ca9e1528cd7a212058ebbeec475624"]
+  paths = ['''^apps/api/test/backend-process-env\.test\.ts$''']
+  regexes = ['''UFJJVkFURS1LRVktTUFURVJJQUwtMTIzNDU2Nzg5MA==''']
