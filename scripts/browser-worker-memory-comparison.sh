@@ -490,7 +490,7 @@ for row in summary["replicates"]:
     for label in ("first_full_search", "repeat_full_search", "parallel_search_a", "parallel_search_b"):
         result = results.get(label) if isinstance(results.get(label), dict) else {}
         if result.get("tool_error") is True:
-            add("tool_error", variant, replicate, f"{label} top-level MCP error")
+            add("tool_error", variant, replicate, f"{label} top-level MCP error", label=label)
         queried = result.get("sources_queried_count")
         outcomes = result.get("source_outcomes_count")
         if queried is None or outcomes is None:
@@ -517,9 +517,9 @@ for row in summary["replicates"]:
         for key in ("oom", "oom_kill", "oom_group_kill"):
             value = oom_events.get(key)
             if not is_num(value):
-                add("cgroup_read_failed", variant, replicate, f"{key} counter missing")
+                add("cgroup_read_failed", variant, replicate, f"{key} counter missing", key=key)
             elif value != 0:
-                add("oom_event_nonzero", variant, replicate, f"{key}={value} at final measurement", value=value)
+                add("oom_event_nonzero", variant, replicate, f"{key}={value} at final measurement", value=value, key=key)
     before_parts = str(row.get("container_state_before_stop") or "").split(";")
     if len(before_parts) != 3 or before_parts[0] not in ("true", "false") or not before_parts[1].isdigit():
         add("container_state_unreadable", variant, replicate, "container state before stop unreadable", state=row.get("container_state_before_stop"))
@@ -683,9 +683,9 @@ PY
   if [ "$status_rc" = "2" ] || [ "$status_rc" = "124" ] || [ ! -s "$summary" ]; then
     # Internal error: no verdict was produced. The summary is still written, marked INCONCLUSIVE.
     harness_event finalize_failed "" "" "status finalize exited $status_rc"
-    python3 - "$summary" "$status_rc" <<'PY'
+    python3 - "$LOG_DIR" "$summary" "$status_rc" <<'PY'
 import json, os, sys
-path, rc = sys.argv[1], sys.argv[2]
+root, path, rc = sys.argv[1], sys.argv[2], sys.argv[3]
 data = {}
 if os.path.exists(path):
     try:
@@ -694,6 +694,20 @@ if os.path.exists(path):
         data = {}
 if not isinstance(data, dict):
     data = {}
+# Re-read the event log: finalize_failed was appended after the summary builder took its snapshot.
+events = []
+events_path = os.path.join(root, "harness-events.jsonl")
+if os.path.exists(events_path):
+    for line in open(events_path, encoding="utf-8"):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+            events.append(item if isinstance(item, dict) else {"code": "events_unreadable", "detail": "event is not an object"})
+        except ValueError:
+            events.append({"code": "events_unreadable", "detail": "corrupt event line"})
+data["harness_events"] = events
 data.update({"overall_status": "INCONCLUSIVE", "concurrency_status": "INCONCLUSIVE", "measurement_status": "INCONCLUSIVE",
              "oom_safety_status": "INCONCLUSIVE", "comparison_valid": False, "finalize_error": "status finalize exit " + rc})
 json.dump(data, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)

@@ -903,5 +903,115 @@ class RestartAndExitCode(unittest.TestCase):
         self.assertEqual(statuses(s)["oom_safety_status"], INC)
 
 
+class SingleClassification(unittest.TestCase):
+    """D3: every harness event and legacy item is classified once; a shared condition is counted once."""
+
+    def _findings(self, s, category):
+        return [f for f in bws.compute_statuses(s)["reasons"][category] if f["status"] != PASS]
+
+    def test_renderer_violation_as_legacy_item_is_one_fail_not_two(self):
+        # Scenario A: the built-in renderer check and the legacy item describe the same mismatch.
+        s = summary()
+        row = row_of(s, "baseline", 1)
+        row["configured_renderer_process_limit"] = 2
+        row["observed_renderer_process_limit"] = 1  # the browser runs with 1 while 2 was configured
+        s["validation_failures"] = [{"code": "renderer_limit_violation", "variant": "baseline", "replicate": 1,
+                                     "reason": "configured 2, observed 1", "configured": 2, "observed": 1}]
+        self.assertEqual(statuses(s)["measurement_status"], FAIL)
+        mine = [f for f in self._findings(s, "measurement") if f["variant"] == "baseline" and f["replicate"] == 1]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0]["status"], FAIL)
+        self.assertEqual(mine[0]["check"], "renderer_limit_applied")
+        self.assertEqual(mine[0]["occurrences"], 2)
+
+    def test_unreadable_renderer_in_event_and_legacy_is_one_inconclusive(self):
+        # Scenario B: the same condition arrives as a harness event and as a legacy item.
+        s = summary()
+        row_of(s, "optimized", 2)["observed_renderer_process_limit"] = None
+        s["harness_events"] = [{"code": "renderer_limit_unreadable", "variant": "optimized", "replicate": 2, "detail": "d"}]
+        s["validation_failures"] = [{"code": "renderer_limit_unreadable", "variant": "optimized", "replicate": 2, "reason": "r"}]
+        self.assertEqual(statuses(s)["measurement_status"], INC)
+        mine = [f for f in self._findings(s, "measurement") if f["variant"] == "optimized" and f["replicate"] == 2]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0]["check"], "renderer_limit_observed")
+
+    def test_runtime_verification_incomplete_is_explicitly_inconclusive_concurrency(self):
+        # Scenario C: the harness emits this code; it must have an explicit rule, not rely on the unknown fallback.
+        s = summary()
+        s["validation_failures"] = [{"code": "runtime_verification_incomplete", "variant": "baseline", "replicate": 1, "reason": "r"}]
+        got = statuses(s)
+        self.assertEqual(got["concurrency_status"], INC)
+        self.assertEqual(got["overall_status"], INC)
+        f = self._findings(s, "concurrency")[0]
+        self.assertEqual(f["check"], "runtime_verification_incomplete")
+        self.assertNotIn("unrecognized", f["reason"])
+
+    def test_identical_repeated_harness_event_counts_once(self):
+        s = summary()
+        ev = {"code": "docker_inspect_failed", "variant": "baseline", "replicate": 1, "detail": "state unavailable"}
+        s["harness_events"] = [dict(ev), dict(ev), dict(ev)]
+        mine = [f for f in self._findings(s, "measurement") if f["check"] == "docker_inspect_failed"]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0]["occurrences"], 3)
+
+    def test_tool_error_event_and_built_in_check_count_once(self):
+        # Scenario E: coded tool_error carries its search label; it maps to the built-in "<label>_tool_error".
+        s = summary()
+        row_of(s, "baseline", 1)["results"]["first_full_search"]["tool_error"] = True
+        s["validation_failures"] = [{"code": "tool_error", "variant": "baseline", "replicate": 1,
+                                     "reason": "first_full_search top-level MCP error", "label": "first_full_search"}]
+        self.assertEqual(statuses(s)["overall_status"], FAIL)
+        mine = [f for f in self._findings(s, "measurement") if f["variant"] == "baseline" and f["replicate"] == 1]
+        self.assertEqual([f["check"] for f in mine], ["first_full_search_tool_error"])
+        self.assertEqual(mine[0]["status"], FAIL)
+
+    def test_oom_counter_event_and_built_in_final_check_count_once(self):
+        # Scenario F: a nonzero final counter is reported by the built-in check and by the coded item.
+        s = summary()
+        row_of(s, "baseline", 1)["final_metrics"]["oom_events"] = {"oom": 0, "oom_kill": 1, "oom_group_kill": 0}
+        s["validation_failures"] = [{"code": "oom_event_nonzero", "variant": "baseline", "replicate": 1,
+                                     "reason": "oom_kill=1", "value": 1, "key": "oom_kill"}]
+        self.assertEqual(statuses(s)["oom_safety_status"], FAIL)
+        mine = [f for f in self._findings(s, "oom_safety") if f["variant"] == "baseline" and f["replicate"] == 1]
+        self.assertEqual([f["check"] for f in mine], ["final_oom_kill"])
+
+    def test_missing_counter_event_and_built_in_check_count_once(self):
+        # Scenario G: a missing counter is reported by the built-in check and by cgroup_read_failed.
+        s = summary()
+        del row_of(s, "baseline", 1)["final_metrics"]["oom_events"]["oom_group_kill"]
+        s["validation_failures"] = [{"code": "cgroup_read_failed", "variant": "baseline", "replicate": 1,
+                                     "reason": "oom_group_kill counter missing", "key": "oom_group_kill"}]
+        self.assertEqual(statuses(s)["oom_safety_status"], INC)
+        mine = [f for f in self._findings(s, "oom_safety") if f["variant"] == "baseline" and f["replicate"] == 1]
+        self.assertEqual([f["check"] for f in mine], ["final_oom_group_kill"])
+
+    def test_deduplication_never_lowers_a_fail(self):
+        # Same check, two sources, different severities: the FAIL survives.
+        findings = [
+            bws._finding(INC, "measurement", "baseline", 1, "renderer_limit_applied", "unknown"),
+            bws._finding(FAIL, "measurement", "baseline", 1, "renderer_limit_applied", "confirmed"),
+        ]
+        kept = bws._dedupe(findings)
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0]["status"], FAIL)
+        self.assertEqual(kept[0]["reason"], "confirmed")
+
+    def test_distinct_unknown_codes_are_not_merged_and_never_pass(self):
+        s = summary()
+        s["validation_failures"] = [{"code": "mystery_a", "variant": "baseline", "replicate": 1, "reason": "r"},
+                                    {"code": "mystery_b", "variant": "baseline", "replicate": 1, "reason": "r"}]
+        mine = [f for f in self._findings(s, "measurement") if f["check"].startswith("unknown_code:")]
+        self.assertEqual(sorted(f["check"] for f in mine), ["unknown_code:mystery_a", "unknown_code:mystery_b"])
+        self.assertEqual(statuses(s)["overall_status"], INC)
+
+    def test_reasons_do_not_repeat_harness_events_as_a_separate_list(self):
+        s = summary()
+        s["harness_events"] = [{"code": "docker_run_failed", "variant": "baseline", "replicate": 2}]
+        reasons = bws.compute_statuses(s)["reasons"]
+        self.assertEqual(set(reasons), {"concurrency", "measurement", "oom_safety", "provenance"})
+        counted = sum(1 for cat in reasons.values() for f in cat if f["check"] == "docker_run_failed")
+        self.assertEqual(counted, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

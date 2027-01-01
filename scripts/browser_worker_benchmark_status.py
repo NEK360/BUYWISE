@@ -118,7 +118,15 @@ INCONCLUSIVE_CODES = {
     "container_state_unreadable": "oom_safety",
     "result_missing": "measurement",
     "result_parse_error": "measurement",
+    "runtime_verification_incomplete": "concurrency",
 }
+# A coded item and the built-in check that tests the same condition share one canonical check name, so
+# the same condition is counted once (see _dedupe). Only exact equivalences belong here.
+CODED_CHECK_ALIASES = {
+    "renderer_limit_unreadable": "renderer_limit_observed",
+    "renderer_limit_violation": "renderer_limit_applied",
+}
+_SEVERITY = {PASS: 0, INC: 1, FAIL: 2}
 
 
 def _finding(status: str, category: str, variant, replicate, check: str, reason: str) -> dict:
@@ -193,12 +201,43 @@ def _classify_coded(item: dict, check: str) -> dict:
     code = item.get("code")
     variant, rep = item.get("variant"), item.get("replicate")
     detail = str(item.get("detail") or item.get("reason") or "")[:300]
+    if code == "tool_error" and isinstance(item.get("label"), str):
+        name = f"{item['label']}_tool_error"  # same check name as the built-in per-search tool error
+    elif code in ("oom_event_nonzero", "cgroup_read_failed") and item.get("key") in ("oom", "oom_kill", "oom_group_kill"):
+        name = f"final_{item['key']}"  # same check name as the built-in final counter check
+    elif isinstance(code, str):
+        name = CODED_CHECK_ALIASES.get(code, code)
+    else:
+        name = f"{check}:unrecognized"
     if code in FAIL_CODES:
-        return _finding(FAIL, FAIL_CODES[code], variant, rep, str(code), detail or str(code))
+        return _finding(FAIL, FAIL_CODES[code], variant, rep, name, detail or str(code))
     if code in INCONCLUSIVE_CODES:
-        return _finding(INC, INCONCLUSIVE_CODES[code], variant, rep, str(code), detail or str(code))
-    return _finding(INC, "measurement", variant, rep, check,
+        return _finding(INC, INCONCLUSIVE_CODES[code], variant, rep, name, detail or str(code))
+    # Unknown code: never PASS. Keyed by its code so that distinct unknown codes are not merged.
+    return _finding(INC, "measurement", variant, rep, f"unknown_code:{str(code)[:60]}",
                     f"unrecognized diagnostic code {code!r}; cannot be treated as PASS")
+
+
+def _dedupe(findings: list) -> list:
+    """One entry per condition: (category, variant, replicate, canonical check).
+
+    A condition can be reported by a built-in check and by a harness event or legacy item, or by
+    several of those sources. The entry kept is the most severe one (FAIL over INCONCLUSIVE over PASS),
+    so deduplication can never lower a FAIL. The first reason is kept and `occurrences` counts the rest.
+    """
+    kept: dict = {}
+    order: list = []
+    for f in findings:
+        key = (f["category"], f["variant"], f["replicate"], f["check"])
+        if key not in kept:
+            kept[key] = dict(f, occurrences=1)
+            order.append(key)
+            continue
+        current = kept[key]
+        current["occurrences"] += 1
+        if _SEVERITY[f["status"]] > _SEVERITY[current["status"]]:
+            current.update(status=f["status"], reason=f["reason"])
+    return [kept[key] for key in order]
 
 
 def _by_category(findings: list, category: str) -> list:
@@ -627,15 +666,13 @@ def _status(findings: list) -> str:
 
 
 def compute_statuses(summary: dict) -> dict:
-    conc = concurrency_findings(summary)
-    meas = measurement_findings(summary) + comparability_findings(summary)
-    oom = oom_findings(summary)
-    prov = provenance_findings(summary)
+    # Every harness event and legacy item enters exactly once, through harness_event_findings. Built-in
+    # findings and coded items for the same condition are merged by _dedupe.
     events = harness_event_findings(summary)
-    conc += _by_category(events, "concurrency")
-    meas += _by_category(events, "measurement")
-    oom += _by_category(events, "oom_safety")
-    prov += _by_category(events, "provenance")
+    conc = _dedupe(concurrency_findings(summary) + _by_category(events, "concurrency"))
+    meas = _dedupe(measurement_findings(summary) + comparability_findings(summary) + _by_category(events, "measurement"))
+    oom = _dedupe(oom_findings(summary) + _by_category(events, "oom_safety"))
+    prov = _dedupe(provenance_findings(summary) + _by_category(events, "provenance"))
     statuses = {
         "concurrency_status": _status(conc),
         "measurement_status": _status(meas),
@@ -649,7 +686,6 @@ def compute_statuses(summary: dict) -> dict:
         "measurement": meas,
         "oom_safety": oom,
         "provenance": prov,
-        "harness_events": events,
     }
     return {"statuses": statuses, "reasons": reasons, "provenance_status": _status(prov)}
 

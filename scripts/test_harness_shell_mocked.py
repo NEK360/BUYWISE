@@ -194,6 +194,9 @@ class HarnessLifecycle(unittest.TestCase):
         summary = self.read_summary()
         self.assertEqual(summary.get("overall_status"), "INCONCLUSIVE")
         self.assertIn("finalize_error", summary)
+        # finalize_failed is appended after the summary builder took its snapshot; it must still reach the JSON.
+        codes = [event.get("code") for event in summary.get("harness_events", []) if isinstance(event, dict)]
+        self.assertIn("finalize_failed", codes)
         with open(os.path.join(self.log_dir(), "wb-ozon-outcomes.md"), encoding="utf-8") as fh:
             self.assertTrue(fh.read().strip())
 
