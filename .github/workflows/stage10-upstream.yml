@@ -198,7 +198,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          timeout --signal=INT --kill-after=60s 35m uv run pytest -vv --tb=short --durations=30 -m "not live and not cdp" 2>&1 | tee "$RUNNER_TEMP/stage10-offline-runtime.log"
+          # The pin keeps the customs calendar on the one the upstream expectations were written for
+          # (scripts/stage10_pytest_clock_pin.py). It changes no expectation and no upstream file.
+          PYTHONPATH="$GITHUB_WORKSPACE/scripts" timeout --signal=INT --kill-after=60s 35m uv run pytest -p stage10_pytest_clock_pin -vv --tb=short --durations=30 -m "not live and not cdp" 2>&1 | tee "$RUNNER_TEMP/stage10-offline-runtime.log"
 
       - name: Upload offline runtime diagnostics (even on failure or timeout)
         if: always()
@@ -235,7 +237,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          timeout --signal=INT --kill-after=30s 5m uv run pytest -vv --tb=short --durations=20 scripts 2>&1 | tee "$RUNNER_TEMP/stage10-operational.log"
+          PYTHONPATH="$GITHUB_WORKSPACE/scripts" timeout --signal=INT --kill-after=30s 5m uv run pytest -p stage10_pytest_clock_pin -vv --tb=short --durations=20 scripts 2>&1 | tee "$RUNNER_TEMP/stage10-operational.log"
 
       - name: Capture patched upstream compare_prices through Python MCP stdio
         env:
