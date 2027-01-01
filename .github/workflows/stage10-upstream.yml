@@ -211,8 +211,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Publish failing offline runtime tests as check annotations
-        if: failure()
+      - name: Publish offline runtime summary, and failing tests if any, as check annotations
+        if: always()
         shell: bash
         run: |
           log="$RUNNER_TEMP/stage10-offline-runtime.log"
