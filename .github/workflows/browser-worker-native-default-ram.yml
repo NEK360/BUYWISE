@@ -145,6 +145,64 @@ jobs:
           set -euo pipefail
           bash harness/scripts/browser-worker-memory-comparison.sh "$GITHUB_WORKSPACE/baseline" "$GITHUB_WORKSPACE/optimized"
 
+      - name: Publish native preflight runtime values as check annotations
+        if: always()
+        shell: bash
+        run: |
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import glob, json, os, sys
+
+          runner = sys.argv[1]
+
+          def esc(text):
+              return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          def notice(title, text):
+              print(f"::notice title={title}::{esc(text)}")
+
+          def error(title, text):
+              print(f"::error title={title}::{esc(text)}")
+
+          def read(path):
+              with open(path, encoding="utf-8") as fh:
+                  return fh.read()
+
+          revisions = os.path.join(runner, "ram-comparison-revisions.txt")
+          notice("Native preflight revisions", read(revisions) if os.path.exists(revisions) else "revisions file missing")
+          dirs = sorted(glob.glob(os.path.join(runner, "buywise-ram-comparison-*")))
+          if len(dirs) != 1:
+              error("Native preflight evidence", f"expected one artifact directory, found {len(dirs)}")
+              sys.exit(0)
+          log_dir = dirs[0]
+          for variant in ("baseline", "optimized"):
+              limit = os.path.join(log_dir, f"{variant}-1-renderer-limit.txt")
+              notice(f"{variant} renderer limit", read(limit) if os.path.exists(limit) else "renderer-limit.txt missing")
+              verdict = os.path.join(log_dir, f"{variant}-1-runtime-verification.json")
+              if os.path.exists(verdict):
+                  notice(f"{variant} runtime verdict", json.dumps(json.load(open(verdict, encoding="utf-8")), ensure_ascii=False, sort_keys=True)[:3000])
+              else:
+                  error(f"{variant} runtime verdict", "runtime verification file missing")
+          summary_path = os.path.join(log_dir, "native-preflight-summary.json")
+          if not os.path.exists(summary_path):
+              error("Native preflight summary", "native-preflight-summary.json missing")
+              sys.exit(0)
+          summary = json.load(open(summary_path, encoding="utf-8"))
+          brief = {
+              "ok": summary.get("ok"),
+              "renderer_limit_status": summary.get("renderer_limit_status"),
+              "variants": {
+                  name: {
+                      "renderer_limit": entry.get("renderer_limit"),
+                      "clean_shutdown": entry.get("clean_shutdown"),
+                      "verdict_ok": (entry.get("verdict") or {}).get("ok"),
+                      "verdict_error_codes": (entry.get("verdict") or {}).get("error_codes"),
+                  }
+                  for name, entry in (summary.get("variants") or {}).items()
+              },
+          }
+          notice("Native preflight summary", json.dumps(brief, ensure_ascii=False, sort_keys=True))
+          PY
+
       - name: Upload native-default evidence
         if: always()
         uses: actions/upload-artifact@v4
