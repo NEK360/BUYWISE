@@ -23,6 +23,16 @@ import browser_worker_benchmark_diagnostics as diag  # noqa: E402
 import browser_worker_benchmark_status as bws  # noqa: E402
 import test_browser_worker_benchmark_status as synth  # noqa: E402
 
+
+# Same isolation as test_harness_shell_mocked.clean_env: workflow-exported GITHUB_ENV variables are not inherited.
+_PROCESS_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ", "USER", "LOGNAME", "SHELL")
+
+
+def _clean_env() -> dict:
+    env = {key: os.environ[key] for key in _PROCESS_ENV_KEYS if key in os.environ}
+    env.setdefault("PATH", "/usr/bin:/bin")
+    return env
+
 HARNESS = os.path.join(HERE, "browser-worker-memory-comparison.sh")
 PASS, FAIL, INC = bws.PASS, bws.FAIL, bws.INC
 
@@ -108,7 +118,7 @@ def build_and_summarize(mutate=None, pins=True):
             fh.write("BASELINE\\nPython 3.12.3\\nChromium 120\\nOPTIMIZED\\nPython 3.12.3\\nChromium 120\\n")
         if mutate:
             mutate(root)
-        env = dict(os.environ)
+        env = _clean_env()
         env.update({
             "BENCHMARK_MODE": "native_default", "BASE_OVERRIDE": "16", "OPT_OVERRIDE": "4",
             "BASE_EXPECTED": "16", "OPT_EXPECTED": "4", "BASE_NATIVE": "16", "OPT_NATIVE": "4",

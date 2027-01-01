@@ -44,12 +44,69 @@ sys.exit(2)
 '''
 
 
+# Workflow steps export variables through GITHUB_ENV (for example PREFLIGHT_ONLY and RUN_KIND from
+# scripts/ram-run-mode.sh). A test run must never inherit them, so the environment is built from an
+# allowlist of process basics only. Harness control variables are set explicitly by each test.
+PROCESS_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TZ", "USER", "LOGNAME", "SHELL")
+
+
+def clean_env() -> dict:
+    env = {key: os.environ[key] for key in PROCESS_ENV_KEYS if key in os.environ}
+    env.setdefault("PATH", "/usr/bin:/bin")
+    return env
+
+
 def make_git_repo(path: str) -> str:
     os.makedirs(path, exist_ok=True)
     subprocess.run(["git", "init", "-q", path], check=True)
     subprocess.run(["git", "-C", path, "-c", "user.email=t@example.invalid", "-c", "user.name=t",
                     "commit", "-q", "--allow-empty", "-m", "fixture"], check=True)
     return path
+
+
+class InheritedWorkflowEnvIsolation(unittest.TestCase):
+    """Regression: a native preflight step exported PREFLIGHT_ONLY=true through GITHUB_ENV; the mocked run inherited it
+    and failed with 'PREFLIGHT_ONLY requires BENCHMARK_MODE=native_default' instead of testing the harness."""
+
+    def test_clean_env_drops_workflow_exports_and_keeps_process_basics(self):
+        saved = {k: os.environ.get(k) for k in ("PREFLIGHT_ONLY", "RUN_KIND", "PATH")}
+        try:
+            os.environ["PREFLIGHT_ONLY"] = "true"
+            os.environ["RUN_KIND"] = "preflight"
+            os.environ["PATH"] = "/usr/bin:/bin"
+            env = clean_env()
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        # Assert on key names only: a failure message must never print environment values.
+        self.assertFalse("PREFLIGHT_ONLY" in env, "PREFLIGHT_ONLY leaked into the test environment")
+        self.assertFalse("RUN_KIND" in env, "RUN_KIND leaked into the test environment")
+        self.assertTrue("PATH" in env)
+
+    def test_harness_run_is_unaffected_by_inherited_preflight_variables(self):
+        saved = {k: os.environ.get(k) for k in ("PREFLIGHT_ONLY", "RUN_KIND")}
+        try:
+            os.environ["PREFLIGHT_ONLY"] = "true"
+            os.environ["RUN_KIND"] = "preflight"
+            case = HarnessLifecycle("test_abort_keeps_the_original_exit_code_and_writes_summary")
+            case.setUp()
+            try:
+                proc = case.run_harness(build_rc=0, run_rc=0)
+                output = proc.stdout + proc.stderr
+                artifact_dir = case.log_dir()  # raises if the harness never reached its artifact directory
+                self.assertTrue(os.path.isdir(artifact_dir))
+            finally:
+                case.tearDown()
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.assertNotIn("PREFLIGHT_ONLY requires", output)
 
 
 class HarnessLifecycle(unittest.TestCase):
@@ -71,7 +128,7 @@ class HarnessLifecycle(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_harness(self, build_rc=0, run_rc=0, harness_dir=None):
-        env = dict(os.environ)
+        env = clean_env()
         env.update({
             "PATH": self.bin + os.pathsep + env.get("PATH", ""),
             "RUNNER_TEMP": self.runner_temp,
