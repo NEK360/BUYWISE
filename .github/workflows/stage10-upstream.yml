@@ -220,18 +220,22 @@ jobs:
             echo "::error title=Stage 10 offline runtime log missing::no log at $log"
             exit 0
           fi
-          grep -E '(^FAILED |^ERROR |::[^ ]+ (FAILED|ERROR))' "$log" | head -n 40 | while IFS= read -r line; do
+          # A log with no matching lines is normal on success, so grep's no-match status is not an error here.
+          failing="$(grep -E '(^FAILED |^ERROR |::[^ ]+ (FAILED|ERROR))' "$log" || true)"
+          assertions="$(grep -E '^E  ' "$log" || true)"
+          summary="$(grep -E '^=+ .* in [0-9.]+s' "$log" | tail -n 1 || true)"
+          while IFS= read -r line; do
+            [[ -n "$line" ]] || continue
             esc="${line//%/%25}"; esc="${esc//$'\r'/%0D}"; esc="${esc//$'\n'/%0A}"
             echo "::error title=Stage 10 offline runtime failing test::$esc"
-          done
-          grep -E '^E  ' "$log" | head -n 40 | while IFS= read -r line; do
+          done < <(printf '%s\n' "$failing" | head -n 40)
+          while IFS= read -r line; do
+            [[ -n "$line" ]] || continue
             esc="${line//%/%25}"; esc="${esc//$'\r'/%0D}"; esc="${esc//$'\n'/%0A}"
             echo "::error title=Stage 10 offline runtime assertion::$esc"
-          done
-          summary="$(grep -E '^=+ .* in [0-9.]+s' "$log" | tail -n 1 || true)"
+          done < <(printf '%s\n' "$assertions" | head -n 40)
           esc="${summary//%/%25}"
           echo "::notice title=Stage 10 offline runtime summary::${esc:-no pytest summary line found}"
-
       - name: Run upstream operational tests on patched tree (max 5m)
         working-directory: upstream
         shell: bash
