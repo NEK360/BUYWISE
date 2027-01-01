@@ -1,0 +1,216 @@
+name: Browser Worker native-default RAM comparison
+
+# Historical end-to-end comparison of two pinned BUYWISE revisions with their NATIVE
+# concurrency defaults (no BUYWISE_MAX_CONCURRENT_SOURCES in any container):
+#   baseline  dc3e6646b77a09c3668f1af18a22c7c48c05d9e1  -> native default 16 (upstream, unpatched)
+#   optimized 1e192abda54d6b45874eebf3af4bb31240d14956  -> native default 4 (patched)
+# The two commits differ in more than concurrency; this is not a single-variable experiment.
+# The separate explicit-override workflow (browser-worker-memory-comparison.yml) is unchanged.
+
+# Modes (decided by scripts/ram-run-mode.sh, the first step after the harness checkout):
+#   pull_request                      -> preflight: builds both pinned images, probes the live MCP
+#                                        process, verifies runtime concurrency and the event, shuts
+#                                        down. NO 49-source workload, NO repeats.
+#   workflow_dispatch, mode=preflight -> preflight (same as above).
+#   workflow_dispatch, mode=full      -> full 3+3 benchmark. Only path that runs the workload.
+#   workflow_dispatch, mode missing   -> preflight (safe default). Any other mode fails the run.
+# Concurrency group browser-worker-ram-benchmarks is shared with the explicit-override workflow,
+# so no two RAM runs (preflight or full, either workflow) can overlap.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/browser-worker-native-default-ram.yml"
+      - ".github/workflows/browser-worker-memory-comparison.yml"
+      - "scripts/browser-worker-memory-comparison.sh"
+      - "scripts/browser_worker_benchmark_status.py"
+      - "scripts/browser_worker_benchmark_diagnostics.py"
+      - "scripts/test_browser_worker_benchmark_status.py"
+      - "scripts/test_browser_worker_benchmark_diagnostics.py"
+      - "scripts/test_harness_summary_e2e.py"
+      - "scripts/test_harness_shell_mocked.py"
+      - "scripts/test_ram_workflow_triggers.py"
+      - "scripts/ram-run-mode.sh"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "preflight (no workload) or full (3+3 repeats)"
+        type: choice
+        options:
+          - preflight
+          - full
+        default: preflight
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-worker-ram-benchmarks
+  cancel-in-progress: false
+
+env:
+  BASELINE_SHA: dc3e6646b77a09c3668f1af18a22c7c48c05d9e1
+  OPTIMIZED_SHA: 1e192abda54d6b45874eebf3af4bb31240d14956
+
+jobs:
+  native-default-baseline-vs-optimized:
+    name: Native defaults — dc3e664 (16) vs 1e192ab (4) — 49 sources × 3 repeats
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Checkout benchmark harness (revision under test of this workflow)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: harness
+          persist-credentials: false
+
+      - name: Select run mode (scripts/ram-run-mode.sh; full only for workflow_dispatch with mode=full)
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_MODE: ${{ inputs.mode }}
+        run: bash harness/scripts/ram-run-mode.sh
+
+      - name: Checkout pinned baseline (native default 16)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BASELINE_SHA }}
+          path: baseline
+          persist-credentials: false
+
+      - name: Checkout pinned optimized (native default 4)
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.OPTIMIZED_SHA }}
+          path: optimized
+          persist-credentials: false
+
+      - name: Verify pinned SHAs and record runner details
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = "$BASELINE_SHA"
+          test "$(git -C optimized rev-parse HEAD)" = "$OPTIMIZED_SHA"
+          {
+            echo "BASELINE_SHA=$BASELINE_SHA"
+            echo "OPTIMIZED_SHA=$OPTIMIZED_SHA"
+            echo "HARNESS_SHA=$(git -C harness rev-parse HEAD)"
+            echo "BENCHMARK_MODE=native_default"
+          } | tee "$RUNNER_TEMP/ram-comparison-revisions.txt"
+          uname -a | tee "$RUNNER_TEMP/ram-comparison-runner.txt"
+          docker version | tee -a "$RUNNER_TEMP/ram-comparison-runner.txt"
+          docker info --format 'CPUs={{.NCPU}} MemoryBytes={{.MemTotal}}' | tee -a "$RUNNER_TEMP/ram-comparison-runner.txt"
+
+      - name: Validate harness syntax and unit-test runtime concurrency, status, summary and shell lifecycle
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "runner: python3=$(python3 -VV 2>&1) bash=${BASH_VERSION} locale LANG=${LANG:-unset} LC_ALL=${LC_ALL:-unset}"
+          bash -n harness/scripts/browser-worker-memory-comparison.sh
+          # Each suite keeps its real exit code. Its full output is printed to the job log, and every failing
+          # test header and exception line is also published as a ::error annotation (readable via the API).
+          run_unit() {
+            local name="$1"
+            shift
+            local log="$RUNNER_TEMP/unit-$name.log"
+            local rc=0
+            "$@" >"$log" 2>&1 || rc=$?
+            cat "$log"
+            if [ "$rc" != "0" ]; then
+              local matches
+              matches=$(grep -E '^(FAIL|ERROR): |^[A-Za-z_][A-Za-z0-9_.]*(Error|Exception): |^ *File ".*", line [0-9]+, in ' "$log" | head -n 40 || true)
+              while IFS= read -r line; do
+                [ -n "$line" ] || continue
+                line=${line//%/%25}
+                echo "::error title=unit suite $name::$line"
+              done <<<"$matches"
+              echo "::error title=unit suite $name::exited with code $rc"
+              exit "$rc"
+            fi
+          }
+          run_unit diagnostics python3 harness/scripts/test_browser_worker_benchmark_diagnostics.py -v
+          run_unit status python3 harness/scripts/test_browser_worker_benchmark_status.py -v
+          run_unit summary-e2e python3 harness/scripts/test_harness_summary_e2e.py -v
+          run_unit shell-mocked python3 harness/scripts/test_harness_shell_mocked.py -v
+
+      - name: Run native-default comparison (preflight or full, no concurrency override)
+        shell: bash
+        env:
+          BENCHMARK_MODE: native_default
+          HARNESS_DIR: ${{ github.workspace }}/harness
+          # Pinned expectations: the status module reports a provenance FAIL on any mismatch.
+          EXPECTED_BASE_SHA: ${{ env.BASELINE_SHA }}
+          EXPECTED_OPTIMIZED_SHA: ${{ env.OPTIMIZED_SHA }}
+        run: |
+          set -euo pipefail
+          bash harness/scripts/browser-worker-memory-comparison.sh "$GITHUB_WORKSPACE/baseline" "$GITHUB_WORKSPACE/optimized"
+
+      - name: Publish native preflight runtime values as check annotations
+        if: always()
+        shell: bash
+        run: |
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import glob, json, os, sys
+
+          runner = sys.argv[1]
+
+          def esc(text):
+              return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          def notice(title, text):
+              print(f"::notice title={title}::{esc(text)}")
+
+          def error(title, text):
+              print(f"::error title={title}::{esc(text)}")
+
+          def read(path):
+              with open(path, encoding="utf-8") as fh:
+                  return fh.read()
+
+          revisions = os.path.join(runner, "ram-comparison-revisions.txt")
+          notice("Native preflight revisions", read(revisions) if os.path.exists(revisions) else "revisions file missing")
+          dirs = sorted(glob.glob(os.path.join(runner, "buywise-ram-comparison-*")))
+          if len(dirs) != 1:
+              error("Native preflight evidence", f"expected one artifact directory, found {len(dirs)}")
+              sys.exit(0)
+          log_dir = dirs[0]
+          for variant in ("baseline", "optimized"):
+              limit = os.path.join(log_dir, f"{variant}-1-renderer-limit.txt")
+              notice(f"{variant} renderer limit", read(limit) if os.path.exists(limit) else "renderer-limit.txt missing")
+              verdict = os.path.join(log_dir, f"{variant}-1-runtime-verification.json")
+              if os.path.exists(verdict):
+                  notice(f"{variant} runtime verdict", json.dumps(json.load(open(verdict, encoding="utf-8")), ensure_ascii=False, sort_keys=True)[:3000])
+              else:
+                  error(f"{variant} runtime verdict", "runtime verification file missing")
+          summary_path = os.path.join(log_dir, "native-preflight-summary.json")
+          if not os.path.exists(summary_path):
+              error("Native preflight summary", "native-preflight-summary.json missing")
+              sys.exit(0)
+          summary = json.load(open(summary_path, encoding="utf-8"))
+          brief = {
+              "ok": summary.get("ok"),
+              "renderer_limit_status": summary.get("renderer_limit_status"),
+              "variants": {
+                  name: {
+                      "renderer_limit": entry.get("renderer_limit"),
+                      "clean_shutdown": entry.get("clean_shutdown"),
+                      "verdict_ok": (entry.get("verdict") or {}).get("ok"),
+                      "verdict_error_codes": (entry.get("verdict") or {}).get("error_codes"),
+                  }
+                  for name, entry in (summary.get("variants") or {}).items()
+              },
+          }
+          notice("Native preflight summary", json.dumps(brief, ensure_ascii=False, sort_keys=True))
+          PY
+
+      - name: Upload native-default evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buywise-native-${{ env.RUN_KIND }}-ram-${{ github.run_id }}-base-dc3e664-opt-1e192ab
+          path: |
+            ${{ runner.temp }}/buywise-ram-comparison-*
+            ${{ runner.temp }}/ram-comparison-revisions.txt
+            ${{ runner.temp }}/ram-comparison-runner.txt
+          if-no-files-found: warn
+          retention-days: 30

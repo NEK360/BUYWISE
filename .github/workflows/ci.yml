@@ -11,11 +11,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # Static checks for the RAM benchmark workflows: YAML, PR path triggers (preflight only,
+      # no full run), dispatch guards, shared concurrency group, and the run-mode script.
+      - name: Validate RAM benchmark workflow triggers and dispatch guards
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user --break-system-packages "pyyaml==6.0.2"
+          python3 scripts/test_ram_workflow_triggers.py -v
+          python3 scripts/test_browser_worker_benchmark_diagnostics.py -v
+          python3 scripts/test_browser_worker_benchmark_status.py -v
+          python3 scripts/test_harness_summary_e2e.py -v
+          python3 scripts/test_harness_shell_mocked.py -v
+          bash -n scripts/ram-run-mode.sh
+          bash -n scripts/browser-worker-memory-comparison.sh
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+      # The Browser Worker ticket-exchange test runs the real nginx binary against the
+      # shipped config. CI=true makes the test fail, not skip, when nginx is missing.
+      - name: Install nginx for the Browser Worker integration test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nginx
+          nginx -V 2>&1 | grep -q -- --with-http_auth_request_module
       - run: npm test
       - run: npm run typecheck --workspace @buywise/mobile
       # Validate native Metro bundles and bundled icon/asset paths without

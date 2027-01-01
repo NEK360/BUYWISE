@@ -18,6 +18,11 @@ http {
   uwsgi_temp_path /tmp/nginx/uwsgi 1 2;
   scgi_temp_path /tmp/nginx/scgi 1 2;
 
+  # Browser ticket exchange is the only unauthenticated browser entry point.
+  # Behind MWS Caddy all clients share one proxy address, so this is a global
+  # cap that protects the single operator page from brute-force bursts.
+  limit_req_zone $binary_remote_addr zone=buywise_browser_exchange:1m rate=20r/m;
+
   map $http_upgrade $connection_upgrade {
     default upgrade;
     '' close;
@@ -34,37 +39,51 @@ http {
       return 200 '{"status":"ok","service":"buywise-browser-worker"}';
     }
 
-    # The one-time ticket is exchanged for a host-local HttpOnly cookie.
-    # Query strings are deliberately excluded from logs; all subsequent
-    # requests are authenticated by asking the Native API to verify the ticket.
+    # Ticket verification is local: the Worker holds only the Ed25519 PUBLIC
+    # key (see apps/api/src/browser-ticket-verifier.ts), listening on loopback.
+    # No call leaves the MWS VM, and the API never exposes an internal route.
+    # /_browser_ticket_auth consumes the one-time exchange ticket; /_browser_auth
+    # validates the HttpOnly cookie copy without consuming it.
     location = /_browser_ticket_auth {
       internal;
-      proxy_pass ${BROWSER_AUTH_URL};
+      proxy_pass http://127.0.0.1:3002/ticket;
       proxy_pass_request_body off;
       proxy_set_header Content-Length "";
       proxy_set_header Cookie "";
+      proxy_set_header Authorization "";
       proxy_set_header X-Original-URI $request_uri;
-      proxy_set_header Host $proxy_host;
-      proxy_ssl_server_name on;
-      proxy_connect_timeout 10s;
-      proxy_read_timeout 10s;
+      proxy_connect_timeout 2s;
+      proxy_read_timeout 2s;
     }
     location = /_browser_auth {
       internal;
-      proxy_pass ${BROWSER_AUTH_URL};
+      proxy_pass http://127.0.0.1:3002/session;
       proxy_pass_request_body off;
       proxy_set_header Content-Length "";
       proxy_set_header Cookie "";
       proxy_set_header Authorization "Bearer $cookie_buywise_browser_access";
-      proxy_set_header Host $proxy_host;
-      proxy_ssl_server_name on;
-      proxy_connect_timeout 10s;
-      proxy_read_timeout 10s;
+      proxy_set_header X-Original-URI "";
+      proxy_connect_timeout 2s;
+      proxy_read_timeout 2s;
     }
+    # Ticket exchange. Nginx order: rewrite phase (`return`, `rewrite`) runs BEFORE
+    # access phase (`auth_request`). A `return` written here would therefore redirect
+    # and set the cookie before the verifier ever saw the ticket. So this location
+    # only runs auth_request (access phase) and then hands off to the content-phase
+    # named location below, which is reachable only after the verifier answered 204.
+    # Any verifier refusal (401) or failure (5xx, verifier down) ends the request
+    # there, so no redirect and no Set-Cookie is produced for a rejected ticket.
     location = /browser/access {
       access_log off;
+      limit_req zone=buywise_browser_exchange burst=10 nodelay;
       auth_request /_browser_ticket_auth;
-      add_header Set-Cookie "buywise_browser_access=$arg_ticket; Path=/; Max-Age=300; HttpOnly; Secure; SameSite=Strict" always;
+      root /usr/share/novnc;
+      try_files /buywise-browser-access-granted @browser_access_granted;
+    }
+    location @browser_access_granted {
+      internal;
+      # Success-only cookie (this location is reached only after a 204 from the verifier).
+      add_header Set-Cookie "buywise_browser_access=$arg_ticket; Path=/browser/; Max-Age=300; HttpOnly; Secure; SameSite=Strict";
       add_header Cache-Control "no-store" always;
       add_header Referrer-Policy "no-referrer" always;
       return 302 /browser/vnc.html?autoconnect=1&path=browser/websockify;

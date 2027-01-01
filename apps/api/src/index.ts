@@ -7,6 +7,11 @@ import { Pool } from 'pg';
 import { createClient } from 'redis';
 import { existsSync, readFileSync } from 'node:fs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import {
+  browserTicketAudience,
+  loadBrowserTicketPrivateKey,
+  signBrowserWorkerTicket,
+} from './browser-ticket.js';
 import { resolve } from 'node:path';
 import { MarketplaceClient, McpBusyError, McpCallError } from './mcp.js';
 import { registerImageProxy } from './image-proxy.js';
@@ -143,6 +148,18 @@ function loadBrowserHandoffSecret(): string {
     return existsSync(secretPath) ? readFileSync(secretPath, 'utf8').trim() : '';
   } catch {
     return '';
+  }
+}
+
+/** Private Ed25519 signing key for split deployments. Set only on the Render API. */
+function loadBrowserTicketSigningKey() {
+  const configured = process.env.BROWSER_TICKET_PRIVATE_KEY_B64?.trim();
+  if (!configured) return null;
+  try {
+    return loadBrowserTicketPrivateKey(configured);
+  } catch {
+    // Never echo key material into logs or responses.
+    return null;
   }
 }
 
@@ -723,18 +740,14 @@ app.get<{ Params: { id: string } }>('/api/search/jobs/:id/browser-access', {
   if (!job || !jobStore.canResume(id) || !Number.isFinite(handoffExpiryMs) || handoffExpiryMs <= Date.now()) {
     return reply.code(410).send({ error: 'Сеанс проверки магазина истёк. Запустите новый поиск.', code: 'browser_handoff_expired' });
   }
-  const secret = loadBrowserHandoffSecret();
-  if (!secret) {
-    request.log.warn({ event: 'browser_handoff_secret_missing' }, 'Browser handoff access is not configured');
-    return reply.code(503).send({ error: 'Окно проверки магазина временно недоступно.', code: 'browser_handoff_not_configured' });
-  }
   const now = Date.now();
   const expiresAtMs = Math.min(now + BROWSER_ACCESS_TTL_MS, handoffExpiryMs);
   const maxAge = Math.max(1, Math.floor((expiresAtMs - now) / 1000));
-  const ticket = createBrowserAccessTicket(id, expiresAtMs, secret);
   const browserPublicUrl = process.env.BROWSER_PUBLIC_URL?.trim().replace(/\/+$/, '');
   reply.header('Cache-Control', 'no-store').header('Pragma', 'no-cache').header('Referrer-Policy', 'no-referrer');
   if (browserPublicUrl) {
+    // Split deployment: the Worker verifies Ed25519 tickets locally with the
+    // public key. The HMAC handoff secret never leaves this API process.
     let target: URL;
     try {
       target = new URL(browserPublicUrl);
@@ -744,8 +757,26 @@ app.get<{ Params: { id: string } }>('/api/search/jobs/:id/browser-access', {
     if (target.protocol !== 'https:') {
       return reply.code(503).send({ error: 'Окно проверки магазина временно недоступно.', code: 'browser_handoff_not_configured' });
     }
+    const privateKey = loadBrowserTicketSigningKey();
+    if (!privateKey) {
+      request.log.warn({ event: 'browser_ticket_key_missing' }, 'Split browser ticket signing key is not configured');
+      return reply.code(503).send({ error: 'Окно проверки магазина временно недоступно.', code: 'browser_handoff_not_configured' });
+    }
+    const ticket = signBrowserWorkerTicket({
+      jobId: id,
+      audience: browserTicketAudience(target),
+      expiresAtMs,
+      issuedAtMs: now,
+      privateKey,
+    });
     return reply.redirect(`${browserPublicUrl}/browser/access?ticket=${encodeURIComponent(ticket)}`, 302);
   }
+  const secret = loadBrowserHandoffSecret();
+  if (!secret) {
+    request.log.warn({ event: 'browser_handoff_secret_missing' }, 'Browser handoff access is not configured');
+    return reply.code(503).send({ error: 'Окно проверки магазина временно недоступно.', code: 'browser_handoff_not_configured' });
+  }
+  const ticket = createBrowserAccessTicket(id, expiresAtMs, secret);
   const expiresAt = new Date(expiresAtMs).toUTCString();
   reply.header('Set-Cookie', `${BROWSER_ACCESS_COOKIE}=${ticket}; Path=/; Max-Age=${maxAge}; Expires=${expiresAt}; HttpOnly; Secure; SameSite=Strict`);
   return reply.redirect('/browser/vnc.html?autoconnect=1&path=browser/websockify');

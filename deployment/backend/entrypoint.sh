@@ -36,6 +36,13 @@ case "$BROWSER_WORKER_ONLY" in
 esac
 export BROWSER_ENABLED BROWSER_WORKER_ONLY
 
+# The Ed25519 private key signs browser tickets and belongs to the Render API only.
+# A Worker that holds it could mint tickets, so refuse to start rather than run with it.
+if [ "$BROWSER_WORKER_ONLY" = "true" ] && [ -n "${BROWSER_TICKET_PRIVATE_KEY_B64:-}" ]; then
+  echo "ERROR: BROWSER_TICKET_PRIVATE_KEY_B64 must not be set on a browser-worker (API-only signing key); remove it from the Worker environment" >&2
+  exit 1
+fi
+
 NGINX_CONFIG=/tmp/buywise-nginx.conf
 NGINX_TEMPLATE=/etc/buywise/nginx.conf.template
 BROWSER_RUNTIME_DIR="${BROWSER_RUNTIME_DIR:-/run/buywise}"
@@ -44,6 +51,7 @@ VNC_PID=""
 CHROME_PID=""
 WEBSOCKIFY_PID=""
 NGINX_PID=""
+VERIFIER_PID=""
 MCP_PID=""
 API_PID=""
 
@@ -98,6 +106,26 @@ start_exec_as_app() {
 
 # The API gets a dedicated Linux UID so it alone can read its ticket-signing
 # key. MCP stays on the application UID, and Chromium stays isolated again.
+# Processes that are not the API (MCP, connector CLIs) must not inherit API-only
+# secrets: signing keys, database/Redis URLs, HMAC secrets, replay-state paths.
+# Names are removed by pattern so newly added secrets of these kinds are covered too.
+# Values are never printed; only the stripped variable names are logged.
+strip_api_only_env() {
+  for __name in $(env | cut -d= -f1); do
+    case "$__name" in
+      *PRIVATE_KEY*|*_SECRET|*_SECRET_*|*PASSWORD*|DATABASE_URL|REDIS_URL|BROWSER_TICKET_REPLAY_DB|BROWSER_TICKET_VERIFIER_PORT)
+        unset "$__name" ;;
+    esac
+  done
+}
+
+# Call with `&`: the background fork is the only process that loses these
+# variables, and start_exec_as_app execs into MCP so MCP_PID is the MCP itself.
+start_mcp_as_app() {
+  strip_api_only_env
+  start_exec_as_app "$@"
+}
+
 start_exec_as_api() {
   if [ "$(id -u)" -eq 0 ]; then
     exec setpriv --reuid="$API_UID" --regid="$API_GID" --clear-groups --no-new-privs -- \
@@ -156,7 +184,8 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
   export CHROME_ISOLATE_CONTEXTS=true
   export CHROME_SINGLE_BROWSER_SESSION=true
   if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
-    : "${BROWSER_AUTH_URL:?ERROR: BROWSER_AUTH_URL is required in browser-worker mode}"
+    : "${BROWSER_TICKET_PUBLIC_KEY_B64:?ERROR: BROWSER_TICKET_PUBLIC_KEY_B64 is required in browser-worker mode}"
+    : "${BROWSER_TICKET_AUDIENCE:?ERROR: BROWSER_TICKET_AUDIENCE is required in browser-worker mode}"
   else
     : "${BROWSER_ACCESS_PASSWORD:?ERROR: BROWSER_ACCESS_PASSWORD is required when BROWSER_ENABLED=true}"
   fi
@@ -420,6 +449,10 @@ mcp_http_ready() {
   python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' 127.0.0.1 "$MCP_HTTP_PORT" 2>/dev/null
 }
 
+verifier_ready() {
+  python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' 127.0.0.1 3002 2>/dev/null
+}
+
 api_http_ready() {
   python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(0 if s.connect_ex((sys.argv[1], int(sys.argv[2]))) == 0 else 1)' 127.0.0.1 "$API_PORT" 2>/dev/null
 }
@@ -482,16 +515,16 @@ stop_children() {
   # Chromium owns a dedicated session/process group. Stop every renderer too,
   # not just the top-level browser PID.
   signal_browser_user_processes SIGTERM || true
-  for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID" "$CHROME_PID"; do
+  for pid in "$NGINX_PID" "$API_PID" "$VERIFIER_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID" "$CHROME_PID"; do
     if alive "$pid"; then kill -TERM "$pid" 2>/dev/null || true; fi
   done
 
   grace=0
-  while alive "$NGINX_PID" || alive "$API_PID" || alive "$MCP_PID" || alive "$WEBSOCKIFY_PID" || alive "$VNC_PID" || alive "$XVFB_PID" || alive "$CHROME_PID" || browser_user_processes_alive; do
+  while alive "$NGINX_PID" || alive "$API_PID" || alive "$VERIFIER_PID" || alive "$MCP_PID" || alive "$WEBSOCKIFY_PID" || alive "$VNC_PID" || alive "$XVFB_PID" || alive "$CHROME_PID" || browser_user_processes_alive; do
     grace=$((grace + 1))
     if [ "$grace" -ge 10 ]; then
       signal_browser_user_processes SIGKILL || true
-      for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID" "$CHROME_PID"; do
+      for pid in "$NGINX_PID" "$API_PID" "$VERIFIER_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID" "$CHROME_PID"; do
         if alive "$pid"; then kill -KILL "$pid" 2>/dev/null || true; fi
       done
       break
@@ -499,7 +532,7 @@ stop_children() {
     sleep 1
   done
 
-  for pid in "$NGINX_PID" "$API_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID" "$CHROME_PID"; do
+  for pid in "$NGINX_PID" "$API_PID" "$VERIFIER_PID" "$MCP_PID" "$WEBSOCKIFY_PID" "$VNC_PID" "$XVFB_PID" "$CHROME_PID"; do
     if [ -n "$pid" ]; then wait "$pid" 2>/dev/null || true; fi
   done
   exit "$code"
@@ -633,7 +666,7 @@ if ! command -v "$MCP_BIN" >/dev/null 2>&1; then
   stop_children 1
 fi
 echo "buywise-backend: MCP executable resolved to $(command -v "$MCP_BIN")"
-start_exec_as_app "$MCP_BIN" &
+start_mcp_as_app "$MCP_BIN" &
 MCP_PID=$!
 echo "buywise-backend: MCP process PID is $MCP_PID"
 
@@ -710,7 +743,7 @@ if [ "$BROWSER_ENABLED" = "true" ]; then
 
   # This only verifies/attaches to the already-running browser. The connector
   # wrapper refuses to spawn Chromium itself, including after an unexpected exit.
-  if ! launch_as_app marketplace-mcp browser start > "$BROWSER_RUNTIME_DIR/browser-start.log" 2>&1; then
+  if ! ( strip_api_only_env; launch_as_app marketplace-mcp browser start ) > "$BROWSER_RUNTIME_DIR/browser-start.log" 2>&1; then
     echo "ERROR: MCP could not attach to the supervised Chromium instance" >&2
     tail -n 40 "$BROWSER_RUNTIME_DIR/browser-start.log" >&2 || true
     stop_children 1
@@ -758,11 +791,42 @@ chown -R www-data:www-data /tmp/nginx
 chmod 0700 /tmp/nginx /tmp/nginx/body /tmp/nginx/proxy /tmp/nginx/fastcgi /tmp/nginx/uwsgi /tmp/nginx/scgi
 
 if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
-  : "${BROWSER_AUTH_URL:?ERROR: BROWSER_AUTH_URL is required in browser-worker mode}"
-  envsubst '${PORT} ${BROWSER_AUTH_URL}' < /etc/buywise/nginx-browser-worker.conf.template > "$NGINX_CONFIG"
+  : "${BROWSER_TICKET_PUBLIC_KEY_B64:?ERROR: BROWSER_TICKET_PUBLIC_KEY_B64 is required in browser-worker mode}"
+  envsubst '${PORT}' < /etc/buywise/nginx-browser-worker.conf.template > "$NGINX_CONFIG"
 else
   envsubst '${PORT}' < "$NGINX_TEMPLATE" > "$NGINX_CONFIG"
 fi
+if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
+  # Worker-local ticket verifier (loopback 127.0.0.1:3002). It has the Ed25519
+  # PUBLIC key only; it cannot mint tickets and never receives the API secret.
+  # Replay state must survive restarts: a single-use ticket stays used after the
+  # verifier process is recreated. Store it on a persistent volume (see compose).
+  BROWSER_TICKET_REPLAY_DB="${BROWSER_TICKET_REPLAY_DB:-/var/lib/buywise-ticket/replay.sqlite}"
+  replay_dir="$(dirname "$BROWSER_TICKET_REPLAY_DB")"
+  mkdir -p "$replay_dir"
+  if [ "$(id -u)" -eq 0 ]; then
+    chown buywise:buywise "$replay_dir"
+  fi
+  chmod 0700 "$replay_dir"
+  echo "buywise-backend: starting loopback browser-ticket verifier as buywise"
+  start_exec_as_app /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin HOME=/home/buywise LANG=C.UTF-8 \
+    BROWSER_TICKET_PUBLIC_KEY_B64="$BROWSER_TICKET_PUBLIC_KEY_B64" \
+    BROWSER_TICKET_AUDIENCE="$BROWSER_TICKET_AUDIENCE" \
+    BROWSER_TICKET_REPLAY_DB="$BROWSER_TICKET_REPLAY_DB" \
+    /usr/local/bin/node /app/apps/api/dist/browser-ticket-verifier.js &
+  VERIFIER_PID=$!
+  tries=0
+  while [ "$tries" -lt 20 ]; do
+    if verifier_ready; then break; fi
+    tries=$((tries + 1))
+    sleep 1
+  done
+  if [ "$tries" -ge 20 ] || ! alive "$VERIFIER_PID"; then
+    echo "ERROR: browser-ticket verifier did not start (check BROWSER_TICKET_PUBLIC_KEY_B64, BROWSER_TICKET_AUDIENCE and the replay-state volume)" >&2
+    stop_children 1
+  fi
+fi
+
 echo "buywise-backend: starting public Nginx listener on 0.0.0.0:$PORT"
 nginx -c "$NGINX_CONFIG" -g 'daemon off;' &
 NGINX_PID=$!
@@ -776,7 +840,7 @@ echo "buywise-backend: ready (MCP app UID; Chrome/Xvfb/VNC isolated browser UID;
 memory_snapshot
 if [ "$BROWSER_WORKER_ONLY" = "true" ]; then
   memory_sample_elapsed=0
-  while alive "$NGINX_PID" && mcp_http_ready; do
+  while alive "$NGINX_PID" && mcp_http_ready && alive "$VERIFIER_PID"; do
     if [ "$BROWSER_ENABLED" = "true" ] && ! check_browser_children; then
       echo "ERROR: supervised browser/display/bridge process exited; restarting the service is safer than an in-process browser fallback" >&2
       stop_children 1

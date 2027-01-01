@@ -32,6 +32,7 @@ COPY patches/upstream-currency-provenance.patch /tmp/upstream-currency-provenanc
 COPY patches/upstream-currency-provenance.base-sha /tmp/upstream-currency-provenance.base-sha
 COPY deployment/backend/apply-preview-browser-handoff.py /tmp/apply-preview-browser-handoff.py
 COPY deployment/backend/apply-browser-worker-optimizations.py /tmp/apply-browser-worker-optimizations.py
+COPY patches/upstream-browser-worker-http-auth.patch /tmp/upstream-browser-worker-http-auth.patch
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
@@ -49,6 +50,10 @@ RUN apt-get update \
  && python /tmp/apply-preview-browser-handoff.py /opt/mcp \
  && python /tmp/apply-browser-worker-optimizations.py /opt/mcp \
  && git diff --check \
+ && mcp_patch_sha="$(sha256sum /tmp/upstream-browser-worker-http-auth.patch | cut -d ' ' -f 1)" \
+ && test "$mcp_patch_sha" = "ddbb9ea38c868d47f93d13b5104e1e325c2de54ab1c4c8822c7a927ae9beef14" \
+ && git apply --check /tmp/upstream-browser-worker-http-auth.patch \
+ && git apply /tmp/upstream-browser-worker-http-auth.patch \
  && uv sync --all-packages --locked --no-dev
 FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
 RUN apt-get update \
@@ -64,6 +69,9 @@ RUN apt-get update \
  && groupadd --system buywise-browser \
  && useradd --system --gid buywise-browser --create-home --home-dir /home/buywise-browser buywise-browser \
  && mkdir -p /run/buywise /tmp/.X11-unix /tmp/nginx/body /tmp/nginx/proxy /tmp/nginx/fastcgi /tmp/nginx/uwsgi /tmp/nginx/scgi \
+ && mkdir -p /var/lib/buywise-ticket \
+ && chown buywise:buywise /var/lib/buywise-ticket \
+ && chmod 0700 /var/lib/buywise-ticket \
  && chmod 1777 /tmp/.X11-unix \
  && chown root:www-data /run/buywise \
  && chmod 0750 /run/buywise \
@@ -94,8 +102,7 @@ RUN chmod 0755 /usr/local/bin/buywise-backend-entrypoint /usr/local/bin/buywise-
 # Fail the image build on supervisor shell syntax errors or an invalid
 # standalone browser-worker Nginx configuration before any Preview deploy.
 RUN sh -n /usr/local/bin/buywise-backend-entrypoint \
- && env PORT=10000 BROWSER_AUTH_URL=http://127.0.0.1:3001/api/internal/browser-auth \
-      envsubst '${PORT} ${BROWSER_AUTH_URL}' < /etc/buywise/nginx-browser-worker.conf.template > /tmp/nginx-browser-worker-test.conf \
+ && env PORT=10000 envsubst '${PORT}' < /etc/buywise/nginx-browser-worker.conf.template > /tmp/nginx-browser-worker-test.conf \
  && nginx -t -c /tmp/nginx-browser-worker-test.conf
 
 ENV NODE_ENV=production \
