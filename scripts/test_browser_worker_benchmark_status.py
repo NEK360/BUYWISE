@@ -221,10 +221,14 @@ class MeasurementStatus(unittest.TestCase):
         s["replicates"].append(copy.deepcopy(row_of(s, "baseline", 1)))
         self.assertEqual(statuses(s)["measurement_status"], INC)
 
-    def test_tool_error_is_fail(self):
+    def test_tool_error_is_inconclusive_never_pass(self):
+        # A top-level MCP error means the call produced no valid measurement. That is not a proven product
+        # defect (FAIL list), so it is INCONCLUSIVE: it blocks PASS without claiming a confirmed violation.
         s = summary()
         row_of(s, "optimized", 2)["results"]["repeat_full_search"]["tool_error"] = True
-        self.assertEqual(statuses(s)["measurement_status"], FAIL)
+        st = statuses(s)
+        self.assertEqual(st["measurement_status"], INC)
+        self.assertEqual(st["overall_status"], INC)
 
     def test_incomplete_source_set_is_fail(self):
         s = summary()
@@ -447,7 +451,7 @@ class ProvenanceAndOverall(unittest.TestCase):
                       FAIL: lambda s: row_of(s, "baseline", 2)["final_metrics"]["oom_events"].update(oom=3)}
         meas_levels = {PASS: lambda s: None,
                        INC: lambda s: row_of(s, "optimized", 1)["rss_validation"].update(complete=False),
-                       FAIL: lambda s: row_of(s, "optimized", 1)["results"]["parallel_search_a"].update(tool_error=True)}
+                       FAIL: lambda s: row_of(s, "optimized", 1)["timeline"].update(parallel_search_overlap_ms=0)}
         for c in (PASS, INC, FAIL):
             for m in (PASS, INC, FAIL):
                 for o in (PASS, INC, FAIL):
@@ -582,7 +586,7 @@ class HarnessEventsAndLegacy(unittest.TestCase):
             "sha_mismatch": "overall_status", "concurrency_violation": "concurrency_status",
             "native_default_mismatch": "concurrency_status", "renderer_limit_violation": "measurement_status",
             "runtime_version_mismatch": "measurement_status", "source_set_violation": "measurement_status",
-            "duplicate_outcome": "measurement_status", "tool_error": "measurement_status",
+            "duplicate_outcome": "measurement_status", "parallel_no_overlap": "measurement_status",
         }
         for code, key in expected.items():
             with self.subTest(code=code):
@@ -960,10 +964,10 @@ class SingleClassification(unittest.TestCase):
         row_of(s, "baseline", 1)["results"]["first_full_search"]["tool_error"] = True
         s["validation_failures"] = [{"code": "tool_error", "variant": "baseline", "replicate": 1,
                                      "reason": "first_full_search top-level MCP error", "label": "first_full_search"}]
-        self.assertEqual(statuses(s)["overall_status"], FAIL)
+        self.assertEqual(statuses(s)["overall_status"], INC)
         mine = [f for f in self._findings(s, "measurement") if f["variant"] == "baseline" and f["replicate"] == 1]
         self.assertEqual([f["check"] for f in mine], ["first_full_search_tool_error"])
-        self.assertEqual(mine[0]["status"], FAIL)
+        self.assertEqual(mine[0]["status"], INC)
 
     def test_oom_counter_event_and_built_in_final_check_count_once(self):
         # Scenario F: a nonzero final counter is reported by the built-in check and by the coded item.
@@ -1011,6 +1015,180 @@ class SingleClassification(unittest.TestCase):
         self.assertEqual(set(reasons), {"concurrency", "measurement", "oom_safety", "provenance"})
         counted = sum(1 for cat in reasons.values() for f in cat if f["check"] == "docker_run_failed")
         self.assertEqual(counted, 1)
+
+
+class CanonicalConditions(unittest.TestCase):
+    """D3 second pass: a condition reported by a built-in check, a coded harness event and a legacy item
+    is one finding; different conditions (phase, replicate, unknown code) stay separate."""
+
+    def _all(self, s, category):
+        return [f for f in bws.compute_statuses(s)["reasons"][category] if f["status"] != PASS]
+
+    def _named(self, s, category, check, variant=None, rep=None):
+        return [f for f in self._all(s, category) if f["check"] == check
+                and (variant is None or f["variant"] == variant) and (rep is None or f["replicate"] == rep)]
+
+    def test_unreadable_state_before_stop_is_one_finding_across_event_and_legacy(self):
+        s = summary()
+        row_of(s, "baseline", 1)["container_state_before_stop"] = "unavailable"
+        s["harness_events"] = [{"code": "docker_inspect_failed", "variant": "baseline", "replicate": 1,
+                                "detail": "state before stop unavailable", "key": "before_stop"}]
+        s["validation_failures"] = [{"code": "container_state_unreadable", "variant": "baseline", "replicate": 1,
+                                     "reason": "container state before stop unreadable", "key": "before_stop"}]
+        found = self._named(s, "oom_safety", "state_before_stop", "baseline", 1)
+        self.assertEqual(len(found), 1, found)
+        self.assertEqual(found[0]["status"], INC)
+        self.assertEqual(found[0]["occurrences"], 3)  # built-in check + event + legacy item
+
+    def test_unreadable_before_and_after_stop_are_two_distinct_findings(self):
+        s = summary()
+        row_of(s, "baseline", 1)["container_state_before_stop"] = "unavailable"
+        row_of(s, "baseline", 1)["container_state_after_stop"] = "unavailable"
+        s["harness_events"] = [
+            {"code": "docker_inspect_failed", "variant": "baseline", "replicate": 1, "detail": "b", "key": "before_stop"},
+            {"code": "docker_inspect_failed", "variant": "baseline", "replicate": 1, "detail": "a", "key": "after_stop"},
+        ]
+        checks = sorted(f["check"] for f in self._all(s, "oom_safety") if f["variant"] == "baseline" and f["replicate"] == 1)
+        self.assertEqual(checks, ["state_after_stop", "state_before_stop"])
+
+    def test_same_inspect_failure_in_two_replicates_stays_two_findings(self):
+        s = summary()
+        s["harness_events"] = [
+            {"code": "docker_inspect_failed", "variant": "baseline", "replicate": 1, "detail": "x", "key": "before_stop"},
+            {"code": "docker_inspect_failed", "variant": "baseline", "replicate": 2, "detail": "x", "key": "before_stop"},
+        ]
+        self.assertEqual(len(self._named(s, "measurement", "docker_inspect_failed") +
+                             self._named(s, "oom_safety", "state_before_stop")), 2)
+
+    def test_docker_inspect_without_phase_keeps_its_own_measurement_check(self):
+        s = summary()
+        s["harness_events"] = [{"code": "docker_inspect_failed", "variant": None, "replicate": None,
+                                "detail": "runtime config unavailable", "key": None}]
+        self.assertEqual(len(self._named(s, "measurement", "docker_inspect_failed")), 1)
+
+    def test_parallel_no_overlap_legacy_and_built_in_is_one_fail(self):
+        s = summary()
+        row_of(s, "optimized", 1)["timeline"]["parallel_search_overlap_ms"] = -12.5
+        s["validation_failures"] = [{"code": "parallel_no_overlap", "variant": "optimized", "replicate": 1,
+                                     "reason": "parallel MCP sessions did not overlap", "overlap_ms": -12.5}]
+        found = self._named(s, "measurement", "parallel_overlap", "optimized", 1)
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["status"], FAIL)
+        self.assertEqual(found[0]["occurrences"], 2)
+
+    def test_parallel_overlap_missing_legacy_and_built_in_is_one_inconclusive(self):
+        s = summary()
+        row_of(s, "optimized", 1)["timeline"] = {}
+        s["validation_failures"] = [{"code": "parallel_incomplete", "variant": "optimized", "replicate": 1,
+                                     "reason": "parallel MCP overlap not recorded", "key": "overlap"}]
+        found = self._named(s, "measurement", "parallel_overlap", "optimized", 1)
+        self.assertEqual([(f["status"], f["occurrences"]) for f in found], [(INC, 2)])
+
+    def test_parallel_completion_legacy_and_built_in_is_one_inconclusive(self):
+        s = summary()
+        row_of(s, "baseline", 2)["results"]["parallel_search_completed_requests"] = 1
+        s["validation_failures"] = [{"code": "parallel_incomplete", "variant": "baseline", "replicate": 2,
+                                     "reason": "parallel MCP request pair incomplete", "key": "completed"}]
+        found = self._named(s, "measurement", "parallel_completed", "baseline", 2)
+        self.assertEqual([(f["status"], f["occurrences"]) for f in found], [(INC, 2)])
+
+    def test_sub_millisecond_overlap_is_a_real_overlap(self):
+        for value, expected in ((0.0004, PASS), (0.0, FAIL), (-0.0004, FAIL)):
+            with self.subTest(overlap_ms=value):
+                s = summary()
+                row_of(s, "optimized", 1)["timeline"]["parallel_search_overlap_ms"] = value
+                self.assertEqual(statuses(s)["measurement_status"], expected)
+
+    def test_unreadable_oom_counters_legacy_and_built_in_is_one_inconclusive(self):
+        s = summary()
+        row_of(s, "baseline", 1)["final_metrics"]["oom_events"] = None
+        s["validation_failures"] = [{"code": "cgroup_read_failed", "variant": "baseline", "replicate": 1,
+                                     "reason": "missing cgroup memory.events", "key": "oom_counters"}]
+        found = self._named(s, "oom_safety", "final_oom_counters", "baseline", 1)
+        self.assertEqual([(f["status"], f["occurrences"]) for f in found], [(INC, 2)])
+
+    def test_unreadable_final_cgroup_is_one_measurement_finding(self):
+        s = summary()
+        row_of(s, "baseline", 1)["final_cgroup"] = None
+        s["validation_failures"] = [{"code": "cgroup_read_failed", "variant": "baseline", "replicate": 1,
+                                     "reason": "final cgroup snapshot unreadable", "key": "final_cgroup"}]
+        found = self._named(s, "measurement", "final_cgroup", "baseline", 1)
+        self.assertEqual([(f["status"], f["occurrences"]) for f in found], [(INC, 2)])
+        self.assertEqual(self._named(s, "oom_safety", "final_cgroup"), [])
+
+    def test_incomplete_rss_legacy_and_built_in_is_one_inconclusive(self):
+        s = summary()
+        row_of(s, "optimized", 2)["rss_validation"] = {"complete": False, "missing": {"final": True}}
+        s["validation_failures"] = [{"code": "rss_incomplete", "variant": "optimized", "replicate": 2,
+                                     "reason": "RSS evidence incomplete", "missing": {"final": True}}]
+        found = self._named(s, "measurement", "rss_complete", "optimized", 2)
+        self.assertEqual([(f["status"], f["occurrences"]) for f in found], [(INC, 2)])
+
+    def test_memory_limit_violation_legacy_and_built_in_is_one_fail(self):
+        s = summary()
+        row_of(s, "baseline", 1)["runtime_config"]["memory_limit_bytes"] = 1024**3
+        s["validation_failures"] = [{"code": "memory_limit_violation", "variant": "baseline", "replicate": 1,
+                                     "reason": "unexpected cgroup limit (not 2 GiB)"}]
+        found = self._named(s, "oom_safety", "memory_limit", "baseline", 1)
+        self.assertEqual([(f["status"], f["occurrences"]) for f in found], [(FAIL, 2)])
+
+    def test_clean_shutdown_and_container_state_legacy_merge_with_built_in_checks(self):
+        s = summary()
+        row_of(s, "baseline", 2)["container_state_after_stop"] = "false;1;0"
+        row_of(s, "baseline", 2)["container_state_before_stop"] = "false;0;false"
+        s["validation_failures"] = [
+            {"code": "clean_shutdown_violation", "variant": "baseline", "replicate": 2, "reason": "x"},
+            {"code": "container_state_violation", "variant": "baseline", "replicate": 2, "reason": "x"},
+        ]
+        self.assertEqual([(f["status"], f["occurrences"]) for f in self._named(s, "oom_safety", "clean_stop", "baseline", 2)],
+                         [(FAIL, 2)])
+        self.assertEqual([(f["status"], f["occurrences"]) for f in self._named(s, "oom_safety", "container_running", "baseline", 2)],
+                         [(FAIL, 2)])
+
+    def test_renderer_legacy_items_merge_with_built_in_renderer_checks(self):
+        s = summary()
+        row = row_of(s, "baseline", 1)
+        row["observed_renderer_process_limit"] = None
+        s["validation_failures"] = [{"code": "renderer_limit_unreadable", "variant": "baseline", "replicate": 1,
+                                     "reason": "observed unknown"}]
+        found = self._named(s, "measurement", "renderer_limit_observed", "baseline", 1)
+        self.assertEqual([(f["status"], f["occurrences"]) for f in found], [(INC, 2)])
+
+    def test_tool_error_never_counts_as_fail_from_either_source(self):
+        s = summary()
+        row_of(s, "baseline", 1)["results"]["first_full_search"]["tool_error"] = True
+        s["validation_failures"] = [{"code": "tool_error", "variant": "baseline", "replicate": 1,
+                                     "reason": "first_full_search top-level MCP error", "label": "first_full_search"}]
+        found = self._named(s, "measurement", "first_full_search_tool_error", "baseline", 1)
+        self.assertEqual([(f["status"], f["occurrences"]) for f in found], [(INC, 2)])
+        self.assertEqual(statuses(s)["overall_status"], INC)
+
+    def test_duplicate_never_lowers_fail_and_never_turns_inconclusive_into_pass(self):
+        fail = bws._finding(FAIL, "measurement", "baseline", 1, "x", "confirmed")
+        inc = bws._finding(INC, "measurement", "baseline", 1, "x", "missing")
+        for order in ([fail, inc], [inc, fail]):
+            with self.subTest(order=[f["status"] for f in order]):
+                (kept,) = bws._dedupe(order)
+                self.assertEqual(kept["status"], FAIL)
+                self.assertEqual(kept["occurrences"], 2)
+        (kept,) = bws._dedupe([inc, dict(inc)])
+        self.assertEqual(kept["status"], INC)
+
+    def test_non_text_and_unknown_codes_are_inconclusive_and_not_merged(self):
+        s = summary()
+        s["validation_failures"] = [
+            {"code": ["not", "text"], "variant": "baseline", "replicate": 1, "reason": "x"},
+            {"code": {"a": 1}, "variant": "baseline", "replicate": 1, "reason": "y"},
+            {"code": "mystery_alpha", "variant": "baseline", "replicate": 1, "reason": "z"},
+            {"code": "mystery_beta", "variant": "baseline", "replicate": 1, "reason": "w"},
+        ]
+        got = statuses(s)
+        self.assertEqual(got["measurement_status"], INC)
+        self.assertEqual(got["overall_status"], INC)
+        checks = [f["check"] for f in self._all(s, "measurement")]
+        self.assertEqual(len(checks), len(set(checks)), checks)
+        self.assertIn("mystery_alpha", " ".join(checks))
+        self.assertIn("mystery_beta", " ".join(checks))
 
 
 if __name__ == "__main__":

@@ -82,7 +82,6 @@ FAIL_CODES = {
     "runtime_version_mismatch": "measurement",
     "source_set_violation": "measurement",
     "duplicate_outcome": "measurement",
-    "tool_error": "measurement",
     "runtime_verification_failed": "concurrency",
     "parallel_no_overlap": "measurement",
     "oom_event_nonzero": "oom_safety",
@@ -116,16 +115,35 @@ INCONCLUSIVE_CODES = {
     "parallel_incomplete": "measurement",
     "rss_incomplete": "measurement",
     "container_state_unreadable": "oom_safety",
-    "result_missing": "measurement",
-    "result_parse_error": "measurement",
+    "tool_error": "measurement",
     "runtime_verification_incomplete": "concurrency",
 }
 # A coded item and the built-in check that tests the same condition share one canonical check name, so
 # the same condition is counted once (see _dedupe). Only exact equivalences belong here.
-CODED_CHECK_ALIASES = {
-    "renderer_limit_unreadable": "renderer_limit_observed",
-    "renderer_limit_violation": "renderer_limit_applied",
+# Coded item -> (canonical built-in check name, category). Only exact equivalences belong here: the
+# coded item tests the same physical condition as the built-in check, so the pair is one finding.
+CODED_CANONICAL = {
+    "renderer_limit_unreadable": ("renderer_limit_observed", "measurement"),
+    "renderer_limit_violation": ("renderer_limit_applied", "measurement"),
+    "parallel_no_overlap": ("parallel_overlap", "measurement"),
+    "container_state_violation": ("container_running", "oom_safety"),
+    "clean_shutdown_violation": ("clean_stop", "oom_safety"),
+    "memory_limit_violation": ("memory_limit", "oom_safety"),
+    "rss_incomplete": ("rss_complete", "measurement"),
 }
+# Codes that cover more than one condition use the producer's `key` field to pick the check.
+CODED_KEYED = {
+    ("parallel_incomplete", "completed"): ("parallel_completed", "measurement"),
+    ("parallel_incomplete", "overlap"): ("parallel_overlap", "measurement"),
+    ("container_state_unreadable", "before_stop"): ("state_before_stop", "oom_safety"),
+    ("container_state_unreadable", "after_stop"): ("state_after_stop", "oom_safety"),
+    ("docker_inspect_failed", "before_stop"): ("state_before_stop", "oom_safety"),
+    ("docker_inspect_failed", "after_stop"): ("state_after_stop", "oom_safety"),
+    ("cgroup_read_failed", "oom_counters"): ("final_oom_counters", "oom_safety"),
+    ("cgroup_read_failed", "final_cgroup"): ("final_cgroup", "measurement"),
+    ("cgroup_read_failed", "cgroup_limit"): ("cgroup_limit", "oom_safety"),
+}
+_FINAL_OOM_KEYS = ("oom", "oom_kill", "oom_group_kill")
 _SEVERITY = {PASS: 0, INC: 1, FAIL: 2}
 
 
@@ -197,22 +215,35 @@ def harness_event_findings(summary: dict) -> list:
     return findings
 
 
+def _canonical_check(code, key, label, check: str):
+    """(check name, category override or None) for one coded item. The name is the built-in check name
+    when the built-in check tests the same condition; otherwise the code itself."""
+    if code == "tool_error" and isinstance(label, str):
+        return f"{label}_tool_error", "measurement"  # built-in per-search tool error
+    if code in ("oom_event_nonzero", "cgroup_read_failed") and key in _FINAL_OOM_KEYS:
+        return f"final_{key}", "oom_safety"  # built-in final counter check
+    if (code, key) in CODED_KEYED:
+        return CODED_KEYED[(code, key)]
+    if code in CODED_CANONICAL:
+        return CODED_CANONICAL[code]
+    if isinstance(code, str):
+        return code, None
+    return f"{check}:unrecognized", None
+
+
 def _classify_coded(item: dict, check: str) -> dict:
     code = item.get("code")
     variant, rep = item.get("variant"), item.get("replicate")
     detail = str(item.get("detail") or item.get("reason") or "")[:300]
-    if code == "tool_error" and isinstance(item.get("label"), str):
-        name = f"{item['label']}_tool_error"  # same check name as the built-in per-search tool error
-    elif code in ("oom_event_nonzero", "cgroup_read_failed") and item.get("key") in ("oom", "oom_kill", "oom_group_kill"):
-        name = f"final_{item['key']}"  # same check name as the built-in final counter check
-    elif isinstance(code, str):
-        name = CODED_CHECK_ALIASES.get(code, code)
-    else:
-        name = f"{check}:unrecognized"
+    if not isinstance(code, str):  # unhashable or non-text codes are unknown codes
+        return _finding(INC, "measurement", variant, rep, f"{check}:unrecognized",
+                        f"unrecognized diagnostic code {code!r}; cannot be treated as PASS")
+    key = item.get("key") if isinstance(item.get("key"), str) else None
+    name, category = _canonical_check(code, key, item.get("label"), check)
     if code in FAIL_CODES:
-        return _finding(FAIL, FAIL_CODES[code], variant, rep, name, detail or str(code))
+        return _finding(FAIL, category or FAIL_CODES[code], variant, rep, name, detail or str(code))
     if code in INCONCLUSIVE_CODES:
-        return _finding(INC, INCONCLUSIVE_CODES[code], variant, rep, name, detail or str(code))
+        return _finding(INC, category or INCONCLUSIVE_CODES[code], variant, rep, name, detail or str(code))
     # Unknown code: never PASS. Keyed by its code so that distinct unknown codes are not merged.
     return _finding(INC, "measurement", variant, rep, f"unknown_code:{str(code)[:60]}",
                     f"unrecognized diagnostic code {code!r}; cannot be treated as PASS")
@@ -402,7 +433,8 @@ def measurement_findings(summary: dict) -> list:
                 findings.append(_finding(INC, cat, variant, rep, f"{label}_present", "search result missing"))
                 continue
             if result.get("tool_error") is True:
-                findings.append(_finding(FAIL, cat, variant, rep, f"{label}_tool_error", "top-level MCP tool error"))
+                # Not a proven product defect: the call failed and the replicate has no valid measurement.
+                findings.append(_finding(INC, cat, variant, rep, f"{label}_tool_error", "top-level MCP tool error"))
             queried = result.get("sources_queried")
             if not isinstance(queried, list):
                 findings.append(_finding(INC, cat, variant, rep, f"{label}_queried", "sources_queried missing"))
@@ -551,8 +583,10 @@ def oom_findings(summary: dict) -> list:
             if running != "true":
                 findings.append(_finding(FAIL, cat, variant, rep, "container_running", "container not running before stop"))
         after = row.get("container_state_after_stop")
-        if not isinstance(after, str):
-            findings.append(_finding(INC, cat, variant, rep, "state_after_stop", "container state after stop not recorded"))
+        after_parts = after.split(";") if isinstance(after, str) else []
+        if len(after_parts) != 3 or after_parts[0] not in ("true", "false") or not after_parts[1].lstrip("-").isdigit():
+            # Unreadable or missing state is unknown, not proof of an unclean stop.
+            findings.append(_finding(INC, cat, variant, rep, "state_after_stop", "container state after stop not recorded or unreadable"))
         elif after != FINAL_CLEAN_STOP:
             findings.append(_finding(FAIL, cat, variant, rep, "clean_stop", f"container did not stop cleanly: {after}"))
         final_cgroup = row.get("final_cgroup")

@@ -235,5 +235,48 @@ class HarnessStaticContract(unittest.TestCase):
         self.assertIn("EXPECTED_RENDERER_LIMIT=2\n", self.text)
 
 
+class HarnessEventsAndOverlapFromSource(unittest.TestCase):
+    """Runs the real harness_event function and the real overlap expression, extracted from the harness text."""
+
+    def setUp(self):
+        with open(HARNESS, encoding="utf-8") as fh:
+            self.text = fh.read()
+
+    def test_harness_event_records_key_and_null_when_absent(self):
+        start = self.text.index("harness_event() {\n")
+        fn = self.text[start:self.text.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "events.jsonl")
+            script = (fn + '\nHARNESS_EVENTS="$1"\n'
+                      'harness_event docker_inspect_failed baseline 1 "state before stop unavailable" before_stop\n'
+                      'harness_event docker_inspect_failed baseline 2 "plain"\n')
+            proc = subprocess.run(["bash", "-c", script, "bash", out], capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            with open(out, encoding="utf-8") as fh:
+                events = [json.loads(line) for line in fh if line.strip()]
+        self.assertEqual([e["key"] for e in events], ["before_stop", None])
+        self.assertEqual([e["replicate"] for e in events], [1, 2])
+
+    def test_overlap_expression_keeps_sub_millisecond_overlap_and_never_raises(self):
+        import textwrap
+        begin = "        overlap_ms = (\n"
+        end_marker = '        timeline["parallel_search_overlap_ms"] = overlap_ms\n'
+        start = self.text.index(begin)
+        block = textwrap.dedent(self.text[start:self.text.index(end_marker, start) + len(end_marker)])
+        self.assertNotIn("round(", block)
+        ns = {"timeline": {"parallel_search_a_started_ts": 0.0, "parallel_search_a_finished_ts": 1.000001,
+                           "parallel_search_b_started_ts": 1.0000006, "parallel_search_b_finished_ts": 2.0}}
+        exec(block, ns)  # sub-millisecond intersection: 0.4 microseconds of overlap
+        self.assertGreater(ns["timeline"]["parallel_search_overlap_ms"], 0)
+        self.assertAlmostEqual(ns["timeline"]["parallel_search_overlap_ms"], 0.0004, places=6)
+        ns = {"timeline": {"parallel_search_a_started_ts": 0.0, "parallel_search_a_finished_ts": 1.0,
+                           "parallel_search_b_started_ts": 1.5, "parallel_search_b_finished_ts": 2.0}}
+        exec(block, ns)  # disjoint calls: recorded as a negative value, classified later as FAIL, no exception
+        self.assertAlmostEqual(ns["timeline"]["parallel_search_overlap_ms"], -500.0)
+
+    def test_no_overlap_is_not_raised_inside_the_harness(self):
+        self.assertNotIn("did not overlap: overlap_ms", self.text)
+
+
 if __name__ == "__main__":
     unittest.main()

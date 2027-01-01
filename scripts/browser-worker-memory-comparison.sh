@@ -500,19 +500,19 @@ for row in summary["replicates"]:
                 queried=queried, outcomes=outcomes)
     completed = results.get("parallel_search_completed_requests")
     if completed is None:
-        add("parallel_incomplete", variant, replicate, "parallel MCP completion count missing")
+        add("parallel_incomplete", variant, replicate, "parallel MCP completion count missing", key="completed")
     elif completed != 2:
-        add("parallel_incomplete", variant, replicate, "parallel MCP request pair incomplete")
+        add("parallel_incomplete", variant, replicate, "parallel MCP request pair incomplete", key="completed")
     timeline = row.get("timeline") if isinstance(row.get("timeline"), dict) else {}
     overlap_ms = timeline.get("parallel_search_overlap_ms")
     if not is_num(overlap_ms):
-        add("parallel_incomplete", variant, replicate, "parallel MCP overlap not recorded")
+        add("parallel_incomplete", variant, replicate, "parallel MCP overlap not recorded", key="overlap")
     elif overlap_ms <= 0:
         add("parallel_no_overlap", variant, replicate, "parallel MCP sessions did not overlap", overlap_ms=overlap_ms)
     final_metrics = row.get("final_metrics") if isinstance(row.get("final_metrics"), dict) else {}
     oom_events = final_metrics.get("oom_events") if isinstance(final_metrics.get("oom_events"), dict) else None
     if oom_events is None:
-        add("cgroup_read_failed", variant, replicate, "missing cgroup memory.events")
+        add("cgroup_read_failed", variant, replicate, "missing cgroup memory.events", key="oom_counters")
     else:
         for key in ("oom", "oom_kill", "oom_group_kill"):
             value = oom_events.get(key)
@@ -522,7 +522,7 @@ for row in summary["replicates"]:
                 add("oom_event_nonzero", variant, replicate, f"{key}={value} at final measurement", value=value, key=key)
     before_parts = str(row.get("container_state_before_stop") or "").split(";")
     if len(before_parts) != 3 or before_parts[0] not in ("true", "false") or not before_parts[1].isdigit():
-        add("container_state_unreadable", variant, replicate, "container state before stop unreadable", state=row.get("container_state_before_stop"))
+        add("container_state_unreadable", variant, replicate, "container state before stop unreadable", key="before_stop", state=row.get("container_state_before_stop"))
     elif before_parts[0] == "true":
         add("container_oom_killed", variant, replicate, "container OOM-killed before stop", state=row.get("container_state_before_stop"))
     elif before_parts[1] != "0":
@@ -531,7 +531,7 @@ for row in summary["replicates"]:
         add("container_state_violation", variant, replicate, "container not running before stop", state=row.get("container_state_before_stop"))
     after_parts = str(row.get("container_state_after_stop") or "").split(";")
     if len(after_parts) != 3 or after_parts[0] not in ("true", "false") or not after_parts[1].lstrip("-").isdigit():
-        add("container_state_unreadable", variant, replicate, "container state after stop unreadable", state=row.get("container_state_after_stop"))
+        add("container_state_unreadable", variant, replicate, "container state after stop unreadable", key="after_stop", state=row.get("container_state_after_stop"))
     elif after_parts != ["false", "0", "0"]:
         add("clean_shutdown_violation", variant, replicate, "container did not stop cleanly", state=row.get("container_state_after_stop"))
     rss_validation = row.get("rss_validation") if isinstance(row.get("rss_validation"), dict) else {}
@@ -545,9 +545,9 @@ for row in summary["replicates"]:
             add("sampler_failed", variant, replicate, f"missing process RSS peak: {key}")
     final_cgroup = row.get("final_cgroup")
     if not isinstance(final_cgroup, dict):
-        add("cgroup_read_failed", variant, replicate, "final cgroup snapshot unreadable")
+        add("cgroup_read_failed", variant, replicate, "final cgroup snapshot unreadable", key="final_cgroup")
     elif not is_num(final_cgroup.get("memory_limit_bytes")):
-        add("cgroup_read_failed", variant, replicate, "final cgroup memory.max not numeric")
+        add("cgroup_read_failed", variant, replicate, "final cgroup memory.max not numeric", key="cgroup_limit")
     elif final_cgroup.get("memory_limit_bytes") != 2147483648:
         add("memory_limit_violation", variant, replicate, "unexpected cgroup limit (not 2 GiB)", final_cgroup=final_cgroup)
 
@@ -605,8 +605,8 @@ cleanup() {
 # ---- helpers: diagnostic events, renderer probe, replicate isolation, finalizer ----
 harness_event() {
   # One JSON line per diagnostic event. Arguments are static codes and short text, never values.
-  local code="$1" variant="${2:-}" rep="${3:-}" detail="${4:-}"
-  python3 -c 'import json,sys; c,v,r,d=sys.argv[1:5]; print(json.dumps({"code":c,"variant":v or None,"replicate":int(r) if r.isdigit() else None,"detail":d[:300]}))' "$code" "$variant" "$rep" "$detail" >>"$HARNESS_EVENTS" 2>/dev/null || echo "WARN: could not record harness event $code" >&2
+  local code="$1" variant="${2:-}" rep="${3:-}" detail="${4:-}" key="${5:-}"
+  python3 -c 'import json,sys; c,v,r,d,k=sys.argv[1:6]; print(json.dumps({"code":c,"variant":v or None,"replicate":int(r) if r.isdigit() else None,"detail":d[:300],"key":k or None}))' "$code" "$variant" "$rep" "$detail" "$key" >>"$HARNESS_EVENTS" 2>/dev/null || echo "WARN: could not record harness event $code" >&2
 }
 
 record_renderer_limit() {
@@ -1346,12 +1346,12 @@ async def main():
         )
         if len(parallel_results) != 2:
             raise RuntimeError(f"expected two parallel MCP results, got {len(parallel_results)}")
-        overlap_ms = round((
+        # Exact interval intersection in ms (no rounding: a sub-millisecond overlap is still an overlap).
+        # A value <= 0 is recorded and classified as parallel_no_overlap (FAIL) by the status module.
+        overlap_ms = (
             min(timeline["parallel_search_a_finished_ts"], timeline["parallel_search_b_finished_ts"])
             - max(timeline["parallel_search_a_started_ts"], timeline["parallel_search_b_started_ts"])
-        ) * 1000)
-        if overlap_ms <= 0:
-            raise RuntimeError(f"parallel MCP calls did not overlap: overlap_ms={overlap_ms}")
+        ) * 1000
         timeline["parallel_search_overlap_ms"] = overlap_ms
         timeline["parallel_search_started_ts"] = min(
             timeline["parallel_search_a_started_ts"],
@@ -1442,9 +1442,9 @@ PY
   fi
   if [ -n "$RSS_MONITOR_NAME" ]; then docker exec "$name" sh -c 'touch /tmp/buywise-ram-rss-stop' >/dev/null 2>&1 || true; fi
   if [ -n "$RSS_MONITOR_PID" ]; then wait "$RSS_MONITOR_PID" >/dev/null 2>&1 || true; RSS_MONITOR_PID=""; RSS_MONITOR_NAME=""; fi
-  state="$(docker inspect -f '{{.State.OOMKilled}};{{.RestartCount}};{{.State.Running}}' "$name")" || { harness_event docker_inspect_failed "$mode" "$rep" "state before stop unavailable"; state="unavailable"; }
+  state="$(docker inspect -f '{{.State.OOMKilled}};{{.RestartCount}};{{.State.Running}}' "$name")" || { harness_event docker_inspect_failed "$mode" "$rep" "state before stop unavailable" before_stop; state="unavailable"; }
   docker stop --time 20 "$name" >/dev/null || harness_event docker_stop_failed "$mode" "$rep" "docker stop returned non-zero"
-  final="$(docker inspect -f '{{.State.OOMKilled}};{{.State.ExitCode}};{{.RestartCount}}' "$name")" || { harness_event docker_inspect_failed "$mode" "$rep" "state after stop unavailable"; final="unavailable"; }
+  final="$(docker inspect -f '{{.State.OOMKilled}};{{.State.ExitCode}};{{.RestartCount}}' "$name")" || { harness_event docker_inspect_failed "$mode" "$rep" "state after stop unavailable" after_stop; final="unavailable"; }
   echo "CONTAINER_STATE_BEFORE_STOP $state" | tee -a "$log"
   echo "CONTAINER_STATE_AFTER_STOP $final" | tee -a "$log"
   if [ "$state" != "false;0;true" ] || [ "$final" != "false;0;0" ]; then FAILED=1; fi
